@@ -1,0 +1,10 @@
+# Пул адресов для Service type=LoadBalancer.
+# Cilium LB IPAM выдаёт IP из этого пула, а BGP Control Plane анонсирует их как /32.
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: lab-pool
+spec:
+  blocks:
+    - start: 192.168.88.200
+      stop: 192.168.88.240

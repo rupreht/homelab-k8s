@@ -1,0 +1,22 @@
+# Что анонсировать в BGP: LB-IP сервисов.
+# Ресурс помечен advertise=bgp, чтобы его выбрал CiliumBGPPeerConfig.
+# selector выбирает Service'ы по метке bgp=advertise
+#   (например, у ingress-nginx: kubectl -n ingress-nginx label svc ingress-nginx bgp=advertise).
+# Чтобы анонсировать ВСЕ LoadBalancer-сервисы — задайте пустой selector: {} .
+apiVersion: cilium.io/v2
+kind: CiliumBGPAdvertisement
+metadata:
+  name: bgp-advertisements
+  labels:
+    advertise: bgp
+spec:
+  advertisements:
+    - advertisementType: Service
+      service:
+        addresses:
+          - LoadBalancerIP
+      selector:
+        matchExpressions:
+          - key: bgp
+            operator: In
+            values: ["advertise"]

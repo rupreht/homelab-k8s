@@ -1,0 +1,179 @@
+# План: Kubernetes-лаборатория на 3× Intel NUC + MikroTik (Cilium + BGP + LB)
+
+## Архитектура
+
+```
+                     ┌──────────────────────────────┐
+      LAN-клиенты ──▶│  MikroTik RouterOS 7.21.1    │
+                     │  ASN 64512  192.168.88.1     │
+                     │  BGP eBGP-пиры к нодам       │
+                     │  (сейчас 3, по числу нод)    │
+                     │  ECMP → распределение LB-IP  │
+                     └───┬───---───┬─────--───-─┬───┘
+                         │BGP      │BGP         │BGP
+               ┌─────────▼───┐ ┌───▼───────┐ ┌──▼────────┐
+               │ NUC-1       │ │ NUC-2     │ │ NUC-3     │
+               │ .11 control │ │ .12 ctrl  │ │ .13 ctrl  │
+               │ + worker    │ │ + worker  │ │ + worker  │
+               └─────────────┘ └───────────┘ └───────────┘
+                 VIP API server: 192.168.88.2 (kube-vip)
+                 Pods 10.42.0.0/16 | Services 10.96.0.0/12
+                 LB-IP pool: 192.168.88.200–240
+```
+
+> Схема соответствует текущему состоянию: все три ноды в кластере (проверено
+> 02.12.2026). kube-vip static pod развёрнут на всех трёх нодах; на `nuc3`
+> `vip_interface` пока не поправлен на `wlo1` (см. «Текущее состояние»).
+
+## Текущее состояние (на 02.12.2026)
+
+| Нода | Адрес | Состояние |
+|---|---|---|
+| `nuc1` | `192.168.88.11` | Debian 13.8, `Ready control-plane`, интерфейс `wlp0s20f3` |
+| `nuc2` | `192.168.88.12` | Debian 13.8, `Ready control-plane`, интерфейс `wlp0s20f3` |
+| `nuc3` | `192.168.88.13` | Debian 13.8, `Ready control-plane`, интерфейс `wlo1` (другой, чем у `nuc1`/`nuc2`) |
+
+> Первые две ноды при установке получили адреса `.103`/`.105` из динамического пула;
+> они переведены на статические резервации `.11`/`.12` (порядок смены — в
+> [`../mikrotik/README.md`](../mikrotik/README.md), раздел «Смена IP уже установленной ноды»).
+>
+> Control-plane три: etcd-кворум **2 из 3**, потеря одной ноды кластер не роняет.
+> `kubeadm join --control-plane` на `nuc3` выполнен 02.12.2026 (runbook —
+> [`add-nodes.md`](add-nodes.md)).
+
+### Что развёрнуто в кластере (проверено 02.12.2026)
+
+| Компонент | Фактическое состояние |
+|---|---|
+| Ноды / etcd | 3× `Ready control-plane` (v1.36.7, containerd 2.4.2); etcd — 3 участника, все `started` |
+| Cilium | 1.20.5 (`kubeProxyReplacement=true`), по поду на каждой ноде |
+| BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); пир `192.168.88.1` на `nuc3` — `established`, на MikroTik — 3× `ESTABLISHED` |
+| kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3`, лидер `nuc1`). **Дефект:** на `nuc3` в `vip_interface` осталось `wlp0s20f3` вместо `wlo1` ⇒ failover на `nuc3` не сработает — поправить манифест и `systemctl restart kubelet` (шаг 6 в [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md)). Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip |
+| TopoLVM | 0.43.0: `lvmd` и `node` — 3/3 (по одной на ноду); контроллер пока 2 пода — в `values.yaml` уже `replicaCount: 3`, нужен `helm upgrade` (команда в [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)) |
+| ingress-nginx, kube-prometheus-stack | не установлены |
+
+## Ключевые решения
+
+| Параметр | Значение |
+|---|---|
+| ОС | Debian 13.8 (trixie), amd64 netinst |
+| Kubernetes | v1.36.7 (kubeadm; Cilium 1.20.5 тестируется с 1.33–1.36) |
+| Дистрибутив k8s | kubeadm (vanilla) |
+| Топология | control-plane + worker на всех нодах; 3 ноды, etcd-кворум 2/3 (переживает потерю одной) |
+| Runtime | containerd.io 2.4.2 (версия пиннится `apt-mark hold`) |
+| HA control-plane | kube-vip v1.3.2 (VIP `192.168.88.2`, ARP + leader election) — [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md) |
+| CNI | Cilium 1.20.x, `kubeProxyReplacement=true` |
+| LB | Cilium LB IPAM + BGP Control Plane |
+| Pod / Service CIDR | `10.42.0.0/16` / `10.96.0.0/12` |
+| BGP | Cilium (ASN 64513) ↔ MikroTik (ASN 64512), eBGP |
+| Ingress | ingress-nginx как `LoadBalancer` |
+| Storage | TopoLVM 0.43.0 (CSI на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
+| LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
+| Observability | kube-prometheus-stack + Hubble |
+
+## IP-план
+
+| Компонент | Адрес / значение |
+|---|---|
+| LAN | `192.168.88.0/24` |
+| MikroTik (шлюз) | `192.168.88.1`, ASN 64512 |
+| VIP API server (kube-vip) | `192.168.88.2` |
+| NUC-1 / NUC-2 / NUC-3 | `192.168.88.11` / `.12` / `.13` (все три в кластере) |
+| ASN нод (общий) | ASN 64513 |
+| Pod CIDR | `10.42.0.0/16` |
+| Service CIDR | `10.96.0.0/12` |
+| LB-пул Cilium | `192.168.88.200–240` |
+| Динамический DHCP | `192.168.88.100–199` |
+
+## Этапы
+
+### Фаза 0 — MikroTik
+- Статические DHCP-leases нод + исключение `.2` и `.200–240` из DHCP → `mikrotik/dhcp-reservations.rsc`.
+- BGP-инстанс и eBGP-пиры к нодам → `mikrotik/bgp.rsc` (запускать после старта кластера;
+  все три пира — `nuc1`/`nuc2`/`nuc3` — активны, на роутере 3× `ESTABLISHED`).
+
+### Фаза 1 — Подготовка NUC (Debian 13.8)
+- Загрузочная флешка: `debian-13.8.0-amd64-netinst.iso` → [`usb-install-debian.md`](usb-install-debian.md).
+- BIOS: VT-x/VT-d on, Secure Boot off.
+- ОС, адреса из DHCP-резерваций (`.11`/`.12`, для `nuc3` — `.13`), hostname, `/etc/hosts`,
+  пользователь `user` (в группе `sudo`).
+- Диск под хранилище: LVM VG `nuc-vg` на каждой ноде (одинаковое имя — на него
+  ссылается `lvmd.deviceClasses` в TopoLVM, см.
+  [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)), плюс
+  thin-pool `topolvm_thinpool` под тома.
+- Отключить swap; модули `overlay`/`br_netfilter`; `sysctl`; `containerd`;
+  `kubeadm/kubelet/kubectl` — пошагово в
+  [`bootstrap-nodes.md`](bootstrap-nodes.md) (версии: containerd.io 2.4.2,
+  Kubernetes v1.36.7).
+
+### Фаза 2 — Bootstrap кластера
+```bash
+kubeadm init \
+  --pod-network-cidr=10.42.0.0/16 \
+  --service-cidr=10.96.0.0/12 \
+  --control-plane-endpoint=192.168.88.2:6443 \
+  --upload-certs \
+  --skip-phases=addon/kube-proxy
+```
+- kube-vip static pod на всех control-plane (VIP `192.168.88.2`) — манифест и
+  порядок шагов: [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md).
+  Файл кладётся в `/etc/kubernetes/manifests/` **до** `kubeadm init`.
+- `kubeadm join --control-plane` для NUC-2/3; kube-vip на join-нодах — после
+  `join` (kubelet подхватывает манифест сам).
+
+> Сейчас нод три: `kubeadm init` на `nuc1`, затем `join --control-plane` на `nuc2`
+> и `nuc3`. Это HA-минимум — etcd-кворум 2/3, потеря любой одной ноды кластер не
+> останавливает (двух подряд — останавливает). Пошаговый порядок ввода ноды —
+> [`add-nodes.md`](add-nodes.md).
+
+### Фаза 3 — Cilium (Helm)
+Конфигурация — в `k8s/cilium/values.yaml` (версия чарта пиннится в команде):
+
+```bash
+helm repo add cilium https://helm.cilium.io/
+helm repo update
+
+helm upgrade --install cilium cilium/cilium --version 1.20.5 \
+  --namespace kube-system \
+  -f k8s/cilium/values.yaml
+```
+
+### Фаза 4 — LB IPAM + BGP-анонсы (CRD Cilium)
+- `CiliumLoadBalancerIPPool` — пул `192.168.88.200–240`.
+- `CiliumBGPClusterConfig` — ASN 64513, peer `192.168.88.1` (ASN 64512).
+- `CiliumBGPPeerConfig` — graceful restart + `ipv4/unicast`, `advertisements.matchLabels: advertise=bgp`.
+- `CiliumBGPAdvertisement` — `advertisementType: Service`, `addresses: [LoadBalancerIP]`.
+
+### Фаза 5 — BGP на MikroTik
+- `mikrotik/bgp.rsc` (см. раздел выше).
+
+### Фаза 6 — Верификация BGP + ECMP
+- `/routing/bgp/session/print` → 3× `ESTABLISHED` (по одной сессии на ноду).
+- `/ip/route/print` → LB-префиксы через ECMP.
+
+### Фаза 7 — Ingress / Storage / Observability
+- ingress-nginx (`Service` `LoadBalancer`), TopoLVM (локальные LVM-тома в thin-pool
+  `nuc-vg/topolvm_thinpool`), kube-prometheus-stack, Hubble.
+
+### Фаза 8 — Приёмка
+- Тестовое приложение + `Service` `LoadBalancer` с меткой `bgp: advertise`.
+- `curl` LB-IP из LAN, проверка ECMP и failover (гашение ноды → отзыв маршрута).
+
+### Фаза 9 (опц.) — GitOps и бэкап
+- Flux/Argo CD, Ansible, Velero.
+
+## Структура репозитория
+
+```
+homelab/
+├── docs/                  # этот план, топология, runbook
+├── mikrotik/              # *.rsc: dhcp-reservations, bgp (+ README)
+├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
+├── k8s/
+│   ├── cilium/            # helm values + CRD (IPPool, BGP*, Advertisement)
+│   ├── kube-vip/          # static pod + RBAC
+│   ├── ingress/           # ingress-nginx
+│   ├── storage/           # topolvm (CSI на LVM: локальные тома в thin-pool)
+│   └── monitoring/        # kube-prometheus-stack, hubble
+└── apps/                  # пример приложения для приёмки
+```

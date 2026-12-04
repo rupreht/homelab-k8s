@@ -1,0 +1,98 @@
+# kube-vip — static pod виртуального IP API-сервера (VIP 192.168.88.2).
+#
+# Назначение: держит VIP 192.168.88.2 как адрес API-сервера
+# (--control-plane-endpoint=192.168.88.2:6443) и переносит его между
+# control-plane нодами по ARP + leader election (Lease в kube-system).
+#
+# Предусловия:
+#   1. Нода подготовлена по docs/bootstrap-nodes.md (containerd, kubeadm/kubelet).
+#   2. VIP .2 исключён из DHCP на MikroTik (mikrotik/dhcp-reservations.rsc),
+#      иначе ARP-конфликт: клиент и VIP претендуют на один адрес.
+#   3. vip_interface ниже совпадает с реальным именем интерфейса ноды
+#      (`ip -br link`). На NUC8i5BEK2 в Debian 13 это обычно wlp0s20f3.
+#
+# Почему так:
+#   - static pod, а не DaemonSet/Deployment: kubelet читает файл из
+#     /etc/kubernetes/manifests/ ещё до готовности кластера — VIP нужен уже
+#     на `kubeadm init`, когда API для DaemonSet-ов не существует;
+#   - vip_subnet: 32 — ARP-режим вешает VIP на интерфейс как /32 и при смене
+#     лидера рассылает gratuitous ARP, обновляя таблицы у MikroTik и клиентов;
+#   - services НЕ включены (нет svc_enable): LoadBalancer-адреса выдаёт
+#     Cilium LB IPAM + BGP (k8s/cilium), иначе два контроллера боролись бы
+#     за одни и те же Service. kube-vip здесь — только control-plane VIP;
+#   - монтируется /etc/kubernetes/admin.conf: в режиме controlplane kube-vip
+#     подменяет endpoint на kubernetes:6443 (hostAliases → 127.0.0.1) и говорит
+#     с локальным API-сервером, поэтому работает до появления VIP;
+#   - capabilities NET_ADMIN/NET_RAW: добавить адрес на интерфейс и слать ARP.
+#
+# Установка (на каждой control-plane ноде, kubeadm init/join — по README):
+#   sudo cp kube-vip.yaml /etc/kubernetes/manifests/kube-vip.yaml
+# Проверка и порядок шагов — k8s/kube-vip/README.md.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kube-vip
+  namespace: kube-system
+spec:
+  containers:
+  - args:
+    - manager
+    env:
+    - name: vip_arp
+      value: "true"
+    - name: port
+      value: "6443"
+    - name: vip_nodename
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+    - name: vip_interface
+      value: wlp0s20f3
+    - name: vip_subnet
+      value: "32"
+    - name: dns_mode
+      value: first
+    - name: dhcp_mode
+      value: ipv4
+    - name: cp_enable
+      value: "true"
+    - name: cp_namespace
+      value: kube-system
+    - name: vip_leaderelection
+      value: "true"
+    - name: vip_leasename
+      value: plndr-cp-lock
+    - name: vip_leaseduration
+      value: "15"
+    - name: vip_renewdeadline
+      value: "10"
+    - name: vip_retryperiod
+      value: "2"
+    - name: address
+      value: 192.168.88.2
+    - name: prometheus_server
+      value: :2112
+    image: ghcr.io/kube-vip/kube-vip:v1.3.2
+    imagePullPolicy: IfNotPresent
+    name: kube-vip
+    resources: {}
+    securityContext:
+      capabilities:
+        add:
+        - NET_ADMIN
+        - NET_RAW
+        drop:
+        - ALL
+    volumeMounts:
+    - mountPath: /etc/kubernetes/admin.conf
+      name: kubeconfig
+  hostAliases:
+  - hostnames:
+    - kubernetes
+    ip: 127.0.0.1
+  hostNetwork: true
+  volumes:
+  - hostPath:
+      path: /etc/kubernetes/admin.conf
+    name: kubeconfig
+status: {}

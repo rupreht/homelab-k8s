@@ -1,0 +1,126 @@
+# TopoLVM — CSI-плагин на LVM: тома создаются в готовом thin-pool, который
+# заранее создан на каждой ноде.
+#
+# Чарт: topolvm/topolvm 17.4.0 (appVersion 0.43.0, поддерживает Kubernetes
+# 1.34–1.36). Образ ghcr.io/topolvm/topolvm-with-sidecar:0.43.0 пинится самим
+# чартом, поэтому image.repository/reference здесь не переопределяются.
+#
+# Установка (идемпотентно):
+#   helm repo add topolvm https://topolvm.github.io/topolvm
+#   helm repo update
+#   helm upgrade --install topolvm topolvm/topolvm --version 17.4.0 \
+#     --namespace topolvm-system --create-namespace \
+#     -f values.yaml
+#
+# Почему так:
+#   * Тома создаются в thin-pool nuc-vg/topolvm_thinpool: TopoLVM не создаёт
+#     ни VG, ни пул — lvmd при старте только ищет пул по имени (vg.FindPool) и
+#     падает с "Thin pool not found", если его нет. Поэтому сначала должен
+#     быть выполнен bootstrap LVM (pvcreate/vgcreate/lvcreate), а уж потом
+#     установка чарта.
+#   * type: thin + thin-pool: lvmd создаёт тонкие LV (lvcreate -V), а ёмкость
+#     пула считает как pool_size * overprovision-ratio − сумма размеров всех
+#     thin-LV пула − spare-gb. Пул общий для всех PVC, поэтому
+#     overprovision-ratio держим 1.0 (без переподписки), а spare-gb оставляем
+#     как запас, чтобы пул не закончился внезапно.
+#   * scheduler.enabled=false: вместо расширителя планировщика используется
+#     storage capacity tracking (CSIStorageCapacity + volumeBindingMode:
+#     WaitForFirstConsumer) — не нужно править kube-scheduler на нодах.
+#   * cert-manager НЕ нужен: он требуется только для Pod mutating webhook,
+#     который включают вместе с topolvm-scheduler. У нас webhook выключен,
+#     поэтому и Certificate/Issuer чарт не создаёт.
+#   * Все ноды лаборатории — control-plane с taint
+#     node-role.kubernetes.io/control-plane:NoSchedule, поэтому tolerations
+#     заданы для lvmd, node и controller: без них поды останутся в Pending.
+
+# Использовать новые имена (topolvm.io) вместо legacy (topolvm.cybozu.com).
+useLegacy: false
+
+# cert-manager нужен только для webhook (см. webhook.podMutatingWebhook),
+# который здесь выключен; ставим явно false, чтобы не тянуть зависимость.
+cert-manager:
+  enabled: false
+
+# LVMd — демон, который выполняет lvm-команды на хосте через nsenter
+# (hostPID + privileged), поэтому в DaemonSet.
+lvmd:
+  managed: true
+  socketName: /run/topolvm/lvmd.sock
+  deviceClasses:
+    # Один device-class: тонкие тома в thin-pool nuc-vg/topolvm_thinpool.
+    - name: lvm-thin
+      volume-group: nuc-vg
+      # default: true — единственный device-class, поэтому применяется и к PVC
+      # без явного параметра topolvm.io/device-class.
+      default: true
+      # spare-gb вычитается из ОТЧИТЫВАЕМОГО свободного места (физически не
+      # резервируется). 10 GiB — запас, чтобы тонкий пул не закончился
+      # внезапно и не задел данные приложений.
+      spare-gb: 10
+      type: thin
+      thin-pool:
+        # Имя LV-пула, созданного на каждой ноде заранее
+        # (lvcreate --name topolvm_thinpool --thin nuc-vg).
+        name: topolvm_thinpool
+        # 1.0 = без overcommit: свободно = размер пула − уже выделено.
+        overprovision-ratio: 1.0
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+# CSI node service (DaemonSet на каждой ноде).
+node:
+  # Каталог kubelet на хосте (kubeadm по умолчанию /var/lib/kubelet).
+  kubeletWorkDirectory: /var/lib/kubelet
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+# Контроллер CSI (Deployment, csi-provisioner + csi-resizer).
+controller:
+  # 3 реплики — по одной на ноду (нод три), есть anti-affinity по
+  # kubernetes.io/hostname. При добавлении/выводе нод правится вручную.
+  replicaCount: 3
+  # Storage Capacity Tracking: capacity публикуется в CSIStorageCapacity,
+  # по ним планировщик выбирает ноду — расширитель не нужен.
+  storageCapacityTracking:
+    enabled: true
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+# Расширитель планировщика не используем (см. storageCapacityTracking).
+scheduler:
+  enabled: false
+
+# Webhook нужен только для topolvm-scheduler; выключен — cert-manager не
+# требуется. Включать только вместе с scheduler.enabled и cert-manager.
+webhook:
+  podMutatingWebhook:
+    enabled: false
+
+# CSI-снапшоты: внешний snapshot-controller/CRD (snapshot.storage.k8s.io)
+# в лаборатории не установлен, поэтому sidecar не запускаем. После установки
+# external-snapshotter поставьте enabled: true и переустановите чарт.
+snapshot:
+  enabled: false
+
+# StorageClass для приложений. Создаётся самим чартом.
+storageClasses:
+  - name: topolvm-thin
+    storageClass:
+      fsType: xfs
+      reclaimPolicy: Delete
+      # Дефолтным НЕ делаем: класс выбирается в манифесте явно, чтобы не было
+      # скрытых зависимостей (единственный класс — `topolvm-thin`).
+      isDefaultClass: true
+      # WaitForFirstConsumer обязателен: том создаётся на ноде, куда
+      # планируется под (TopoLVM — локальное хранилище).
+      volumeBindingMode: WaitForFirstConsumer
+      allowVolumeExpansion: true
+      additionalParameters:
+        # Ссылка на device-class из lvmd.deviceClasses
+        topolvm.io/device-class: lvm-thin

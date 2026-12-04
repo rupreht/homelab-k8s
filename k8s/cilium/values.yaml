@@ -1,0 +1,32 @@
+# Cilium Helm values — homelab Kubernetes (Debian 13.8 + kubeadm)
+#
+# Install / upgrade:
+#   helm repo add cilium https://helm.cilium.io/
+#   helm upgrade --install cilium cilium/cilium --version 1.20.5 \
+#     --namespace kube-system -f values.yaml
+#
+# Notes:
+#   - kubeProxyReplacement=true  встраивает LB/NAT в eBPF (kube-proxy не нужен).
+#   - k8sServiceHost/Port        API доступен по VIP kube-vip (192.168.88.2:6443).
+#   - bgpControlPlane.enabled    включает Cilium BGP Control Plane (CRD *BGP*).
+
+ipam:
+  mode: cluster-pool
+  operator:
+    clusterPoolIPv4PodCIDRList:
+      - 10.42.0.0/16
+    clusterPoolIPv4MaskSize: 24
+
+kubeProxyReplacement: true
+k8sServiceHost: 192.168.88.2
+k8sServicePort: 6443
+
+bgpControlPlane:
+  enabled: true
+
+operator:
+  replicas: 1
+
+# Туннельный режим (VXLAN) — безопасный дефолт для одного интерфейса.
+# Для native-routing по BGP раскомментируйте (нужен маршрут pod-сети на MikroTik):
+# routingMode: native

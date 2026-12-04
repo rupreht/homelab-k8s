@@ -1,0 +1,20 @@
+# Параметры BGP-пира (общие для всех нод).
+# families[].advertisements.matchLabels — какие CiliumBGPAdvertisement использовать
+# (метка advertise=bgp на самом ресурсе advertisement).
+apiVersion: cilium.io/v2
+kind: CiliumBGPPeerConfig
+metadata:
+  name: cilium-peer
+spec:
+  timers:
+    holdTimeSeconds: 90
+    keepAliveTimeSeconds: 30
+  gracefulRestart:
+    enabled: true
+    restartTimeSeconds: 120
+  families:
+    - afi: ipv4
+      safi: unicast
+      advertisements:
+        matchLabels:
+          advertise: bgp

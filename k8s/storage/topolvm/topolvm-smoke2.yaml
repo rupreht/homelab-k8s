@@ -1,0 +1,35 @@
+# Второй дымовой тест TopoLVM: проверить, что том привязывается к конкретной ноде.
+# Под жёстко привязан к nuc1 (nodeSelector по kubernetes.io/hostname), поэтому
+# с WaitForFirstConsumer том создаётся именно там, а PV получает nodeAffinity на nuc1.
+# Почему без tolerations: в этой лаборатории taint на control-plane снят
+# (kubectl describe node nuc1 | grep Taints -> <none>).
+# Применение: kubectl apply -f k8s/storage/topolvm/topolvm-smoke2.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: topolvm-smoke2
+spec:
+  storageClassName: topolvm-thin
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: topolvm-smoke2
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: nuc1
+  containers:
+    - name: app
+      image: busybox
+      command: ["sh", "-c", "echo ok > /data/probe && sleep 3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: topolvm-smoke2
