@@ -1,0 +1,43 @@
+# Образы, которые запекаются в containerd golden-образа ноды.
+#
+# Зачем: кластер поднимается в закрытом контуре, где registry.k8s.io, quay.io и
+# ghcr.io недоступны. Все образы один раз скачиваются НА СБОРЩИКЕ (packer/build.sh,
+# crane pull --platform linux/amd64), заливаются в гостя и импортируются в
+# containerd (scripts/04-images.sh), поэтому манифесты с imagePullPolicy:
+# IfNotPresent стартуют без сети.
+#
+# Почему не crictl pull в гостя: DNS в QEMU user-mode сети (slirp, 10.0.2.3)
+# нестабилен при долгой сборке, и pull внутри TCG-эмуляции ещё и медленный.
+# Скачивание на хосте убирает эту зависимость и сразу пинит архитектуру amd64.
+#
+# Формат: одна ссылка на строку, строки с # — комментарии.
+# Пины соответствуют docs/bootstrap-nodes.md и значениям чартов в k8s/.
+# При обновлении компонента пины меняются здесь и в соответствующем values.yaml
+# одним коммитом.
+
+# --- control-plane Kubernetes 1.36.7 (дефолты kubeadm 1.36.7) --------------
+# `kubeadm config images list --kubernetes-version v1.36.7`; версии etcd/coredns/
+# pause — из kubernetes/cmd/kubeadm/app/constants (release-1.36).
+registry.k8s.io/kube-apiserver:v1.36.7
+registry.k8s.io/kube-controller-manager:v1.36.7
+registry.k8s.io/kube-scheduler:v1.36.7
+registry.k8s.io/etcd:3.6.8-0
+registry.k8s.io/coredns/coredns:v1.14.2
+# kube-proxy не запускается (kubeadm init идёт с --skip-phases=addon/kube-proxy),
+# но kubeadm ожидает его в списке образов — держим, чтобы проверка совпадала.
+registry.k8s.io/kube-proxy:v1.36.7
+registry.k8s.io/pause:3.10.2
+
+# --- Cilium 1.20.5 -------------------------------------------------------
+quay.io/cilium/cilium:v1.20.5@sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526
+quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359@sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7
+quay.io/cilium/operator-generic:v1.20.5@sha256:c6e7de6665aa9701db86c4fe46828a75a0d167afe084a9ffb5bce34b2c4fa8c4
+
+# --- TopoLVM (chart 17.4.0, app 0.43.0) ----------------------------------
+ghcr.io/topolvm/topolvm-with-sidecar:0.43.0@sha256:a64761f0f070d9f2f4f20358c7e2b2eb59cbfbdc02815fb6398dd4393a940984
+
+# --- kube-vip (static pod на control-plane) ------------------------------
+ghcr.io/kube-vip/kube-vip:v1.3.2
+
+# --- private registry (Deployment в кластере) ----------------------------
+docker.io/library/registry:2.8.3

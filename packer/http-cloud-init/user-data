@@ -1,0 +1,54 @@
+#cloud-config
+# cloud-init NoCloud seed для сборки golden-образа (Packer подключает этот
+# каталог как CD с меткой cidata, см. debian-k8s-node.pkr.hcl).
+#
+# Зачем: в cloud-образе нет пользователя с паролем и SSH-доступом — cloud-init
+# создаёт его при первой загрузке. Пароли — placeholders (packer), меняются при
+# первом входе на ноду (packer/README.md).
+#
+# После сборки cloud-init отключается (scripts/99-cleanup.sh), чтобы на ноде он
+# не пытался искать datasource и не тормозил загрузку.
+
+hostname: debian-node
+fqdn: debian-node.homelab.local
+prefer_fqdn_over_hostname: false
+manage_etc_hosts: true
+
+# Включить парольную аутентификацию: Packer подключается по паролю, пока в
+# образе нет authorized_keys.
+ssh_pwauth: true
+disable_root: false
+
+users:
+  - name: user
+    gecos: Kubernetes
+    groups: [sudo, adm]
+    shell: /bin/bash
+    lock_passwd: false
+    plain_text_passwd: packer
+
+# Пароли всех учёток — один placeholder; на ноде меняются через passwd.
+chpasswd:
+  expire: false
+  users:
+    - name: root
+      password: packer
+      type: text
+    - name: user
+      password: packer
+      type: text
+
+# При сборке диск растянут до 6 GiB — корень должен занять всё место, иначе в
+# него не влезут пакеты и образы контейнеров.
+growpart:
+  mode: auto
+  devices: ["/"]
+resize_rootfs: true
+
+# На сборщике ничего не обновляем: версии пакетов фиксируются в scripts/.
+package_update: false
+package_upgrade: false
+package_reboot_if_required: false
+
+runcmd:
+  - [systemctl, enable, --now, ssh]

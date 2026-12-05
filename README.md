@@ -10,6 +10,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 - HA control-plane, kube-vip (VIP `192.168.88.2`, ARP + leader election): [`k8s/kube-vip/README.md`](k8s/kube-vip/README.md)
 - Хранилище: TopoLVM 0.43.0 (CSI на LVM, локальные тома в thin-pool `nuc-vg/topolvm_thinpool`) — [`k8s/storage/topolvm/README.md`](k8s/storage/topolvm/README.md)
 - Конфигурация MikroTik (DHCP-резервации + BGP): [`mikrotik/README.md`](mikrotik/README.md)
+- Офлайн-образ ноды (golden-образ из официального cloud-образа Debian 13 + containerd + k8s + образы/чарты, диск 6 GiB) для закрытого контура: [`packer/README.md`](packer/README.md)
 
 ## Кратко
 
@@ -31,6 +32,7 @@ homelab/
 ├── docs/         # план, топология, runbook
 ├── mikrotik/     # *.rsc (dhcp-reservations, bgp) + README
 ├── ansible/      # bootstrap нод (в работе)
+├── packer/       # офлайн-образ ноды (golden-образ для закрытого контура)
 ├── k8s/          # манифесты: cilium, kube-vip, ingress, storage (topolvm), monitoring
 └── apps/         # тестовое приложение для приёмки
 ```

@@ -1,0 +1,67 @@
+#!/bin/bash
+# 05-assets.sh — helm и Helm-чарты внутрь образа (/opt/offline).
+#
+# Зачем: Фазы 3 и 7 (Cilium, TopoLVM) ставятся Helm-ом. В закрытом контуре
+# `helm repo add/update` невозможен, поэтому чарты лежат в образе tar.gz-файлами,
+# а helm установлен локально. Команды установки не меняются, меняется источник:
+#   helm upgrade --install cilium /opt/offline/charts/cilium-1.20.5.tgz ...
+#
+# Откуда файлы: их скачал сборщик (packer/build.sh) и раздаёт по HTTP; размер
+# небольшой (~400 КБ чарты + 17 МБ helm), поэтому кладём их в образ.
+
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+NUC_HTTP="${NUC_HTTP:-http://10.0.2.2:8321}"
+DEST="/opt/offline"
+HELM_TGZ="helm-v3.22.1-linux-amd64.tar.gz"
+CHARTS="cilium-1.20.5.tgz topolvm-17.4.0.tgz"
+
+echo "==> [05] helm из локального HTTP-сервера сборщика"
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+curl -fsS "${NUC_HTTP}/${HELM_TGZ}" -o "${tmpdir}/${HELM_TGZ}"
+tar -xzf "${tmpdir}/${HELM_TGZ}" -C "${tmpdir}"
+install -m 0755 "${tmpdir}/linux-amd64/helm" /usr/local/bin/helm
+helm version --short
+
+echo "==> [05] Чарты в ${DEST}/charts"
+install -d -m 0755 "${DEST}/charts"
+for chart in ${CHARTS}; do
+  curl -fsS "${NUC_HTTP}/charts/${chart}" -o "${DEST}/charts/${chart}"
+done
+ls -la "${DEST}/charts"
+
+echo "==> [05] Пояснение для работы в закрытом контуре"
+cat > "${DEST}/README.md" <<'EOF'
+# /opt/offline — офлайн-артефакты golden-образа
+
+Содержимое (запекается при сборке, см. packer/README.md):
+
+| Путь | Что это |
+|---|---|
+| `charts/cilium-1.20.5.tgz` | чарт Cilium 1.20.5 (Фаза 3) |
+| `charts/topolvm-17.4.0.tgz` | чарт TopoLVM 17.4.0 / app 0.43.0 (Фаза 7) |
+| `README.md` | эта памятка |
+
+Helm-бинарник — `/usr/local/bin/helm` (v3.22.1).
+Образы этих чартов уже в containerd (`sudo crictl images`) — сеть не нужна.
+
+## Как ставить чарты без интернета
+
+```bash
+# Cilium (values — из репозитория homelab: k8s/cilium/values.yaml)
+helm upgrade --install cilium /opt/offline/charts/cilium-1.20.5.tgz \
+  --namespace kube-system -f k8s/cilium/values.yaml
+
+# TopoLVM
+helm upgrade --install topolvm /opt/offline/charts/topolvm-17.4.0.tgz \
+  --namespace topolvm-system --create-namespace \
+  -f k8s/storage/topolvm/values.yaml
+```
+
+Новые образы в закрытый контур попадают через private registry
+(см. `packer/registry/README.md`).
+EOF
+
+echo "==> [05] Готово"

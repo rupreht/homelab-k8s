@@ -1,0 +1,6 @@
+# meta-data для cloud-init NoCloud (CD с меткой cidata).
+#
+# instance-id должен меняться при существенных изменениях seed-а: по нему
+# cloud-init решает, применять ли конфигурацию к уже инициализированному образу.
+instance-id: iid-nuc-golden-0001
+local-hostname: debian-node

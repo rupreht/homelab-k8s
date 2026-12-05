@@ -93,18 +93,26 @@
   все три пира — `nuc1`/`nuc2`/`nuc3` — активны, на роутере 3× `ESTABLISHED`).
 
 ### Фаза 1 — Подготовка NUC (Debian 13.8)
-- Загрузочная флешка: `debian-13.8.0-amd64-netinst.iso` → [`usb-install-debian.md`](usb-install-debian.md).
+- Вариант А (закрытый контур, рекомендуется): готовый golden-образ —
+  [`../packer/README.md`](../packer/README.md): образ 6 GiB из официального
+  cloud-образа Debian 13 (containerd, kubeadm 1.36.7, образы Cilium/TopoLVM,
+  helm-чарты внутри), `dd` на диск ноды, первый старт создаёт VG `nuc-vg`.
+- Вариант Б (с интернетом): установка с флешки —
+  `debian-13.8.0-amd64-netinst.iso` → [`usb-install-debian.md`](usb-install-debian.md).
 - BIOS: VT-x/VT-d on, Secure Boot off.
 - ОС, адреса из DHCP-резерваций (`.11`/`.12`, для `nuc3` — `.13`), hostname, `/etc/hosts`,
   пользователь `user` (в группе `sudo`).
 - Диск под хранилище: LVM VG `nuc-vg` на каждой ноде (одинаковое имя — на него
   ссылается `lvmd.deviceClasses` в TopoLVM, см.
   [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)), плюс
-  thin-pool `topolvm_thinpool` под тома.
+  thin-pool `topolvm_thinpool` под тома. При установке из packer-образа это
+  делается автоматически при первом старте (`nuc-firstboot`: корень получает
+  `ROOT_GROW_PERCENT` свободного места, остаток — партиция с VG и thin-pool).
 - Отключить swap; модули `overlay`/`br_netfilter`; `sysctl`; `containerd`;
   `kubeadm/kubelet/kubectl` — пошагово в
   [`bootstrap-nodes.md`](bootstrap-nodes.md) (версии: containerd.io 2.4.2,
-  Kubernetes v1.36.7).
+  Kubernetes v1.36.7). В packer-образе эти шаги уже выполнены и закреплены
+  (`apt-mark hold`), `bootstrap-nodes.md` остаётся для ручной установки.
 
 ### Фаза 2 — Bootstrap кластера
 ```bash
