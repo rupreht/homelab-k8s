@@ -49,16 +49,33 @@ Helm-бинарник — `/usr/local/bin/helm` (v3.22.1).
 
 ## Как ставить чарты без интернета
 
-```bash
-# Cilium (values — из репозитория homelab: k8s/cilium/values.yaml)
-helm upgrade --install cilium /opt/offline/charts/cilium-1.20.5.tgz \
-  --namespace kube-system -f k8s/cilium/values.yaml
+Репозитория homelab на ноде нет: `values.yaml` и BGP-манифесты скопируйте по
+SSH (с рабочей машины из корня репозитория) в `~/k8s/` — см. раздел
+«Init k8s → Cilium → TopoLVM» в `packer/preseed/README.md`.
 
-# TopoLVM
+```bash
+# 1) CRD Gateway API — ДО чарта Cilium (в values включён gatewayAPI.enabled)
+kubectl apply --server-side -f /opt/offline/gateway-api/standard-install.yaml
+
+# 2) Cilium (values — из репозитория homelab: k8s/cilium/values.yaml)
+helm upgrade --install cilium /opt/offline/charts/cilium-1.20.5.tgz \
+  --namespace kube-system -f ~/k8s/cilium/values.yaml
+
+# 3) LB IPAM + BGP + L2-анонсы (манифесты из репозитория: k8s/cilium/*.yaml)
+#    L2-анонсы нужны клиентам из той же L2-сети: BGP виден только MikroTik.
+kubectl apply -f ~/k8s/cilium/lb-ipam-pool.yaml
+kubectl apply -f ~/k8s/cilium/bgp-cluster-config.yaml
+kubectl apply -f ~/k8s/cilium/bgp-peer-config.yaml
+kubectl apply -f ~/k8s/cilium/bgp-advertisement.yaml
+kubectl apply -f ~/k8s/cilium/l2-announcement-policy.yaml
+
+# 4) TopoLVM (thin-pool nuc-vg/topolvm_thinpool уже создан nuc-firstboot)
 helm upgrade --install topolvm /opt/offline/charts/topolvm-17.4.0.tgz \
   --namespace topolvm-system --create-namespace \
-  -f k8s/storage/topolvm/values.yaml
+  -f ~/k8s/storage/topolvm/values.yaml
 ```
+
+`helm repo add` в закрытом контуре не работает — источник чарта локальный `.tgz`.
 
 Новые образы в закрытый контур попадают через private registry
 (см. `packer/registry/README.md`).

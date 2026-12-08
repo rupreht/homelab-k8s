@@ -1,0 +1,58 @@
+# PriorityClass — приоритеты планировщика для homelab.
+#
+# Назначение: разделить поды по важности, чтобы при нехватке ресурсов
+# планировщик сначала вытеснял второстепенные нагрузки (preemption):
+#   * high-priority   (2000000) — системные компоненты: PV/CSI-контроллеры,
+#     private registry и т.п. Вытесняют приложения;
+#   * medium-priority (1005000) — продуктивные приложения;
+#   * low-priority    (1000000) — CI/CD и прочие второстепенные задачи.
+#
+# Предусловия:
+#   * кластер инициализирован (kubeadm init / join, docs/plan.md, Фаза 2);
+#   * kubectl настроен на VIP 192.168.88.2:6443 (k8s/kube-vip/README.md);
+#   * права кластерного администратора.
+#
+# Почему так:
+#   * PriorityClass — cluster-scoped и не требует CNI/рабочих нагрузок,
+#     поэтому применяется сразу после kubeadm init, до установки Cilium;
+#   * значения ниже встроенных system-cluster-critical (2000000000) и
+#     system-node-critical (2000001000): системные поды Kubernetes всегда
+#     важнее любых прикладных, даже high-priority;
+#   * globalDefault: false у всех классов — поды без priorityClassName получают
+#     приоритет 0 и никого не вытесняют. globalDefault может быть только у
+#     одного класса в кластере, поэтому сознательно не используется.
+#
+# ВНИМАНИЕ: high-priority нельзя оставлять доступным прикладным namespace.
+# Ограничение: resourcequota-deny-high-priority.yaml (per-namespace) и
+# validatingadmissionpolicy-high-priority.yaml (cluster-wide) — см. README.md.
+#
+# Применение: kubectl apply -f k8s/priority-classes/priorityclass.yaml
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: high-priority
+  labels:
+    app.kubernetes.io/part-of: homelab
+value: 2000000
+globalDefault: false
+description: "System components. Like a pv, controllers, docker registry etc"
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: medium-priority
+  labels:
+    app.kubernetes.io/part-of: homelab
+value: 1005000
+globalDefault: false
+description: "Application productive env"
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: low-priority
+  labels:
+    app.kubernetes.io/part-of: homelab
+value: 1000000
+globalDefault: false
+description: "CI|CD components"

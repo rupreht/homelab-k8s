@@ -29,9 +29,11 @@
 #   * cert-manager НЕ нужен: он требуется только для Pod mutating webhook,
 #     который включают вместе с topolvm-scheduler. У нас webhook выключен,
 #     поэтому и Certificate/Issuer чарт не создаёт.
-#   * Все ноды лаборатории — control-plane с taint
-#     node-role.kubernetes.io/control-plane:NoSchedule, поэтому tolerations
-#     заданы для lvmd, node и controller: без них поды останутся в Pending.
+#   * Все ноды лаборатории — control-plane. На preseed-нодах при числе нод <= 3
+#     taint node-role.kubernetes.io/control-plane:NoSchedule снимается
+#     автоматически (nuc-stack), но tolerations для lvmd, node и controller
+#     оставлены для кластера > 3 нод и ручных установок: без них поды могут
+#     остаться в Pending.
 
 # Использовать новые имена (topolvm.io) вместо legacy (topolvm.cybozu.com).
 useLegacy: false

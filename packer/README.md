@@ -9,10 +9,10 @@ Cilium/kube-vip/TopoLVM/registry внутри containerd, helm и чарты в 
 требуются.
 
 | Файл | Назначение |
-|---|---|
+| --- | --- |
 | `debian-k8s-node.pkr.hcl` | шаблон Packer (QEMU, `disk_image`, cloud-init seed через `cd_files`, provisioners, отчёт sha256) |
 | `variables.pkr.hcl` | переменные: cloud-образ и его SHA-256, размер диска (по умолчанию 6 GiB), RAM/vCPU, акселератор, placeholder-пароли, порт HTTP-раздачи |
-| `build.sh` | обёртка: кэширует cloud-образ, готовит офлайн-артефакты (образы, чарты, helm), поднимает HTTP-сервер для гостя и запускает `packer build` |
+| `build.sh` | обёртка: кэширует cloud-образ, готовит офлайн-артефакты (образы, чарты, helm), поднимает HTTP-сервер для гостя, запускает `packer build` и **уменьшает raw-образ** (ext4 → `resize2fs -M`, обрезка хвоста и GPT) |
 | `http-cloud-init/user-data`, `meta-data` | cloud-init NoCloud seed: пользователь `user`/`sudo`, placeholder-пароли, включённый `sshd` |
 | `images.list` | пины образов, которые запекаются в containerd: control-plane kubeadm 1.36.7, Cilium 1.20.5, kube-vip, TopoLVM, registry |
 | `scripts/01-base.sh` | базовые пакеты, NTP (MikroTik), swap off, модули/sysctl, заготовка systemd-networkd, `/etc/hosts`+apt-настройки для сборки |
@@ -25,6 +25,7 @@ Cilium/kube-vip/TopoLVM/registry внутри containerd, helm и чарты в 
 | `scripts/99-cleanup.sh` | отключение cloud-init, удаление `cloud-initramfs-growroot`, сброс `machine-id`/SSH host keys, переход на systemd-networkd, статический `resolv.conf` |
 | `registry/registry.yaml` | private registry **в кластере** (Deployment + PVC + Service LB `192.168.88.210:5000`) |
 | `registry/README.md` | как поднять реестр и заливать в него образы |
+| `preseed/README.md` | офлайн-установка штатным установщиком: Debian 13.8 DVD-1 + preseed (BIOS/UEFI) + k8s-пакеты/образы/helm/CRD/kube-vip в `/offline` ISO; манифест kube-vip с интерфейсом из default route ставит `nuc-kube-vip` |
 
 ## Схема
 
@@ -57,21 +58,27 @@ Cilium/kube-vip/TopoLVM/registry внутри containerd, helm и чарты в 
 ## Предварительные требования
 
 1. **Packer ≥ 1.10**, **QEMU**, **crane**, **xorriso** (нужен Packer-у для
-   `cd_files`; на macOS вместо него может использоваться `hdiutil`):
+   `cd_files`; на macOS вместо него может использоваться `hdiutil`), а также
+   **e2fsprogs** (keg-only) — для шага уменьшения raw-образа (`resize2fs`):
+
    ```bash
-   brew install packer qemu crane xorriso
+   brew install packer qemu crane xorriso e2fsprogs
    packer version               # проверено на 1.16.3
    qemu-system-x86_64 --version # проверено на 11.1.4
    crane version                # проверено на 0.22.1
    ```
+
 2. **Интернет на сборщике**: cloud.debian.org, get.helm.sh, helm.cilium.io,
    github.com, registry.k8s.io, quay.io, ghcr.io, docker.io,
    download.docker.com, pkgs.k8s.io. В закрытом контуре интернет нужен **только**
    на этом шаге.
-3. **~10 GiB свободного места** на сборщике (кэш cloud-образа 344 МБ + образы
-   ~780 МБ + артефакт 6 ГиБ) и ~10 минут времени: гостю достаётся amd64, а хост —
-   Apple Silicon, поэтому используется TCG-эмуляция. На x86_64/Linux с `/dev/kvm`
-   передайте `-var accelerator=kvm`.
+
+3. **~12 GiB свободного места** на сборщике (кэш cloud-образа 344 МБ + образы
+   ~780 МБ + артефакт 6 ГиБ + временная копия root-раздела при уменьшении) и
+   ~10 минут времени: гостю достаётся amd64, а хост — Apple Silicon, поэтому
+   используется TCG-эмуляция. На x86_64/Linux с `/dev/kvm` передайте
+   `-var accelerator=kvm`.
+
 4. Версии внутри образа должны существовать в репозиториях: см.
    [`../docs/bootstrap-nodes.md`](../docs/bootstrap-nodes.md) (containerd 2.4.2,
    Kubernetes 1.36.7) и [`images.list`](images.list).
@@ -95,11 +102,12 @@ packer validate packer/
 # 4. Сборка (каталог целиком: иначе variables.pkr.hcl не подхватится)
 packer build -var http_port=8321 packer/
 
-# проще — одной командой: кэш cloud-образа, артефакты, HTTP-сервер и сборка
+# проще — одной командой: кэш cloud-образа, артефакты, HTTP-сервер, сборка и сжатие
 packer/build.sh
 ```
 
 `packer/build.sh` перед `packer build`:
+
 * скачивает **закреплённый** билд cloud-образа
   (`.../trixie/20261130-2678/debian-13-genericcloud-amd64-20261130-2678.qcow2`,
   SHA-256 `9f942609…ee5a0`) в `packer_cache/` и сверяет хеш;
@@ -109,6 +117,12 @@ packer/build.sh
 * поднимает локальный HTTP-сервер (`0.0.0.0:8321`, гость видит его как
   `10.0.2.2:8321`) — гость забирает образы **потоком**, поэтому на 6-гигабайтном
   диске не нужно хранить 780 МБ тарболов.
+
+После `packer build` `build.sh` **уменьшает** `output/debian-13.8-k8s-node.raw`:
+`e2fsck` → `resize2fs -M` (+`SHRINK_HEADROOM_MB`) на извлечённом root-разделе →
+обрезка файла → переписывание GPT (primary+backup+CRC+protective MBR) на Python.
+Отдельно можно ужать уже готовый образ без пересборки:
+`PACKER_SKIP_BUILD=1 packer/build.sh`.
 
 Порядок provisioners: `01-base` → `02-containerd` → `03-kubernetes` →
 `04-images` → `05-assets` → `06-firstboot` → `07-hostname` → `99-cleanup`.
@@ -122,7 +136,16 @@ qemu-img info  packer/output/debian-13.8-k8s-node.raw
 shasum -a 256  packer/output/debian-13.8-k8s-node.raw
 ```
 
-Ожидаемо: `file format: raw`, `virtual size: 6 GiB`, `disk size` ≈ 4,2 GiB.
+Ожидаемо: `file format: raw`, `disk size` (реально занято) ≈ 4,2 GiB. После шага
+уменьшения (его делает `packer/build.sh`) `virtual size` — **≈ 5,4 GiB** вместо
+исходных 6 GiB: `resize2fs -M` сжимает ext4 до последнего занятого блока,
+добавляется запас (`SHRINK_HEADROOM_MB`), файл обрезается и GPT переписывается
+с корректным backup-заголовком. `PACKER_SHRINK=0` оставляет 6 GiB.
+
+> Почему не меньше: `resize2fs` **не перемещает** данные, поэтому offline-минимум
+> ext4 — это последний занятый блок (в этом образе ≈ 5,2 GiB), а не объём занятых
+> данных (4,06 GiB). Для более компактного образа собирайте с меньшим `disk_size`
+> (данные лягут ниже) либо используйте `virt-resize`/libguestfs на Linux.
 
 Проверить сам образ: загрузить в QEMU (BIOS или UEFI — образ гибридный) и зайти
 по SSH. Быстрый вариант с увеличенным диском (проверяет firstboot-разметку):
@@ -163,6 +186,7 @@ getent hosts "$(hostname)"                  # после nuc-setup: адрес �
 ## Как перенести образ на ноду (закрытый контур)
 
 1. Скопировать `packer/output/debian-13.8-k8s-node.raw` в закрытый контур.
+
 2. Залить на диск ноды (NUC8i5BEK2 — NVMe/SATA; **всё содержимое диска будет
    уничтожено**; номер диска проверяется дважды, как в
    [`../docs/usb-install-debian.md`](../docs/usb-install-debian.md)):
@@ -176,17 +200,21 @@ getent hosts "$(hostname)"                  # после nuc-setup: адрес �
    грузится и в UEFI (Secure Boot **off** — как в `docs/plan.md`), и в
    Legacy/CSM. UEFI предпочтителен: на ESP уже лежат `EFI/BOOT/BOOTX64.EFI` и
    `EFI/debian/grubx64.efi`.
+
 3. Первый старт: `nuc-firstboot` растянет корень (`ROOT_GROW_PERCENT`, по
    умолчанию 30% свободного места), создаст партицию под VG `nuc-vg` + thin-pool
    `topolvm_thinpool` и пересоздаст SSH host keys.
    Проверить: `sudo journalctl -u nuc-firstboot -b`, `sudo vgs; sudo lvs`, `df -h /`.
+
 4. Первый SSH-вход под `user`: запустится `nuc-setup` и спросит hostname/адрес
-   (если DHCP не выдал резервированный `.11/.12/.13`). Неинтерактивно:
+   (если DHCP не выдал резервированный `.11/.12/.13`). Неинтерактивная:
 
    ```bash
    sudo nuc-setup --hostname nuc2 --ip 192.168.88.12
    ```
+
 5. Сменить placeholder-пароли: `passwd` и `sudo passwd root`.
+
 6. Дальше — [`../docs/plan.md`](../docs/plan.md), Фаза 2: kube-vip + `kubeadm init`
    (образы уже в containerd, интернет не нужен).
 
@@ -203,10 +231,14 @@ kubectl create deploy demo --image=192.168.88.210:5000/nginx:1.29.0
 ## Полезные параметры
 
 | Переменная | По умолчанию | Назначение |
-|---|---|---|
+| --- | --- | --- |
 | `image_url` | пусто → закреплённый билд (см. `build.sh`) | cloud-образ (путь или URL) |
 | `image_checksum` | `sha256:9f942609…ee5a0` | SHA-256 cloud-образа |
 | `disk_size` | `6144M` | размер диска при сборке; на ноде растягивается |
+| `PACKER_SHRINK` | `1` | уменьшать raw-образ после сборки (`0` — выключить) |
+| `SHRINK_HEADROOM_MB` | `256` | запас свободного места в корне при уменьшении |
+| `PACKER_SKIP_BUILD` | `0` | `1` — не собирать, только уменьшить готовый `output/*.raw` |
+| `PACKER_RAW` | `output/debian-13.8-k8s-node.raw` | путь к raw для режима уменьшения (если меняли `vm_name`) |
 | `memory` / `cpus` | `2048` / `4` | ресурсы сборочной ВМ |
 | `accelerator` | `tcg` | `kvm` на Linux/x86_64 |
 | `http_port` | `8321` | порт HTTP-раздачи артефактов (гость: `10.0.2.2:<port>`) |
@@ -217,7 +249,7 @@ kubectl create deploy demo --image=192.168.88.210:5000/nginx:1.29.0
 ## Диагностика
 
 | Симптом | Причина и решение |
-|---|---|
+| --- | --- |
 | `packer build` висит после `Waiting for SSH` | cloud-init seed не подхватился: проверьте `cd_files`/`cd_label="cidata"` и наличие `xorriso`; пароль/пользователь — в `http-cloud-init/user-data` |
 | `Output directory ... already exists` | в `packer/output/` лежит прошлый артефакт: `rm -rf packer/output` |
 | `Qemu failed to start` / `Failed to lock byte 100` | QEMU не может взять блокировку образа (macOS FileProvider на `~/Downloads`): используйте `packer/build.sh` — он кэширует образ в `packer_cache/` |
@@ -230,6 +262,7 @@ kubectl create deploy demo --image=192.168.88.210:5000/nginx:1.29.0
 | корень занял весь диск и VG не создалась | в образе остался `cloud-initramfs-growroot` (растягивает последнюю партицию): пересоберите образ — `99-cleanup.sh` его удаляет |
 | все ноды с одинаковыми SSH-ключами | образ собран с непустым `machine-id`/host keys — пересоберите (это делает `99-cleanup.sh`) |
 | артефакт лежит без расширения (`output/debian-13.8-k8s-node`) | так qemu-билдер создаёт raw-диск; `post-processor` переименовывает его в `.raw` (если отчёт упал — переименуйте вручную) |
+| при уменьшении: «не найдены e2fsprogs» | keg-only `e2fsprogs` не установлен: `brew install e2fsprogs`. Образ остаётся 6 GiB, но рабочий. Глубже ужать offline на macOS нельзя (`resize2fs` не дефрагментирует) — уменьшите `disk_size` или используйте `virt-resize` на Linux |
 
 ## Удаление
 

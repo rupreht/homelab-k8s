@@ -1,0 +1,35 @@
+# Запрет подов с priorityClassName=high-priority в прикладном namespace.
+#
+# Назначение: high-priority предназначен для системных компонентов
+# (priorityclass.yaml). ResourceQuota со scopeSelector по PriorityClass и
+# hard pods: "0" отклоняет создание ЛЮБОГО пода с этим классом в namespace, где
+# квота установлена. Это ровно та мера, которую документация Kubernetes
+# рекомендует для защиты от вытеснения прикладных подов приоритетными
+# (Resource Quotas → "Resource quota per PriorityClass").
+#
+# Почему отдельный файл: ResourceQuota — namespaced объект, cluster-wide квоты
+# не существует. Скопируйте объект в каждый прикладной/недоверенный namespace,
+# изменив metadata.namespace (в этом файле — default). В системных namespace,
+# где high-priority разрешён (kube-system, registry, topolvm-system,
+# monitoring), квоту НЕ создавайте.
+#
+# Почему не хватает одной квоты: забытый/новый namespace останется без защиты.
+# Cluster-wide страховка — validatingadmissionpolicy-high-priority.yaml.
+#
+# Применение: kubectl apply -f k8s/priority-classes/resourcequota-deny-high-priority.yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: deny-high-priority
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  hard:
+    pods: "0"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values:
+          - high-priority

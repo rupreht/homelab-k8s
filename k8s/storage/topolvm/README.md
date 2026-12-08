@@ -18,7 +18,7 @@
 ## Файлы
 
 | Файл | Назначение |
-|---|---|
+| --- | --- |
 | `values.yaml` | Helm values: `lvmd` device-class `lvm-thin` (thin-pool `nuc-vg/topolvm_thinpool`), tolerations на control-plane, StorageClass `topolvm-thin` |
 | `topolvm-smoke2.yaml` | Дымовой тест с жёсткой привязкой пода к ноде: `nodeSelector: kubernetes.io/hostname: nuc1` — проверка, что том (и PV-`nodeAffinity`) создаются на выбранной ноде |
 
@@ -46,6 +46,7 @@ nuc1 / nuc2 / nuc3   (control-plane + worker)          namespace topolvm-system
 ## Предварительные требования
 
 1. **Helm >= 3.8** и `kubectl >= 1.30` на машине, откуда ставим.
+
 2. **VG `nuc-vg` и thin-pool `topolvm_thinpool` на КАЖДОЙ ноде** — создаются до
    установки чарта:
 
@@ -79,6 +80,7 @@ nuc1 / nuc2 / nuc3   (control-plane + worker)          namespace topolvm-system
 3. **LVM2 на хостах** (`/sbin/lvm` >= 2.02.163): `sudo apt-get install -y lvm2`
    (обычно уже стоит при установке Debian с LVM). `lvmd` вызывает его через
    `nsenter` в хостовый namespace.
+
 4. **`xfsprogs` на хостах** — StorageClass использует `fsType: xfs`, а форматирует
    том сам kubelet командами с хоста:
 
@@ -87,8 +89,10 @@ nuc1 / nuc2 / nuc3   (control-plane + worker)          namespace topolvm-system
    ```
 
    Альтернатива — `fsType: ext4` в `values.yaml` (e2fsprogs есть в базе Debian).
+
 5. **kubelet использует `/var/lib/kubelet`** (дефолт kubeadm). При другом
    `--root-dir` задайте `node.kubeletWorkDirectory` в `values.yaml`.
+
 6. **Свободное место в пуле**: посмотреть, сколько осталось (учитываются все
    тонкие тома пула):
 
@@ -101,8 +105,10 @@ nuc1 / nuc2 / nuc3   (control-plane + worker)          namespace topolvm-system
    > расширяйте пул: `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool`
    > (при наличии свободного места в VG).
 
-7. Ноды в лаборатории — control-plane с taint `node-role.kubernetes.io/control-plane:NoSchedule`.
-   Толерансы для `lvmd`, `node` и `controller` уже прописаны в `values.yaml`.
+7. Ноды в лаборатории — control-plane. На нодах из preseed при числе нод ≤ 3
+   taint `node-role.kubernetes.io/control-plane:NoSchedule` снимается
+   автоматически (`nuc-stack`), но толерансы для `lvmd`, `node` и `controller`
+   оставлены в `values.yaml` — для кластера > 3 нод и ручных установок.
 
 ## Установка
 
@@ -263,7 +269,7 @@ spec:
 Device-class (`lvmd.deviceClasses` в `values.yaml`):
 
 | Параметр | Значение здесь | Описание |
-|---|---|---|
+| --- | --- | --- |
 | `name` | `lvm-thin` | имя класса; на него ссылается StorageClass |
 | `volume-group` | `nuc-vg` | VG, в которой создаются LV |
 | `type` | `thin` | тонкий том в существующем thin-pool |
@@ -275,7 +281,7 @@ Device-class (`lvmd.deviceClasses` в `values.yaml`):
 StorageClass `topolvm-thin`:
 
 | Параметр | Описание |
-|---|---|
+| --- | --- |
 | `provisioner` | `topolvm.io` (создаётся чартом) |
 | `parameters["topolvm.io/device-class"]` | `lvm-thin` — какой device-class использовать |
 | `csi.storage.k8s.io/fstype` | `xfs` (нужен `xfsprogs` на нодах); допустимы `ext4`, `btrfs` |

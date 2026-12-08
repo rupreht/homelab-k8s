@@ -1,0 +1,57 @@
+# Cluster-wide запрет high-priority вне разрешённых namespace.
+#
+# Назначение: ResourceQuota (resourcequota-deny-high-priority.yaml) защищает
+# только те namespace, куда её явно применили. Эта policy закрывает дыру для
+# новых и забытых namespace: под с priorityClassName=high-priority можно создать
+# только там, где namespace помечен
+#   priority.homelab.io/allow-high-priority: "true"
+#
+# Почему ValidatingAdmissionPolicy, а не webhook: встроенный CEL-механизм
+# API-сервера — без внешнего сервиса, сертификатов и простоя. Стабилен
+# (admissionregistration.k8s.io/v1) с Kubernetes 1.30, в лаборатории — 1.36.7.
+#
+# Почему фильтр по метке namespace — в Binding (namespaceSelector), а не в CEL:
+# по документации namespaceObject доступен в validation-выражениях, но для
+# выбора по меткам namespace рекомендуется namespaceSelector. Operator NotIn
+# с values ["true"] совпадает и с namespace БЕЗ метки, и с меткой != "true" —
+# то есть policy применяется везде, кроме явно разрешённых namespace.
+#
+# Разрешить high-priority в системном namespace (например, для registry):
+#   kubectl label namespace registry priority.homelab.io/allow-high-priority=true
+#
+# Применение (порядок не важен, объекты cluster-scoped):
+#   kubectl apply -f k8s/priority-classes/validatingadmissionpolicy-high-priority.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-high-priority
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: "!has(object.spec.priorityClassName) || object.spec.priorityClassName != 'high-priority'"
+      message: "priorityClassName=high-priority разрешён только в namespace с меткой priority.homelab.io/allow-high-priority=true"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restrict-high-priority
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  policyName: restrict-high-priority
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: priority.homelab.io/allow-high-priority
+          operator: NotIn
+          values: ["true"]

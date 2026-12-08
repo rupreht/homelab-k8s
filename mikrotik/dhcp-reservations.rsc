@@ -39,7 +39,6 @@
 # node MACs: on the node -> cat /sys/class/net/<iface>/address
 :local n1mac "38:00:25:8e:86:18"
 :local n2mac "04:ea:56:89:ef:ef"
-# nuc3 MAC (known as of 02.12.2026); empty = reservation is skipped
 :local n3mac "1c:1b:b5:65:ec:1c"
 :local n1ip  "192.168.88.11"
 :local n2ip  "192.168.88.12"

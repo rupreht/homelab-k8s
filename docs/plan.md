@@ -28,7 +28,7 @@
 ## Текущее состояние (на 02.12.2026)
 
 | Нода | Адрес | Состояние |
-|---|---|---|
+| --- | --- | --- |
 | `nuc1` | `192.168.88.11` | Debian 13.8, `Ready control-plane`, интерфейс `wlp0s20f3` |
 | `nuc2` | `192.168.88.12` | Debian 13.8, `Ready control-plane`, интерфейс `wlp0s20f3` |
 | `nuc3` | `192.168.88.13` | Debian 13.8, `Ready control-plane`, интерфейс `wlo1` (другой, чем у `nuc1`/`nuc2`) |
@@ -44,18 +44,19 @@
 ### Что развёрнуто в кластере (проверено 02.12.2026)
 
 | Компонент | Фактическое состояние |
-|---|---|
+| --- | --- |
 | Ноды / etcd | 3× `Ready control-plane` (v1.36.7, containerd 2.4.2); etcd — 3 участника, все `started` |
 | Cilium | 1.20.5 (`kubeProxyReplacement=true`), по поду на каждой ноде |
-| BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); пир `192.168.88.1` на `nuc3` — `established`, на MikroTik — 3× `ESTABLISHED` |
+| BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); пир `192.168.88.1` на `nuc3` — `established`, на MikroTik — 3× `ESTABLISHED`; L2-анонсы (`l2announcements.enabled` + `CiliumL2AnnouncementPolicy lab-l2`) — ARP на LB-IP отвечает лидер (lease `cilium-l2announce-…`) |
 | kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3`, лидер `nuc1`). **Дефект:** на `nuc3` в `vip_interface` осталось `wlp0s20f3` вместо `wlo1` ⇒ failover на `nuc3` не сработает — поправить манифест и `systemctl restart kubelet` (шаг 6 в [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md)). Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip |
 | TopoLVM | 0.43.0: `lvmd` и `node` — 3/3 (по одной на ноду); контроллер пока 2 пода — в `values.yaml` уже `replicaCount: 3`, нужен `helm upgrade` (команда в [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)) |
+| Metrics Server | не установлен; values и README готовы — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md) (Helm chart 3.14.0 / app 0.9.0) |
 | ingress-nginx, kube-prometheus-stack | не установлены |
 
 ## Ключевые решения
 
 | Параметр | Значение |
-|---|---|
+| --- | --- |
 | ОС | Debian 13.8 (trixie), amd64 netinst |
 | Kubernetes | v1.36.7 (kubeadm; Cilium 1.20.5 тестируется с 1.33–1.36) |
 | Дистрибутив k8s | kubeadm (vanilla) |
@@ -63,18 +64,19 @@
 | Runtime | containerd.io 2.4.2 (версия пиннится `apt-mark hold`) |
 | HA control-plane | kube-vip v1.3.2 (VIP `192.168.88.2`, ARP + leader election) — [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md) |
 | CNI | Cilium 1.20.x, `kubeProxyReplacement=true` |
-| LB | Cilium LB IPAM + BGP Control Plane |
+| LB | Cilium LB IPAM + BGP Control Plane; L2-анонсы (ARP) — для клиентов из LAN `192.168.88.0/24` |
 | Pod / Service CIDR | `10.42.0.0/16` / `10.96.0.0/12` |
 | BGP | Cilium (ASN 64513) ↔ MikroTik (ASN 64512), eBGP |
-| Ingress | ingress-nginx как `LoadBalancer` |
+| Ingress / L7 | Cilium Gateway API v1.6.3 (`GatewayClass cilium`; CRD — в офлайн-наборе preseed) — [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md); ingress-nginx — по необходимости |
 | Storage | TopoLVM 0.43.0 (CSI на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
+| PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
 | LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
-| Observability | kube-prometheus-stack + Hubble |
+| Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; kube-prometheus-stack + Hubble |
 
 ## IP-план
 
 | Компонент | Адрес / значение |
-|---|---|
+| --- | --- |
 | LAN | `192.168.88.0/24` |
 | MikroTik (шлюз) | `192.168.88.1`, ASN 64512 |
 | VIP API server (kube-vip) | `192.168.88.2` |
@@ -88,17 +90,29 @@
 ## Этапы
 
 ### Фаза 0 — MikroTik
+
 - Статические DHCP-leases нод + исключение `.2` и `.200–240` из DHCP → `mikrotik/dhcp-reservations.rsc`.
 - BGP-инстанс и eBGP-пиры к нодам → `mikrotik/bgp.rsc` (запускать после старта кластера;
   все три пира — `nuc1`/`nuc2`/`nuc3` — активны, на роутере 3× `ESTABLISHED`).
 
 ### Фаза 1 — Подготовка NUC (Debian 13.8)
+
 - Вариант А (закрытый контур, рекомендуется): готовый golden-образ —
   [`../packer/README.md`](../packer/README.md): образ 6 GiB из официального
   cloud-образа Debian 13 (containerd, kubeadm 1.36.7, образы Cilium/TopoLVM,
-  helm-чарты внутри), `dd` на диск ноды, первый старт создаёт VG `nuc-vg`.
+  helm-чарты внутри), `dd` на диск ноды (или загрузочной флешкой-установщиком —
+  [`../packer/installer/README.md`](../packer/installer/README.md)), первый старт
+  создаёт VG `nuc-vg`.
 - Вариант Б (с интернетом): установка с флешки —
   `debian-13.8.0-amd64-netinst.iso` → [`usb-install-debian.md`](usb-install-debian.md).
+- Вариант В (закрытый контур, штатный установщик): Debian 13.8 **DVD-1** +
+  preseed, k8s-пакеты/образы/helm встроены в ISO — нода ставится автоответами
+  без сети, k8s-слой добавляется в конце установки; kube-vip static pod
+  разворачивается автоматически (`nuc-kube-vip`: `vip_interface` — из default
+  route), на `nuc1` автоматически выполняется `kubeadm init` (`nuc-bootstrap`),
+  затем `nuc-stack` ставит Gateway API → Cilium (+ LB IPAM/BGP) → TopoLVM и
+  снимает taint control-plane при числе нод ≤ 3 —
+  [`../packer/preseed/README.md`](../packer/preseed/README.md).
 - BIOS: VT-x/VT-d on, Secure Boot off.
 - ОС, адреса из DHCP-резерваций (`.11`/`.12`, для `nuc3` — `.13`), hostname, `/etc/hosts`,
   пользователь `user` (в группе `sudo`).
@@ -115,6 +129,7 @@
   (`apt-mark hold`), `bootstrap-nodes.md` остаётся для ручной установки.
 
 ### Фаза 2 — Bootstrap кластера
+
 ```bash
 kubeadm init \
   --pod-network-cidr=10.42.0.0/16 \
@@ -123,18 +138,44 @@ kubeadm init \
   --upload-certs \
   --skip-phases=addon/kube-proxy
 ```
+
 - kube-vip static pod на всех control-plane (VIP `192.168.88.2`) — манифест и
   порядок шагов: [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md).
-  Файл кладётся в `/etc/kubernetes/manifests/` **до** `kubeadm init`.
+  Файл кладётся в `/etc/kubernetes/manifests/` **до** `kubeadm init`
+  (в preseed-варианте — автоматически: `nuc-kube-vip` подставляет интерфейс
+  из default route).
 - `kubeadm join --control-plane` для NUC-2/3; kube-vip на join-нодах — после
-  `join` (kubelet подхватывает манифест сам).
+  `join` (kubelet подхватывает манифест сам). На preseed-нодах `kubeadm init`
+  на `nuc1` выполняется автоматически (`nuc-bootstrap`), а join-команда с
+  токеном/сертификатом сохраняется на `nuc1` в
+  `/var/lib/nuc-bootstrap/control-plane-join.sh` (секрет, в git не попадает).
 
 > Сейчас нод три: `kubeadm init` на `nuc1`, затем `join --control-plane` на `nuc2`
 > и `nuc3`. Это HA-минимум — etcd-кворум 2/3, потеря любой одной ноды кластер не
 > останавливает (двух подряд — останавливает). Пошаговый порядок ввода ноды —
 > [`add-nodes.md`](add-nodes.md).
 
+- **Сразу после `kubeadm init`** примените базовые кластерные объекты —
+  `PriorityClass` (`high-priority`/`medium-priority`/`low-priority`) и ограничение
+  неконтролируемого использования `high-priority` (обоснование, проверка и
+  порядок — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md)):
+
+  ```bash
+  kubectl apply -f k8s/priority-classes/priorityclass.yaml
+  kubectl apply -f k8s/priority-classes/validatingadmissionpolicy-high-priority.yaml
+  kubectl apply -f k8s/priority-classes/resourcequota-deny-high-priority.yaml
+  ```
+
+  `PriorityClass` — cluster-scoped и не зависит от CNI, поэтому шаг выполняется
+  до Фазы 3 (Cilium). `high-priority` разрешён только в системных namespace с
+  меткой `priority.homelab.io/allow-high-priority=true`; `ResourceQuota`
+  `deny-high-priority` из файла создаётся в `default` — повторите её в каждом
+  прикладном namespace (`metadata.namespace`), см. README. На нодах из
+  [`../packer/preseed/README.md`](../packer/preseed/README.md) шаг выполняется
+  автоматически после `kubeadm init` (юнит `nuc-priority-classes`).
+
 ### Фаза 3 — Cilium (Helm)
+
 Конфигурация — в `k8s/cilium/values.yaml` (версия чарта пиннится в команде):
 
 ```bash
@@ -146,28 +187,50 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
   -f k8s/cilium/values.yaml
 ```
 
+> В закрытом контуре (ноды из [`../packer/preseed/README.md`](../packer/preseed/README.md)
+> или golden-образа) `helm repo add` недоступен: чарт ставится из локального
+> файла `/opt/offline/charts/cilium-1.20.5.tgz` с тем же `values.yaml`, а CRD
+> Gateway API — из `/opt/offline/gateway-api/` **до** чарта. На preseed-нодах
+> весь порядок (init → CRD → Cilium → LB IPAM/BGP → TopoLVM) выполняется
+> автоматически юнитами `nuc-bootstrap` и `nuc-stack`; ручной fallback —
+> раздел «Init k8s → Cilium → TopoLVM — ручной fallback» в README preseed.
+
 ### Фаза 4 — LB IPAM + BGP-анонсы (CRD Cilium)
+
 - `CiliumLoadBalancerIPPool` — пул `192.168.88.200–240`.
 - `CiliumBGPClusterConfig` — ASN 64513, peer `192.168.88.1` (ASN 64512).
 - `CiliumBGPPeerConfig` — graceful restart + `ipv4/unicast`, `advertisements.matchLabels: advertise=bgp`.
 - `CiliumBGPAdvertisement` — `advertisementType: Service`, `addresses: [LoadBalancerIP]`.
+- L2-анонсы LB-IP (`l2announcements.enabled: true` + `CiliumL2AnnouncementPolicy`
+  `lab-l2`) — без них клиенты из LAN (та же подсеть, что и ноды) не доходят до
+  LB-IP: они ARP-ят адрес напрямую, а BGP-анонс видит только MikroTik.
 
 ### Фаза 5 — BGP на MikroTik
+
 - `mikrotik/bgp.rsc` (см. раздел выше).
 
 ### Фаза 6 — Верификация BGP + ECMP
+
 - `/routing/bgp/session/print` → 3× `ESTABLISHED` (по одной сессии на ноду).
 - `/ip/route/print` → LB-префиксы через ECMP.
 
 ### Фаза 7 — Ingress / Storage / Observability
-- ingress-nginx (`Service` `LoadBalancer`), TopoLVM (локальные LVM-тома в thin-pool
-  `nuc-vg/topolvm_thinpool`), kube-prometheus-stack, Hubble.
+
+- Cilium Gateway API (`GatewayClass cilium`, CRD v1.6.3 из `/opt/offline`) —
+  [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md); ingress-nginx —
+  опционально (`Service` `LoadBalancer`), TopoLVM (локальные LVM-тома в thin-pool
+  `nuc-vg/topolvm_thinpool`; в закрытом контуре чарт —
+  `/opt/offline/charts/topolvm-17.4.0.tgz`), Metrics Server (метрики для HPA и
+  `kubectl top`; Helm chart 3.14.0 — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md)),
+  kube-prometheus-stack, Hubble.
 
 ### Фаза 8 — Приёмка
+
 - Тестовое приложение + `Service` `LoadBalancer` с меткой `bgp: advertise`.
 - `curl` LB-IP из LAN, проверка ECMP и failover (гашение ноды → отзыв маршрута).
 
 ### Фаза 9 (опц.) — GitOps и бэкап
+
 - Flux/Argo CD, Ansible, Velero.
 
 ## Структура репозитория
@@ -178,9 +241,12 @@ homelab/
 ├── mikrotik/              # *.rsc: dhcp-reservations, bgp (+ README)
 ├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
 ├── k8s/
-│   ├── cilium/            # helm values + CRD (IPPool, BGP*, Advertisement)
+│   ├── cilium/            # helm values + CRD (IPPool, BGP*, Advertisement, Gateway API)
 │   ├── kube-vip/          # static pod + RBAC
-│   ├── ingress/           # ingress-nginx
+│   ├── gateway-api/       # Cilium Gateway API: пример Gateway/HTTPRoute + README
+│   ├── priority-classes/  # PriorityClass (high/medium/low) + защита high-priority
+│   ├── metrics-server/    # metrics-server (Helm): метрики для kubectl top/HPA
+│   ├── ingress/           # ingress-nginx (опционально)
 │   ├── storage/           # topolvm (CSI на LVM: локальные тома в thin-pool)
 │   └── monitoring/        # kube-prometheus-stack, hubble
 └── apps/                  # пример приложения для приёмки

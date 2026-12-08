@@ -1,0 +1,122 @@
+# Gateway API «hello world»: Gateway класса cilium + HTTPRoute к nginx.
+# Назначение — smoke-тест Cilium Gateway API в закрытом контуре.
+#
+# Предусловия (порядок важен):
+#   1) установлены CRD Gateway API v1.6.3
+#      (на ноде из preseed: /opt/offline/gateway-api/standard-install.yaml);
+#   2) Cilium обновлён с gatewayAPI.enabled=true (k8s/cilium/values.yaml);
+#   3) настроены LB IPAM (пул 192.168.88.200–240) и BGP Control Plane;
+#   4) ноды могут получить образ nginx:stable-alpine3.24 (как image ниже): из
+#      Docker Hub либо из private registry 192.168.88.210:5000
+#      (packer/registry/README.md) — тогда замените image на полное имя.
+#
+# Применение:
+#   kubectl apply -f k8s/gateway-api/httproute-example.yaml
+#
+# Почему infrastructure.labels: Cilium создаёт для Gateway Service
+# cilium-gateway-http-gateway; CiliumBGPAdvertisement выбирает сервисы по метке
+# bgp=advertise (k8s/cilium/bgp-advertisement.yaml), поэтому метка должна быть
+# на сгенерированном Service. Gateway API v1.6.3 (standard) поддерживает
+# spec.infrastructure.labels — Cilium переносит её на Service.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gateway-demo
+  labels:
+    app.kubernetes.io/part-of: homelab
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx
+  namespace: gateway-demo
+  labels:
+    app.kubernetes.io/name: nginx
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nginx
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nginx
+        app.kubernetes.io/part-of: homelab
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:stable-alpine3.24
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx
+  namespace: gateway-demo
+  labels:
+    app.kubernetes.io/name: nginx
+    app.kubernetes.io/part-of: homelab
+spec:
+  selector:
+    app.kubernetes.io/name: nginx
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: http-gateway
+  namespace: gateway-demo
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  gatewayClassName: cilium
+  # Метка переносится на Service cilium-gateway-http-gateway и включает
+  # BGP-анонс LB-IP через MikroTik (selector в bgp-advertisement.yaml).
+  infrastructure:
+    labels:
+      bgp: advertise
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nginx-route
+  namespace: gateway-demo
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - name: http-gateway
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: nginx
+          port: 80

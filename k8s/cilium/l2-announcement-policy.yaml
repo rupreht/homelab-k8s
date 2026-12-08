@@ -1,0 +1,37 @@
+# L2-анонсы LB-IP: ARP-ответы на адреса из пула 192.168.88.200–240.
+# Назначение — сделать LB-IP доступными для клиентов, которые находятся в той же
+# L2-сети, что и ноды (они ARP-ят LB-IP напрямую и не идут через MikroTik).
+#
+# Предусловия (порядок важен):
+#   1) Cilium установлен/обновлён с l2announcements.enabled=true
+#      (k8s/cilium/values.yaml) — без флага анонсер не запускается;
+#   2) CRD CiliumL2AnnouncementPolicy есть в кластере (ставится чартом Cilium);
+#   3) у сервиса externalTrafficPolicy: Cluster (не Local) — требование фичи;
+#      для Gateway API это дефолт чарта;
+#   4) LB-IP выделен Cilium LB IPAM (анонсируются только такие адреса).
+#
+# Применение:
+#   kubectl apply -f k8s/cilium/l2-announcement-policy.yaml
+#
+# Почему так:
+#   * nodeSelector — все Linux-ноды участвуют в выборах лидера на каждый IP;
+#   * interfaces — только LAN-интерфейсы нод: на nuc1/nuc2 это wlp0s20f3,
+#     на nuc3 — wlo1; оба матчатся регулярным выражением ^wl. Служебные
+#     cilium_*/lxc* и недоступный eno1 (NO-CARRIER) не попадают;
+#   * loadBalancerIPs: true — анонсируем именно LB-IP сервисов (то, что нужно);
+#     externalIPs: false — ExternalIP-сервисов в лабе нет, лишние ARP-ответы
+#     не нужны.
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: lab-l2
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/os: linux
+  interfaces:
+    - ^wl
+  loadBalancerIPs: true
+  externalIPs: false

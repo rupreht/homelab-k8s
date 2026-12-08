@@ -10,11 +10,18 @@ Runbook: как ввести третий Intel NUC в лабораторию �
 > kube-vip на `nuc3` скопирован, но `vip_interface` остался `wlp0s20f3`, а
 > интерфейс ноды — `wlo1` (нужен `sed` из шага 5 + `systemctl restart kubelet`).
 > Runbook оставлен как памятка для повторного ввода или добавления следующей ноды.
+>
+> Для нод, установленных из [`../packer/preseed/README.md`](../packer/preseed/README.md):
+> шаги bootstrap (containerd/kubeadm) и автоустановка стека уже выполнены;
+> `kubeadm init` на `nuc1` делается автоматически (`nuc-bootstrap`), а после
+> `kubeadm join --control-plane` юнит `nuc-stack` при числе нод ≤ 3 сам снимает
+> taint control-plane со всех нод. Ручная команда ниже нужна только для
+> кластера > 3 нод или при отладке.
 
 ## Что меняется по шагам
 
 | Слой | Изменение | Где описано |
-|---|---|---|
+| --- | --- | --- |
 | MikroTik DHCP | статический lease `192.168.88.13` → MAC `nuc3` | [`../mikrotik/dhcp-reservations.rsc`](../mikrotik/dhcp-reservations.rsc) |
 | ОС | Debian 13.8, hostname `nuc3`, VG `nuc-vg` | [`usb-install-debian.md`](usb-install-debian.md) |
 | Нода | containerd 2.4.2, kubeadm/kubelet/kubectl v1.36.7, swap off | [`bootstrap-nodes.md`](bootstrap-nodes.md) |
@@ -144,6 +151,11 @@ sudo kubeadm join 192.168.88.2:6443 \
 Ожидаемо в конце: `This node has joined the cluster and a new control plane
 instance was created`.
 
+> На preseed-ноде после join сработает `nuc-stack.service`: стек уже установлен,
+> helm пропускается, а при числе нод ≤ 3 выполняется
+> `kubectl taint nodes --all node-role.kubernetes.io/control-plane-`.
+> Проверка: `kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints --no-headers`.
+
 ## Шаг 5. kube-vip на `nuc3`
 
 Манифест копируется **после** join (kubelet подхватит файл сам). С рабочей
@@ -269,7 +281,7 @@ kubectl -n kube-system exec \
 ## Диагностика
 
 | Симптом | Причина и решение |
-|---|---|
+| --- | --- |
 | `kubeadm join`: `couldn't validate the identity of the API Server ... x509` | устарел bootstrap-token (24 ч) — пересоздайте: `kubeadm token create --print-join-command` |
 | `kubeadm join --control-plane`: `certificate key ... not found / expired` | `--certificate-key` живёт 2 ч — повторите `kubeadm init phase upload-certs --upload-certs` на `nuc1` и возьмите новый ключ |
 | `preflight`: `hostname "nuc3" could not be resolved` | нет записи в `/etc/hosts` (шаг 3) |

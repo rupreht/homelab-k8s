@@ -70,6 +70,12 @@ kube-vip держит **один** виртуальный адрес `192.168.88
 endpoint `192.168.88.2`, которого никто не держит, и `kubectl` не подключится,
 пока kube-vip не запустится вручную.
 
+> Для нод, установленных по [`packer/preseed`](../../packer/preseed/README.md),
+> шаг с `scp` не нужен: `nuc-kube-vip` определяет интерфейс по default route
+> (`ip route show default`) и кладёт манифест в `/etc/kubernetes/manifests/`
+> автоматически (юнит `nuc-kube-vip.service`, вызов из `nuc-wifi`). Ручной
+> `scp` ниже — для нод, установленных иначе ([`../../docs/bootstrap-nodes.md`](../../docs/bootstrap-nodes.md)).
+
 ### 1. Проверить/перегенерировать манифест
 
 Файл `kube-vip.yaml` уже сгенерирован официальным генератором kube-vip **v1.3.2**
@@ -187,15 +193,15 @@ kube-vip стартует и остаётся **standby**: лидер уже е�
 > ```bash
 > # из каталога k8s/kube-vip: подставить интерфейс nuc3 в значение env
 > # (запись `;}` нужна, чтобы команда работала и в BSD/macOS sed, и в GNU sed)
-> sed '/name: vip_interface/{n;s/value: .*/value: wlo1/;}' kube-vip.yaml > kube-vip-nuc3.yaml
-> grep -A1 'name: vip_interface' kube-vip-nuc3.yaml   # ожидаемо value: wlo1
+> sed '/name: vip_interface/{n;s/value: .*/value: wlo1/;}' kube-vip.yaml > kube-vip.yaml
+> grep -A1 'name: vip_interface' kube-vip.yaml   # ожидаемо value: wlo1
 >
-> scp kube-vip-nuc3.yaml 192.168.88.13:/tmp/kube-vip.yaml
+> scp kube-vip.yaml 192.168.88.13:/tmp/kube-vip.yaml
 > ssh 192.168.88.13 \
 >   'sudo cp /tmp/kube-vip.yaml /etc/kubernetes/manifests/kube-vip.yaml'
 > ```
 >
-> `kube-vip-nuc3.yaml` — локальная копия под конкретную ноду, в git её не коммитим.
+> `kube-vip.yaml` — локальная копия под конкретную ноду, в git её не коммитим.
 
 ## Проверка
 
@@ -362,7 +368,7 @@ users:
 
 | Параметр (env в манифесте) | Значение | Зачем |
 |---|---|---|
-| `vip_interface` | `wlp0s20f3` | интерфейс, на который вешается VIP; должен существовать на ноде |
+| `vip_interface` | `wlp0s20f3` | интерфейс, на который вешается VIP; должен существовать на ноде (в preseed-варианте подставляется из default route) |
 | `vip_subnet` | `32` | ARP-режим: адрес висит как `/32`, сеть узнаёт о нём по ARP |
 | `address` / `port` | `192.168.88.2` / `6443` | сам VIP и порт API |
 | `cp_enable` / `cp_namespace` | `true` / `kube-system` | режим control-plane и namespace для Lease |

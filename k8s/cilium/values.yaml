@@ -9,6 +9,10 @@
 #   - kubeProxyReplacement=true  встраивает LB/NAT в eBPF (kube-proxy не нужен).
 #   - k8sServiceHost/Port        API доступен по VIP kube-vip (192.168.88.2:6443).
 #   - bgpControlPlane.enabled    включает Cilium BGP Control Plane (CRD *BGP*).
+#   - gatewayAPI.enabled         включает Cilium Gateway API (L7 через cilium-envoy).
+#     Требует установленных CRD Gateway API v1.6.3 (k8s/gateway-api/README.md).
+#   - l2announcements.enabled    ARP-ответы на LB-IP для клиентов в той же L2-сети
+#     (BGP-анонс виден только MikroTik, см. комментарий ниже).
 
 ipam:
   mode: cluster-pool
@@ -24,8 +28,93 @@ k8sServicePort: 6443
 bgpControlPlane:
   enabled: true
 
+# Gateway API (k8s/gateway-api). Контроллер — cilium-operator, L7-прокси —
+# cilium-envoy; оба образа уже в packer/images.list, в закрытом контуре ничего
+# не докачивается. ВАЖНО: CRD Gateway API v1.6.3 должны быть установлены ДО
+# этого флага (порядок — k8s/gateway-api/README.md), иначе cilium-operator
+# пишет "Required GatewayAPI resources are not found". GatewayClass `cilium`
+# создаётся автоматически (gatewayClass.create: auto — дефолт чарта).
+gatewayAPI:
+  enabled: true
+
+# --- L2-анонсы LB-IP (клиенты в той же L2-сети, что и ноды) ------------------
+# Зачем: CiliumBGPAdvertisement отдаёт LB-IP роутеру как /32, но клиент из
+# 192.168.88.0/24 (та же подсеть, что у нод) идёт не через MikroTik, а напрямую
+# ARP-запросом «кто такой 192.168.88.200?». Без L2-анонсов ARP никто не
+# отвечает: ping/curl на LB-IP висят до таймаута, при этом nodePort той же
+# ноды отдаёт 200 (то есть Envoy/HTTPRoute/backend исправны).
+#
+# Как работает: Cilium выбирает одного лидера на каждый LB-IP (lease в
+# coordination.k8s.io) и отвечает ARP/gratuitous ARP с интерфейсов, разрешённых
+# CiliumL2AnnouncementPolicy (k8s/cilium/l2-announcement-policy.yaml).
+# Балансировки до попадания трафика в кластер нет — это ограничение L2-анонсов;
+# BGP/ECMP остаётся для клиентов из других подсетей.
+#
+# ВАЖНО: L2-анонсы несовместимы с externalTrafficPolicy=Local (IP может
+# анонсироваться нодой без подов → дропы). У сервисов Gateway API политика
+# Cluster — дефолт чарта (gatewayAPI.serviceExternalTrafficPolicy: Cluster),
+# менять не нужно.
+#
+# k8sClientRateLimit: L2-анонсы постоянно продлевают lease → повышенный трафик
+# к API-серверу. Дефолт (5/10 QPS) быстро упирается. Sizing из docs.cilium.io:
+# QPS ≈ #LB-сервисов / leaseRenewDeadline (5s) плюс запас под остальные фичи
+# агента; для лаборатории (единицы сервисов) 20/40 — с большим запасом.
+l2announcements:
+  enabled: true
+
+k8sClientRateLimit:
+  qps: 20
+  burst: 40
+
+# --- Устойчивость к вытеснению (node-pressure eviction) ----------------------
+# Без этих параметров поды Cilium — BestEffort (нет requests) с приоритетом 0:
+# при нехватке памяти kubelet вытесняет их первыми (Node-pressure Eviction:
+# сначала поды с usage > requests, затем по приоритету). Встроенные классы
+# system-* выше прикладных high/medium/low; ValidatingAdmissionPolicy
+# restrict-high-priority их не блокирует (проверяет только high-priority),
+# поэтому метка priority.homelab.io/allow-high-priority на kube-system не нужна.
+#
+# Почему так:
+#   * priorityClassName=system-node-critical — защита от вытеснения и preemption;
+#     kubelet даёт таким контейнерам oom_score_adj=-997;
+#   * resources.requests переводит под из BestEffort в Burstable: пока
+#     потребление ниже requests, под вытесняется в последнюю очередь;
+#   * limits не дают агенту «съесть» ноду и ограничивают его при пиках.
+# Значения — стартовые для NUC8i5 (16 GiB). Если фактическое потребление
+# (crictl stats) выше memory.requests — поднимайте requests, а не только limits,
+# иначе под снова попадёт в группу «usage > requests».
+priorityClassName: system-node-critical
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# cilium-operator — Deployment, критичен для IPAM/BGP/Gateway API.
 operator:
   replicas: 1
+  priorityClassName: system-cluster-critical
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+# cilium-envoy — L7-прокси Gateway API (gatewayAPI.enabled=true).
+envoy:
+  priorityClassName: system-node-critical
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
 # Туннельный режим (VXLAN) — безопасный дефолт для одного интерфейса.
 # Для native-routing по BGP раскомментируйте (нужен маршрут pod-сети на MikroTik):

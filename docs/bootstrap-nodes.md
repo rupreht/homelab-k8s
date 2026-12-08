@@ -12,7 +12,7 @@
 ## Версии
 
 | Компонент | Версия | Источник |
-|---|---|---|
+| --- | --- | --- |
 | ОС | Debian 13.8 (trixie), amd64, kernel 6.12, cgroup v2 | netinst |
 | containerd | `containerd.io=2.4.2-4~debian.13~trixie` | репозиторий Docker (`download.docker.com/linux/debian`, `trixie`) |
 | kubeadm / kubelet / kubectl | `1.36.7-1.1` | `pkgs.k8s.io/core:/stable:/v1.36/deb` |
@@ -38,17 +38,21 @@
 1. Debian 13.8 установлена, нода получила статический адрес из DHCP-резервации
    (`.11`/`.12`, для `nuc3` — `.13`), пользователь в группе `sudo`, есть интернет и шлюз
    `192.168.88.1` (см. [`../mikrotik/README.md`](../mikrotik/README.md)).
+
 2. **Уникальный hostname** на каждой ноде (`nuc1`/`nuc2`/`nuc3`) и его
    разрешение в собственный IP — kubeadm падает, если `hostname` не резолвится
    или повторяется на другой ноде.
+
 3. **Swap выключен** (kubelet по умолчанию его не использует, а kubeadm
    preflight падает при активном swap).
+
 4. **cgroup v2** — в Debian 13 это дефолт; containerd 2.x работает с v2.
+
 5. Свободные порты (firewall на Debian по умолчанию выключен, но если
    включите `ufw`/`nftables` — откройте):
 
    | Порт | Протокол | Назначение |
-   |---|---|---|
+   | --- | --- | --- |
    | `6443` | TCP | API server (на всех control-plane) |
    | `2379–2380` | TCP | etcd (между control-plane) |
    | `10250` | TCP | kubelet API |
@@ -277,7 +281,7 @@ sudo systemctl enable kubelet
 упадёт на preflight:
 
 | Проверка | Команда | Ожидаемо |
-|---|---|---|
+| --- | --- | --- |
 | Версии пакетов | `kubeadm version -o short; kubelet --version; kubectl version --client` | `v1.36.7` везде |
 | Swap выключен | `swapon --show` | пустой вывод |
 | Модули | `lsmod \| grep -E '^(overlay\|br_netfilter)'` | обе строки |
@@ -341,10 +345,18 @@ sudo kubeadm init \
   NUC8i5BEK2 обычно `enp0s31f6`). Порядок шагов, join-ноды и проверка VIP —
   [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md).
 
+  > Ноды, установленные по [`../packer/preseed/README.md`](../packer/preseed/README.md),
+  > этот шаг не требуют: манифест с уже подставленным `vip_interface`
+  > (интерфейс default route) кладёт `nuc-kube-vip` автоматически. Там же
+  > `nuc-bootstrap` на `nuc1` сам выполняет `kubeadm init`, а `nuc-stack` —
+  > Gateway API → Cilium (+ LB IPAM/BGP) → TopoLVM; join-команда для
+  > `nuc2`/`nuc3` сохраняется на `nuc1` в
+  > `/var/lib/nuc-bootstrap/control-plane-join.sh`.
+
 ## Диагностика
 
 | Симптом | Причина и решение |
-|---|---|
+| --- | --- |
 | `kubeadm init`: `[ERROR Swap]: running with swap on is not supported` | swap вернулся после перезагрузки — шаг 2, проверьте `/etc/fstab` |
 | `[ERROR FileContent--proc-sys-net-bridge-bridge-nf-call-iptables]` | не загружен `br_netfilter` или не применён `sysctl --system` |
 | `[ERROR CRI]: container runtime is not running` | containerd не стартовал (`journalctl -u containerd -e`) или в конфиге `disabled_plugins` — перегенерируйте `containerd config default` |

@@ -5,7 +5,7 @@ NUC-1/2/3 (см. [`plan.md`](plan.md), Фаза 1). Основной сцена�
 или Intel), альтернативы для Linux и Windows — ниже.
 
 | Параметр | Значение |
-|---|---|
+| --- | --- |
 | Образ | `~/Downloads/debian-13.8.0-amd64-netinst.iso` (758 MiB / 794 820 608 байт) |
 | SHA-256 образа | `3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e` |
 | Носитель | USB-флешка ≥ 1 GiB (всё её содержимое будет уничтожено) |
@@ -159,7 +159,7 @@ diskutil list external physical
 ## Если что-то пошло не так
 
 | Симптом | Причина и решение |
-|---|---|
+| --- | --- |
 | `dd: /dev/rdisk5: Operation not permitted` | Терминалу нет доступа к диску: System Settings → Privacy & Security → **Full Disk Access** → добавить Terminal/iTerm → перезапустить терминал |
 | `dd: /dev/rdisk5: Resource busy` | Раздел смонтирован: `diskutil unmountDisk /dev/disk5`, затем `diskutil unmount force /dev/disk5` |
 | `dd: /dev/rdisk5: Invalid argument` | Указан раздел (`disk5s1`/`rdisk5s1`) вместо диска — нужен `/dev/rdisk5` |
@@ -167,4 +167,3 @@ diskutil list external physical
 | NUC не видит флешку в boot menu | Secure Boot/Fast Boot включены, флешка в USB 3.x порту (попробуйте USB 2.0), либо образ записан в ISO-режиме — перезаписать в DD |
 | `SHA256SUMS` не совпал | Битый образ или флешка — скачать ISO заново, попробовать другой носитель |
 | Инсталлятор падает на «Detect network hardware» | Нет линка/кабеля, либо MAC не в резервации — временно оставить DHCP-пул |
-

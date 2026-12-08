@@ -3,14 +3,22 @@
 ## Файлы
 
 | Файл | Назначение |
-|---|---|
-| `values.yaml` | Helm values (LB IPAM, kube-proxy replacement, BGP Control Plane) |
+| --- | --- |
+| `values.yaml` | Helm values (LB IPAM, kube-proxy replacement, BGP Control Plane, Gateway API) |
 | `lb-ipam-pool.yaml` | `CiliumLoadBalancerIPPool` — пул `192.168.88.200–240` |
 | `bgp-cluster-config.yaml` | `CiliumBGPClusterConfig` — ASN 64513, пир на MikroTik |
 | `bgp-peer-config.yaml` | `CiliumBGPPeerConfig` — таймеры, graceful restart, families |
 | `bgp-advertisement.yaml` | `CiliumBGPAdvertisement` — анонс LB-IP сервисов |
+| `l2-announcement-policy.yaml` | `CiliumL2AnnouncementPolicy` — ARP-ответы на LB-IP для клиентов в той же L2-сети (`wl*`) |
 
 ## Установка
+
+> **Порядок для Gateway API.** В `values.yaml` включён `gatewayAPI.enabled=true`.
+> Перед `helm upgrade` установите CRD Gateway API v1.6.3
+> ([`../gateway-api/README.md`](../gateway-api/README.md)); без них
+> cilium-operator пишет `Required GatewayAPI resources are not found`. Если
+> Cilium уже был установлен без CRD — просто примените CRD и повторите
+> `helm upgrade --install`, затем перезапустите оператор и агенты.
 
 ```bash
 helm repo add cilium https://helm.cilium.io/
@@ -43,6 +51,33 @@ kubectl -n kube-system rollout restart ds/cilium
 
 Затем поднять BGP на стороне MikroTik (`../mikrotik/bgp.rsc`).
 
+## L2-анонсы LB-IP (клиенты в LAN)
+
+BGP-анонс отдаёт LB-IP **только роутеру**: клиент, который находится в той же
+подсети `192.168.88.0/24`, что и ноды, идёт не через MikroTik, а ARP-запросом
+напрямую. Без L2-анонсов ARP на LB-IP никто не отвечает — `curl`/`ping` висят
+до таймаута, хотя `curl http://<IP-ноды>:<nodePort>/` отдаёт `200` (то есть
+Envoy/HTTPRoute/backend исправны).
+
+Порядок важен: **сначала** `helm upgrade` с `l2announcements.enabled: true`
+(флаг уже в [`values.yaml`](values.yaml), раздел «L2-анонсы LB-IP»), **потом**
+политика — без флага анонсер не запускается и политика ни на что не влияет.
+
+```bash
+# 1) флаг l2announcements.enabled=true — тем же helm upgrade --install (см. «Установка»)
+# 2) после раскатки агентов — политика анонса
+kubectl apply -f l2-announcement-policy.yaml
+```
+
+Что делает [`l2-announcement-policy.yaml`](l2-announcement-policy.yaml): на
+каждый LB-IP Cilium выбирает лидера (lease
+`cilium-l2announce-<ns>.<svc>` в `kube-system`) и отвечает ARP/gratuitous ARP
+с интерфейсов `^wl` (`wlp0s20f3` на `nuc1`/`nuc2`, `wlo1` на `nuc3`).
+Ограничения фичи: балансировки до попадания трафика в кластер нет (анонсирует
+один лидер), `externalTrafficPolicy: Local` несовместим (нужен `Cluster` —
+у сервисов Gateway API это дефолт), анонсируются только IP из LB IPAM.
+BGP/ECMP при этом остаётся для клиентов из других подсетей.
+
 ## Проверка
 
 ```bash
@@ -54,10 +89,72 @@ cilium bgp peers
 
 # статус кластерного конфига / advertisement
 kubectl get ciliumbgpclusterconfigs,ciliumbgppeerconfigs,ciliumbgpadvertisements
+
+# L2-анонсы: политика принята, лидер по каждому LB-IP выбран
+kubectl get ciliuml2announcementpolicies
+kubectl -n kube-system get leases | grep cilium-l2announce
 ```
+
+Проверка L2-анонса с клиента в LAN (той же подсети, что и ноды):
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://192.168.88.200/   # 200
+arp -n 192.168.88.200        # MAC одной из нод, не "(incomplete)"
+```
+
+Ожидаемо: код `200`, в `arp` — MAC интерфейса ноды-лидера
+(`wlp0s20f3`/`wlo1`). `ping` на LB-IP при этом может **не** отвечать: ICMP до
+LB-IP не проксируется через `cilium-envoy` — проверяйте `curl`, а не `ping`.
 
 На MikroTik — `mikrotik/README.md` → `/routing/bgp/session/print`
 (3× `ESTABLISHED` — по одной сессии на каждую ноду).
+
+## Защита от вытеснения подов (PriorityClass и requests)
+
+При нехватке ресурсов kubelet вытесняет поды по правилам
+[Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/):
+сначала `BestEffort`/`Burstable` с потреблением **выше** `requests`, затем все
+остальные (внутри группы — по приоритету). Поэтому в `values.yaml` заданы
+приоритет и ресурсы для всех компонентов Cilium:
+
+| Компонент | `priorityClassName` | `resources` (requests / limits) |
+| --- | --- | --- |
+| cilium-agent (`k8s-app=cilium`) | `system-node-critical` | 100m/256Mi · 500m/512Mi |
+| cilium-operator | `system-cluster-critical` | 50m/64Mi · 200m/128Mi |
+| cilium-envoy | `system-node-critical` | 100m/128Mi · 500m/256Mi |
+
+Почему так:
+
+- Встроенные `system-node-critical`/`system-cluster-critical` уже есть в кластере
+  и выше прикладных `high-priority`/`medium-priority`/`low-priority`
+  ([`../priority-classes/README.md`](../priority-classes/README.md)).
+  `ValidatingAdmissionPolicy restrict-high-priority` их не ограничивает — она
+  проверяет только `high-priority`, поэтому метка
+  `priority.homelab.io/allow-high-priority=true` на `kube-system` **не нужна**.
+- `priorityClassName` без `requests` не спасает: BestEffort-под вытесняется
+  первым даже с высоким приоритетом. `requests` переводят под в Burstable, и пока
+  потребление ниже `requests`, он вытесняется в последнюю очередь.
+- `PodDisruptionBudget` здесь не поможет: он защищает только от добровольных
+  вытеснений (`kubectl drain`, autoscaler), а не от node-pressure eviction.
+
+Применяется тем же `helm upgrade --install` (см. «Установка»). Проверка:
+
+```bash
+kubectl -n kube-system get pods -l k8s-app=cilium \
+  -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priorityClassName,QOS:.status.qosClass
+
+kubectl -n kube-system get pods -l io.cilium/app=operator \
+  -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priorityClassName,QOS:.status.qosClass
+```
+
+Ожидаемо: у `cilium-*` `PRIORITY=system-node-critical`, у `cilium-operator-*` —
+`system-cluster-critical`, `QOS=Burstable` (requests/limits заполнены).
+
+> Если фактическое потребление агента выше `memory.requests` — увеличьте
+> `requests` (а не только `limits`): иначе под снова попадёт в группу
+> «usage > requests» и будет вытесняться первым. Посмотреть потребление без
+> metrics-server: `crictl stats` на ноде (или `kubectl top pod`, когда появится
+> kube-prometheus-stack/metrics-server).
 
 ## Как выдать сервису анонсируемый LB-IP
 
@@ -76,4 +173,28 @@ spec:
     - port: 80
 ```
 
-IP выдаст LB IPAM из пула `192.168.88.200–240`, а BGP анонсирует его в MikroTik.
+IP выдаст LB IPAM из пула `192.168.88.200–240`. Дальше работают **два**
+механизма, и для LAN нужны оба:
+
+- **BGP** — `/32` уходит в MikroTik, по нему ходят клиенты из *других* подсетей;
+- **L2-анонсы** (`l2-announcement-policy.yaml`) — ARP-ответы на LB-IP для
+  клиентов из `192.168.88.0/24`; без них LB-IP из LAN недоступен.
+
+Если сервис не должен быть виден в LAN — уберите у него метку `bgp: advertise`
+и добавьте `serviceSelector` в политику только для нужных сервисов.
+
+## Gateway API (L7)
+
+Cilium Gateway API включён в `values.yaml` (`gatewayAPI.enabled=true`). CRD
+Gateway API v1.6.3 ставятся отдельно — инструкции и пример Gateway/HTTPRoute:
+[`../gateway-api/README.md`](../gateway-api/README.md).
+
+```bash
+# GatewayClass создаётся Cilium автоматически после установки CRD и релиза
+kubectl get gatewayclass cilium
+```
+
+Gateway с классом `cilium` получает `Service` типа `LoadBalancer` (сервис
+называется `cilium-gateway-<имя-gateway>`); IP выдаёт LB IPAM, BGP-анонс —
+по метке `bgp: advertise` на этом Service (в примере она задаётся через
+`spec.infrastructure.labels`).

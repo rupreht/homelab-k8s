@@ -1,0 +1,74 @@
+# Metrics Server — метрики CPU/памяти для `kubectl top` и Horizontal Pod Autoscaler.
+#
+# Чарт: metrics-server/metrics-server 3.14.0 (appVersion 0.9.0; собран с
+# Kubernetes-зависимостями v1.36.2 — совместим с кластером v1.36.7). Образ
+# чарт пинит сам: registry.k8s.io/metrics-server/metrics-server:v0.9.0.
+# (Образ 0.9.1 уже выпущен, но чарта с ним ещё нет — обновлять образ и чарт
+# вместе, а не переопределять image.tag вручную.)
+#
+# Установка (идемпотентно):
+#   helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+#   helm repo update
+#   helm upgrade --install metrics-server metrics-server/metrics-server --version 3.14.0 \
+#     --namespace kube-system -f values.yaml
+#
+# Почему так:
+#   * args: --kubelet-insecure-tls — kubeadm выдаёт kubelet самоподписанные
+#     serving-сертификаты, которых нет в CA кластера. Без флага metrics-server
+#     не может собрать метрики: в логах "unable to fully scrape metrics", а
+#     `kubectl top` возвращает 500. Флаг отключает только проверку CA у kubelet,
+#     сам трафик остаётся TLS. Строгий вариант — подписать kubelet-сертификаты
+#     CA кластера (serverTLSBootstrap + CSR) и убрать флаг.
+#   * replicas: 1 — для HPA и `kubectl top` достаточно. HA-вариант (2+ реплики)
+#     имеет смысл только вместе с --enable-aggregator-routing=true у
+#     kube-apiserver, иначе агрегатор ходит в один endpoint. См. README.
+#   * priorityClassName: system-cluster-critical — дефолт чарта; фиксируем явно,
+#     чтобы metrics-server не вытеснялся раньше приложений (согласовано с
+#     k8s/priority-classes: встроенный класс выше high/medium/low).
+#   * tolerations на control-plane — все ноды лаборатории control-plane. На
+#     preseed-нодах taint снимается при числе нод <= 3 (nuc-stack), но toleration
+#     оставлен для ручных установок и кластера > 3 нод.
+#   * resources: requests из upstream-рекомендации (100m/200Mi для кластера
+#     до 100 нод). limits намеренно не задаём: CPU-лимит троттлит сбор метрик,
+#     а для eviction kubelet смотрит именно requests. Для 3 нод фактическое
+#     потребление заметно ниже requests.
+#   * apiService.insecureSkipTLSVerify: true и tls.type: metrics-server —
+#     дефолты чарта: metrics-server генерирует self-signed serving-сертификат
+#     при старте, kube-apiserver его не проверяет. Для лаборатории допустимо;
+#     варианты ужесточения (tls.type: helm / cert-manager) — в README.
+
+replicas: 1
+
+priorityClassName: system-cluster-critical
+
+# Дополнительные аргументы. defaultArgs чарта (--cert-dir,
+# --kubelet-use-node-status-port, --metric-resolution=15s,
+# --kubelet-preferred-address-types) не переопределяем.
+args:
+  - --kubelet-insecure-tls
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 200Mi
+
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+
+# APIService v1beta1.metrics.k8s.io регистрируется чартом (apiService.create=true).
+apiService:
+  create: true
+  insecureSkipTLSVerify: true
+
+# Serving-сертификат metrics-server генерирует сам при старте (дефолт чарта).
+tls:
+  type: metrics-server
+
+# Prometheus ServiceMonitor появится вместе с kube-prometheus-stack
+# (k8s/monitoring). Тогда включить оба флага.
+metrics:
+  enabled: false
+serviceMonitor:
+  enabled: false
