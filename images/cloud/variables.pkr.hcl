@@ -9,8 +9,9 @@
 #     поэтому сборка идёт программной эмуляцией. На Linux/x86_64 с /dev/kvm
 #     передайте -var accelerator=kvm — будет в разы быстрее;
 #   * сборка идёт в BIOS-режиме (SeaBIOS): cloud-образ имеет GPT с одной
-#     ext4-партицией и без ESP. Соответственно нода должна грузиться в
-#     Legacy/CSM-режиме (см. README, «Как перенести образ на ноду»).
+#     ext4-партицией и без ESP. Инстанс в облаке (OpenStack/Glance) грузится
+#     дефолтным BIOS; для UEFI нужен OVMF и hw_firmware_type=uefi (см. README,
+#     «Как доставить образ в облако»).
 #
 # ВАЖНО: ssh_password — placeholder. Он действует только внутри образа и должен
 # быть сменён при первом входе (см. README, раздел «Первый вход на ноду»).
@@ -43,7 +44,7 @@ variable "output_directory" {
 # и образы контейнеров (control-plane + Cilium + TopoLVM + kube-vip + registry).
 # Образы импортируются по одному (потоком по HTTP) и сразу удаляются, поэтому
 # пик занятости не превышает размера самого большого тарбола.
-# На реальной ноде диск расширяется при первом старте (scripts/06-firstboot.sh).
+# В инстансе/на ноде диск расширяется при первом старте (scripts/06-firstboot.sh).
 variable "disk_size" {
   type        = string
   description = "Размер виртуального диска при сборке (M/G)"
@@ -102,4 +103,14 @@ variable "http_port" {
   type        = number
   description = "Порт HTTP-сервера сборщика с офлайн-артефактами (гость видит его как 10.0.2.2:<port>)"
   default     = 8321
+}
+
+# Каталог seed-а cloud-init (user-data/meta-data) относительно images/cloud.
+# build.sh подменяет его на `.staging/cloud-init`, где user-data уже отрендерен
+# с личными SSH-ключами; дефолт оставлен, чтобы работал ручной `packer build`
+# без build.sh (тогда образ собирается с placeholder-паролем и без ключей).
+variable "cloud_init_dir" {
+  type        = string
+  description = "Каталог с user-data/meta-data для CD cloud-init (относительно images/cloud)"
+  default     = "http-cloud-init"
 }

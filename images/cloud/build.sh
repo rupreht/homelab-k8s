@@ -20,10 +20,17 @@
 #
 # Использование (из любого каталога):
 #   images/cloud/build.sh                    # закреплённый cloud-образ + сжатие
+#   SSH_AUTHORIZED_KEYS_FILE=~/.ssh/id_ed25519.pub images/cloud/build.sh
 #   PKR_VAR_image_url=/path/image.qcow2 images/cloud/build.sh
 #   images/cloud/build.sh -var accelerator=kvm -var disk_size=8192M
 #   PACKER_SHRINK=0 images/cloud/build.sh    # не уменьшать образ
 #   PACKER_SKIP_BUILD=1 images/cloud/build.sh  # только уменьшить готовый output/*.raw
+#
+# SSH-ключи: сборщик запекает публичные ключи из SSH_AUTHORIZED_KEYS_FILE
+# (по умолчанию ~/.ssh/id_ed25519.pub) в seed cloud-init — образ остаётся
+# доступным по ключу там, где нет метаданных (локальная VM, тест образа). В
+# OpenStack ключ приходит и штатным путём через keypair (--key-name).
+# Приватный ключ никуда не копируется: в .staging/ попадает только .pub.
 #
 # Кэш — общий для обеих сборок: ../../cache/{cloud,http} (в .gitignore).
 
@@ -55,11 +62,12 @@ export PACKER_CACHE_DIR="${CACHE}/cloud"
 
 # --- Уменьшение raw-образа (по умолчанию включено) -----------------------
 # qemu-билдер создаёт raw-диск виртуальным размером disk_size (6 GiB), хотя
-# внутри root-партиции занято ~4 GiB. dd запишет на USB/диск ноды ВЕСЬ
-# виртуальный размер, поэтому образ сжимаем: ext4 → resize2fs -M (+запас),
-# файл обрезаем, backup-GPT переносим в новый конец (sgdisk -e).
-# На ноде nuc-firstboot всё равно растянет корень под реальный диск
-# (scripts/06-firstboot.sh), поэтому компактный образ полностью рабочий.
+# внутри root-партиции занято ~4 GiB. При загрузке в Glance/гипервизор образ
+# передаётся ВЕСЬ виртуальный размер, поэтому образ сжимаем: ext4 →
+# resize2fs -M (+запас), файл обрезаем, backup-GPT переносим в новый конец
+# (sgdisk -e). При первом старте nuc-firstboot всё равно растянет корень под
+# реальный диск (scripts/06-firstboot.sh), поэтому компактный образ полностью
+# рабочий.
 #
 # Управление:
 #   PACKER_SHRINK=0        отключить уменьшение (оставить полный размер);
@@ -412,7 +420,64 @@ for host in mirror.yandex.ru download.docker.com pkgs.k8s.io; do
 done
 echo "==> hosts.extra:"; sed 's/^/    /' "${OFFLINE}/hosts.extra"
 
-# --- 6. Локальный HTTP-сервер с артефактами -----------------------------
+# --- 6. Seed cloud-init с личными SSH-ключами ----------------------------
+# В user-data (шаблон http-cloud-init/user-data) между маркерами
+# __SSH_KEYS_BEGIN__/__SSH_KEYS_END__ подставляются публичные ключи из
+# SSH_AUTHORIZED_KEYS_FILE (по умолчанию ~/.ssh/id_ed25519.pub). Если ключей нет,
+# маркеры и блок вырезаются: образ собирается с placeholder-паролем, как раньше.
+# Рендер — в .staging/cloud-init (в .gitignore), чтобы личные ключи не попадали
+# в git; Packer получает каталог через -var cloud_init_dir.
+STAGING="${HERE}/.staging/cloud-init"
+KEYS_FILE="${SSH_AUTHORIZED_KEYS_FILE:-${HOME}/.ssh/id_ed25519.pub}"
+
+echo "==> seed cloud-init: ${STAGING}"
+mkdir -p "${STAGING}"
+cp -f "${HERE}/http-cloud-init/meta-data" "${STAGING}/meta-data"
+
+if [ ! -f "${KEYS_FILE}" ]; then
+  echo "ПРЕДУПРЕЖДЕНИЕ: нет файла ключей ${KEYS_FILE} — образ собирается без личных SSH-ключей" >&2
+  echo "  вход останется по placeholder-паролю; свой ключ можно передать в OpenStack через --key-name" >&2
+fi
+
+python3 - "${HERE}/http-cloud-init/user-data" "${STAGING}/user-data" "${KEYS_FILE}" <<'PY'
+import re, sys
+
+src, dst, keys_path = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(src, encoding='utf-8').read()
+
+keys = []
+try:
+    for line in open(keys_path, encoding='utf-8'):
+        line = line.strip()
+        if line.startswith(('ssh-', 'ecdsa-', 'sk-')):
+            keys.append(line)
+except FileNotFoundError:
+    pass
+
+block = ''
+if keys:
+    block = '    ssh_authorized_keys:\n' + '\n'.join('      - "%s"' % k for k in keys) + '\n'
+
+pattern = re.compile(r'^[ \t]*# __SSH_KEYS_BEGIN__\n.*?^[ \t]*# __SSH_KEYS_END__\n', re.S | re.M)
+if not pattern.search(text):
+    sys.exit('ОШИБКА: в user-data нет маркеров __SSH_KEYS_BEGIN__/__SSH_KEYS_END__')
+text = pattern.sub(block, text)
+open(dst, 'w', encoding='utf-8').write(text)
+
+print('    ключей в user-data: %d' % len(keys))
+try:
+    import yaml
+except ImportError:
+    yaml = None
+if yaml is not None:
+    doc = yaml.safe_load(text)
+    got = (doc.get('users') or [{}])[0].get('ssh_authorized_keys') or []
+    if len(got) != len(keys):
+        sys.exit('ОШИБКА: YAML содержит %d ключ(ей), ожидалось %d' % (len(got), len(keys)))
+    print('    YAML OK, ssh_authorized_keys: %d' % len(got))
+PY
+
+# --- 7. Локальный HTTP-сервер с артефактами -----------------------------
 echo "==> офлайн-артефакты: $(du -sh "${OFFLINE}" | awk '{print $1}')"
 echo "==> HTTP-сервер для гостя: 0.0.0.0:${HTTP_PORT} (гость: 10.0.2.2:${HTTP_PORT})"
 python3 -m http.server "${HTTP_PORT}" --bind 0.0.0.0 --directory "${OFFLINE}" >/tmp/packer-http.log 2>&1 &
@@ -422,10 +487,16 @@ sleep 1
 curl -fsS "http://127.0.0.1:${HTTP_PORT}/images.list" >/dev/null || { echo "ОШИБКА: HTTP-сервер не отвечает" >&2; exit 1; }
 
 echo "==> image_url: ${PKR_VAR_image_url}"
-packer build -var "http_port=${HTTP_PORT}" "$@" .
+# cloud_init_dir по умолчанию указывает на отрендеренный seed; если пользователь
+# передал свой в "$@", второй -var не добавляем (Packer не принимает повторное
+# объявление одной переменной).
+SEED_ARG="-var cloud_init_dir=.staging/cloud-init"
+if printf '%s\n' "$@" | grep -q 'cloud_init_dir'; then SEED_ARG=""; fi
+# shellcheck disable=SC2086  # намеренное разбиение на аргументы
+packer build -var "http_port=${HTTP_PORT}" ${SEED_ARG} "$@" .
 
-# --- 7. Уменьшение raw-образа (перед записью на USB/диск ноды) -----------
-# Даже пустой виртуальный хвост dd записывает целиком, поэтому ужимаем образ.
+# --- 8. Уменьшение raw-образа (перед загрузкой образа в облако) ----------
+# Даже пустой виртуальный хвост передаётся целиком, поэтому ужимаем образ.
 if [ "${SHRINK}" = "1" ]; then
   shrink_raw_image "${RAW_PATH}"
 else

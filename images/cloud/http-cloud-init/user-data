@@ -14,8 +14,9 @@ fqdn: debian-node.homelab.local
 prefer_fqdn_over_hostname: false
 manage_etc_hosts: true
 
-# Включить парольную аутентификацию: Packer подключается по паролю, пока в
-# образе нет authorized_keys.
+# Парольная аутентификация остаётся: Packer подключается по паролю, а
+# placeholder-пароль служит резервным входом, если ключ потерян (на инстансе
+# пароль меняется через passwd — см. README).
 ssh_pwauth: true
 disable_root: false
 
@@ -26,6 +27,11 @@ users:
     shell: /bin/bash
     lock_passwd: false
     plain_text_passwd: packer
+    # Личные SSH-ключи сборщика: build.sh заменяет блок между маркерами на
+    # ssh_authorized_keys (SSH_AUTHORIZED_KEYS_FILE, по умолчанию
+    # ~/.ssh/id_ed25519.pub). Без build.sh ключей нет — вход по паролю.
+    # __SSH_KEYS_BEGIN__
+    # __SSH_KEYS_END__
 
 # Пароли всех учёток — один placeholder; на ноде меняются через passwd.
 chpasswd:
