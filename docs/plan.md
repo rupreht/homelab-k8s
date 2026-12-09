@@ -245,7 +245,9 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
 
 ```
 homelab/
-├── docs/                  # этот план, топология, runbook
+├── docs/                  # этот план, топология, runbook, процесс SDD (docs/sdd.md)
+├── .specify/              # Spec-Driven Development: конституция, шаблоны overrides, скрипты
+├── specs/                 # артефакты фич: spec/plan/tasks (появляется с первой фичей)
 ├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp (+ README)
 ├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
 ├── images/                # сборка образов ноды:

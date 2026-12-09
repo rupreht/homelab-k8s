@@ -25,6 +25,7 @@
 | helm | `v3.22.1` (linux-amd64) | `images/onprem/build.sh` (`HELM_TGZ`), `images/cloud/build.sh` | `get.helm.sh` |
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
 | MikroTik RouterOS | **7.21.1** | [`../mikrotik/README.md`](../mikrotik/README.md) | MikroTik |
+| Spec Kit (`specify` CLI) — dev-инструмент, на ноды не ставится | **v1.4.9** (тег git) | [`sdd.md`](sdd.md) (команда запуска), `.specify/integration.json` | `github.com/github/spec-kit` |
 
 > **Пины ≠ фактическое состояние.** Ноды пока работают на **v1.36.7**
 > (см. «Текущее состояние» в [`plan.md`](plan.md)); пины описывают, что

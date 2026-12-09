@@ -6,6 +6,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 - Полный план: [`docs/plan.md`](docs/plan.md)
 - Версии, матрица совместимости и правило апгрейда: [`docs/versions.md`](docs/versions.md)
 - Патч-апгрейд Kubernetes (1.36.x) — runbook: [`docs/upgrade-k8s-patch.md`](docs/upgrade-k8s-patch.md)
+- Spec-Driven Development (Spec Kit 1.4.9, шаблоны переопределены под IaC): спека → план → задачи → реализация — [`docs/sdd.md`](docs/sdd.md)
 - Загрузочная флешка Debian 13.8.0 (netinst): [`docs/usb-install-debian.md`](docs/usb-install-debian.md)
 - Подготовка нод (containerd, kubeadm/kubelet/kubectl): [`docs/bootstrap-nodes.md`](docs/bootstrap-nodes.md)
 - Добавление ноды `nuc3` (`.13`) — выполнено 02.12.2026, runbook: [`docs/add-nodes.md`](docs/add-nodes.md)
@@ -40,7 +41,9 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 
 ```
 homelab/
-├── docs/         # план, топология, runbook
+├── docs/         # план, топология, runbook, процесс SDD
+├── .specify/     # Spec-Driven Development: шаблоны (overrides), скрипты, конституция
+├── specs/        # спеки фич: spec/plan/tasks (появляется с первой фичей)
 ├── mikrotik/     # *.rsc (dhcp-reservations, bgp, ntp) + README
 ├── ansible/      # bootstrap нод (в работе)
 ├── images/       # сборка образов ноды:
