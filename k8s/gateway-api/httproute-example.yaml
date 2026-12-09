@@ -8,7 +8,7 @@
 #   3) настроены LB IPAM (пул 192.168.88.200–240) и BGP Control Plane;
 #   4) ноды могут получить образ nginx:stable-alpine3.24 (как image ниже): из
 #      Docker Hub либо из private registry 192.168.88.210:5000
-#      (packer/registry/README.md) — тогда замените image на полное имя.
+#      (k8s/registry/README.md) — тогда замените image на полное имя.
 #
 # Применение:
 #   kubectl apply -f k8s/gateway-api/httproute-example.yaml

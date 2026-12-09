@@ -10,7 +10,7 @@
 #      иначе ARP-конфликт: клиент и VIP претендуют на один адрес.
 #   3. vip_interface ниже совпадает с реальным именем интерфейса ноды
 #      (`ip -br link`). На NUC8i5BEK2 в Debian 13 это обычно wlp0s20f3.
-#      Для нод из packer/preseed значение подставляет nuc-kube-vip по
+#      Для нод из images/onprem значение подставляет nuc-kube-vip по
 #      default route (файл там — шаблон); вручную — см. README.
 #
 # Почему так:

@@ -5,7 +5,7 @@ CPU/память контейнеров с `/metrics/resource` kubelet и пуб
 Metrics API (`metrics.k8s.io/v1beta1`) в kube-apiserver. На этих данных работают
 `kubectl top` и Horizontal Pod Autoscaler (HPA). Это **не** система мониторинга:
 для истории, дашбордов и алертов — Prometheus/kube-prometheus-stack
-([`../monitoring`](../monitoring)), а metrics-server нужен только autoscaling-
+([`../../docs/plan.md`](../../docs/plan.md)), а metrics-server нужен только autoscaling-
 пайплайну.
 
 В лаборатории ставится Helm-чартом `metrics-server/metrics-server` **3.14.0**
@@ -58,9 +58,9 @@ kube-apiserver, а тот через aggregation layer проксирует за
    включать не нужно (см. «Диагностика», если сеть нестандартная).
 
 > **Закрытый контур (preseed/golden-образ).** В текущий offline-набор
-> metrics-server **не входит**: в [`../../packer/images.list`](../../packer/images.list)
+> metrics-server **не входит**: в [`../../images/common/images.list`](../../images/common/images.list)
 > нет образа `registry.k8s.io/metrics-server/metrics-server:v0.9.0`, а в
-> [`../../packer/scripts/05-assets.sh`](../../packer/scripts/05-assets.sh) — чарта
+> [`../../images/cloud/scripts/05-assets.sh`](../../images/cloud/scripts/05-assets.sh) — чарта
 > `metrics-server-3.14.0.tgz`. Перед установкой на таких нодах добавьте образ в
 > containerd/`images.list` и чарт в `/opt/offline/charts`, затем ставьте из
 > локального файла (как Cilium/TopoLVM).

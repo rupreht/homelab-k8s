@@ -20,7 +20,7 @@ Cilium 1.20.5 поддерживает **Gateway API v1.6.3** (support matrix �
 
 CRD Gateway API отдельными файлами **не хранятся в git**: на нодах, установленных
 из preseed, они лежат в `/opt/offline/gateway-api/standard-install.yaml`
-(см. [`../../packer/preseed/README.md`](../../packer/preseed/README.md)).
+(см. [`../../images/onprem/README.md`](../../images/onprem/README.md)).
 
 ## Схема
 
@@ -59,12 +59,12 @@ Service (в примере — через `spec.infrastructure.labels`).
    `CiliumBGPAdvertisement` с `matchLabels: bgp=advertise`.
 3. Установлены **CRD Gateway API v1.6.3** (раздел «Установка», шаг 1).
 4. Образы `quay.io/cilium/cilium` и `quay.io/cilium/cilium-envoy` есть в
-   containerd — они уже в [`../../packer/images.list`](../../packer/images.list),
+   containerd — они уже в [`../../images/common/images.list`](../../images/common/images.list),
    отдельных образов для Gateway API не требуется.
 5. Для примера: ноды должны получить образ `nginx:stable-alpine3.24` (как в
-   `httproute-example.yaml`). В [`../../packer/images.list`](../../packer/images.list)
+   `httproute-example.yaml`). В [`../../images/common/images.list`](../../images/common/images.list)
    его нет — либо залейте в private registry `192.168.88.210:5000`
-   ([`../../packer/registry/README.md`](../../packer/registry/README.md)) и
+   ([`../../k8s/registry/README.md`](../../k8s/registry/README.md)) и
    укажите в манифесте `192.168.88.210:5000/nginx:stable-alpine3.24`, либо
    оставьте имя из Docker Hub, если у нод есть выход в интернет.
 
@@ -203,7 +203,7 @@ spec:
 | `curl`/`ping` на LB-IP **висит** (`curl: (28)` timeout), `arp -n 192.168.88.200` → `(incomplete)` | клиент в той же L2-сети ARP-ит LB-IP напрямую, а **L2-анонсы выключены** — BGP-анонс `/32` видит только MikroTik и тут не помогает. Сначала убедитесь, что дело в ARP: `curl http://192.168.88.11:<nodePort>/` (порт — из `kubectl -n gateway-demo get svc cilium-gateway-http-gateway`) → `200` значит Envoy/HTTPRoute/backend исправны. Решение: `l2announcements.enabled: true` в [`../cilium/values.yaml`](../cilium/values.yaml) + `helm upgrade` + `kubectl apply -f k8s/cilium/l2-announcement-policy.yaml` — [`../cilium/README.md`](../cilium/README.md) → «L2-анонсы LB-IP»; лидер виден в `kubectl -n kube-system get leases \| grep cilium-l2announce` |
 | `curl` отдаёт страницу, а `ping` на LB-IP — нет | норма: ICMP до LB-IP не проксируется через `cilium-envoy`; проверяйте `curl` (и ARP-запись), а не ICMP |
 | `404` от Envoy | маршрут не совпал по host/path: `kubectl -n gateway-demo describe httproute nginx-route`, сверьте `hostnames` и `matches` |
-| Под nginx `ImagePullBackOff` | образ не залит в registry — см. [`../../packer/registry/README.md`](../../packer/registry/README.md) или замените `image` |
+| Под nginx `ImagePullBackOff` | образ не залит в registry — см. [`../../k8s/registry/README.md`](../../k8s/registry/README.md) или замените `image` |
 | `Gateway API is not enabled` в логах агента | `gatewayAPI.enabled` не применился: `helm -n kube-system get values cilium \| grep -A2 gatewayAPI` |
 
 ## Удаление

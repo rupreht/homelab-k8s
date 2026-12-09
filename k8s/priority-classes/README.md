@@ -76,7 +76,7 @@ kubectl apply -f k8s/priority-classes/validatingadmissionpolicy-high-priority.ya
 kubectl apply -f k8s/priority-classes/resourcequota-deny-high-priority.yaml
 ```
 
-> На нодах из preseed-носителя ([`../../packer/preseed/README.md`](../../packer/preseed/README.md))
+> На нодах из preseed-носителя ([`../../images/onprem/README.md`](../../images/onprem/README.md))
 > шаг выполняется автоматически: манифесты лежат в `/opt/offline/priority-classes/`,
 > юнит `nuc-priority-classes.service` применяет их после `kubeadm init`. Ручной
 > `kubectl apply` ниже нужен для golden-образа и ручной установки.

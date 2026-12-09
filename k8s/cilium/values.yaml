@@ -29,7 +29,7 @@ bgpControlPlane:
   enabled: true
 
 # Gateway API (k8s/gateway-api). Контроллер — cilium-operator, L7-прокси —
-# cilium-envoy; оба образа уже в packer/images.list, в закрытом контуре ничего
+# cilium-envoy; оба образа уже в images/common/images.list, в закрытом контуре ничего
 # не докачивается. ВАЖНО: CRD Gateway API v1.6.3 должны быть установлены ДО
 # этого флага (порядок — k8s/gateway-api/README.md), иначе cilium-operator
 # пишет "Required GatewayAPI resources are not found". GatewayClass `cilium`

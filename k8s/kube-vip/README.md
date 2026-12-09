@@ -70,7 +70,7 @@ kube-vip держит **один** виртуальный адрес `192.168.88
 endpoint `192.168.88.2`, которого никто не держит, и `kubectl` не подключится,
 пока kube-vip не запустится вручную.
 
-> Для нод, установленных по [`packer/preseed`](../../packer/preseed/README.md),
+> Для нод, установленных по [`images/onprem`](../../images/onprem/README.md),
 > шаг с `scp` не нужен: `nuc-kube-vip` определяет интерфейс по default route
 > (`ip route show default`) и кладёт манифест в `/etc/kubernetes/manifests/`
 > автоматически (юнит `nuc-kube-vip.service`, вызов из `nuc-wifi`). Ручной
