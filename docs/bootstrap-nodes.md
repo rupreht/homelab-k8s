@@ -82,45 +82,40 @@ sudo apt-get install --no-install-recommends -y apt-transport-https ca-certifica
   `iptables-nft`).
 
 Время должно быть синхронизировано: etcd чувствителен к расхождению часов
-между нодами (TLS-сертификаты, lease).
+между нодами (TLS-сертификаты, lease). Клиент NTP — `chrony`; `systemd-timesyncd`
+и `ntpsec` с ним несовместимы (все объявляют `time-daemon`), поэтому ставится
+только один.
 
 ```bash
-timedatectl status
+sudo apt-get install --no-install-recommends -y chrony
 ```
 
-Ожидаемо: `System clock synchronized: yes`, `NTP service: active`.
-
-Клиент NTP в Debian 13 — `systemd-timesyncd` (ставить `chrony`/`ntpsec` не нужно,
-и одновременно с `timesyncd` — нельзя). Пакет `systemd-timesyncd` выделен из
-`systemd` в отдельный, поэтому на minimal-установке (netinst без набора
-«standard system utilities») его может не оказаться: `timedatectl` при этом
-работает, но показывает `NTP service: inactive`, а
-`systemctl status systemd-timesyncd` отвечает
-`Unit systemd-timesyncd.service could not be found`.
-
-```bash
-dpkg -l systemd-timesyncd | tail -1            # ожидаемо: "ii  systemd-timesyncd ..."
-sudo apt-get install --no-install-recommends -y systemd-timesyncd      # если пакета нет
-sudo systemctl enable --now systemd-timesyncd
-timedatectl status
-```
-
-Синхронизация подхватывается за ~5–30 с (зависит от RTT до сервера). Если
-`System clock synchronized: no` остаётся — `systemctl status systemd-timesyncd`
-покажет последнюю попытку и сервер; частая причина — недоступен UDP/123 наружу.
-
-Чтобы ноды брали время из LAN, а не из интернета, укажите роутер
-(`192.168.88.1`) в `/etc/systemd/timesyncd.conf`:
+Источник времени в лаборатории — MikroTik `192.168.88.1`
+(сервер включается скриптом [`../mikrotik/ntp.rsc`](../mikrotik/ntp.rsc);
+без него в закрытом контуре синхронизации не будет). Конфигурация на ноде —
+`/etc/chrony/chrony.conf`:
 
 ```ini
-[Time]
-NTP=192.168.88.1
-FallbackNTP=0.debian.pool.ntp.org 1.debian.pool.ntp.org
+server 192.168.88.1 iburst
+driftfile /var/lib/chrony/chrony.drift
+makestep 1.0 3
+rtcsync
 ```
 
-затем `sudo systemctl restart systemd-timesyncd`. На MikroTik NTP-сервер по
-умолчанию выключен (`/system ntp server set enabled=yes`) — в `mikrotik/*.rsc`
-этого пока нет, это отдельная задача.
+```bash
+sudo systemctl enable --now chrony
+systemctl status chrony --no-pager | head -3
+chronyc sources -v          # ожидаемо: ^* 192.168.88.1
+chronyc tracking            # Stratum < 16, System time — единицы мс
+```
+
+Ожидаемо: `^*` напротив `192.168.88.1` (выбранный источник), `chronyc tracking`
+показывает ненулевой stratum и убывающий `System time`. Если источника нет —
+проверьте, что `ntp.rsc` импортирован (`/system/ntp/server/print`) и что UDP/123
+не блокируется между нодой и роутером.
+
+Интернет-пулы (`0.debian.pool.ntp.org` и подобные) не прописываются: в закрытом
+контуре они недоступны и только добавляют задержку при старте.
 
 ## 2. Swap, модули ядра и sysctl
 
@@ -345,7 +340,7 @@ sudo kubeadm init \
   NUC8i5BEK2 обычно `enp0s31f6`). Порядок шагов, join-ноды и проверка VIP —
   [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md).
 
-  > Ноды, установленные по [`../packer/preseed/README.md`](../packer/preseed/README.md),
+  > Ноды, установленные по [`../images/onprem/README.md`](../images/onprem/README.md),
   > этот шаг не требуют: манифест с уже подставленным `vip_interface`
   > (интерфейс default route) кладёт `nuc-kube-vip` автоматически. Там же
   > `nuc-bootstrap` на `nuc1` сам выполняет `kubeadm init`, а `nuc-stack` —
@@ -365,7 +360,7 @@ sudo kubeadm init \
 | `apt-get install kubelet=...` → `Version '...' was not found` | в `kubernetes.list` другой минор (`v1.34` и т.п.) или не сделан `apt-get update` |
 | kubelet: `kubelet cgroup driver: "cgroupfs" is different from docker cgroup driver: "systemd"` | `SystemdCgroup` в containerd не включён (шаг 3) |
 | `apt upgrade` хочет обновить kubelet | так и должно быть: пакеты на `hold`, обновление — только через `kubeadm upgrade` |
-| `systemctl status systemd-timesyncd` → `Unit systemd-timesyncd.service could not be found` | пакет не установлен (в Debian он отдельный от `systemd`) — `sudo apt-get install -y systemd-timesyncd && sudo systemctl enable --now systemd-timesyncd` |
+| `chronyc sources -v` → источник не выбран (`^?`), `chronyc tracking` → `Stratum 0` | нет доступного NTP-сервера: не импортирован [`../mikrotik/ntp.rsc`](../mikrotik/ntp.rsc) (`/system/ntp/server/print`) либо UDP/123 блокируется между нодой и роутером |
 | `timedatectl` → `Failed to connect to system scope bus via local transport: No such file or directory` | команда выполнена не в системе с systemd (контейнер, chroot, загрузка с `init=/bin/bash`): на ноде проверьте `ps -p 1 -o comm=`; время сравнивайте `date -u +%s` на обеих нодах |
 
 ## Откат

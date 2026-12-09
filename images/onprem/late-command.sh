@@ -7,9 +7,10 @@
 #  nuc-bootstrap → kubeadm init на nuc1 + nuc-stack → Cilium/TopoLVM).
 #
 # Почему так: DVD-1 даёт базовую систему и стандартные пакеты БЕЗ сети, но не
-# содержит containerd/Kubernetes. Сторонние .deb и образы из packer/images.list
-# лежат на втором разделе флешки (LABEL=OFFLINE); preseed/late_command скопировал
-# их в /var/lib/nuc-offline ещё до вызова этого скрипта.
+# содержит containerd/Kubernetes. Сторонние .deb, образы из
+# images/common/images.list, helm и чарты встроены в ISO (/offline);
+# preseed/late_command скопировал их в /var/lib/nuc-offline до вызова этого
+# скрипта.
 #
 # Токены @...@ подставляет build.sh (значения — переменные окружения, см. README).
 
@@ -23,14 +24,15 @@ log() { echo "[nuc-late] $*"; }
 log "старт: $(date -u +%FT%TZ)"
 
 # --- 0. Проверка offline-артефактов ---------------------------------------
-# Если второго раздела не было, установка базы всё равно должна завершиться:
-# предупреждаем и пропускаем шаги с k8s (ноду можно доготовить позже).
+# Если extras не встроены (носитель собран с NO_EXTRAS=1), установка базы всё
+# равно должна завершиться: предупреждаем и пропускаем шаги с k8s (ноду можно
+# доготовить позже).
 if [ -d "${OFFLINE}/debs" ] && [ -n "$(ls -A "${OFFLINE}/debs" 2>/dev/null)" ]; then
   OFFLINE_READY=1
 else
   OFFLINE_READY=0
   log "ПРЕДУПРЕЖДЕНИЕ: нет ${OFFLINE}/debs — containerd/Kubernetes НЕ установлены."
-  log "ПРЕДУПРЕЖДЕНИЕ: проверьте второй раздел флешки (LABEL=OFFLINE) и пересоберите носитель."
+  log "ПРЕДУПРЕЖДЕНИЕ: пересоберите носитель без NO_EXTRAS=1 (extras встраиваются в ISO)."
 fi
 
 # --- 1. swap: НЕ используем (k8s) — выключаем и вычищаем ------------------
@@ -57,13 +59,18 @@ net.bridge.bridge-nf-call-ip6tables = 1
 net.ipv4.ip_forward                 = 1
 EOF
 
-# --- 3. Время, сеть (systemd-networkd), DNS закрытого контура -------------
-cat > /etc/systemd/timesyncd.conf <<'EOF'
-[Time]
-NTP=@NTP_SERVER@
-FallbackNTP=
+# --- 3. Время (chrony), сеть (systemd-networkd), DNS закрытого контура -----
+# chrony вместо systemd-timesyncd: оба пакета объявляют `time-daemon` и не
+# ставятся вместе. Источник времени в контуре — MikroTik (192.168.88.1);
+# FallbackNTP-пулы интернета не задаются, чтобы не ждать недоступные серверы.
+cat > /etc/chrony/chrony.conf <<'EOF'
+# Клиент NTP закрытого контура: MikroTik (mikrotik/ntp.rsc).
+server @NTP_SERVER@ iburst
+driftfile /var/lib/chrony/chrony.drift
+makestep 1.0 3
+rtcsync
 EOF
-systemctl enable systemd-timesyncd >/dev/null 2>&1 || true
+systemctl enable chrony >/dev/null 2>&1 || true
 
 mkdir -p /etc/systemd/network
 cat > /etc/systemd/network/10-dhcp-uplink.network <<'EOF'
@@ -225,8 +232,8 @@ if [ "${OFFLINE_READY}" = "1" ]; then
   # Установщик уже создал VG nuc-vg на всём диске и три LV фиксированного
   # размера (/ , /var/lib/containerd , /var/log); остаток VG — свободные
   # экстенты. firstboot-storage.sh создаёт из них thin-pool TopoLVM (с резервом
-  # ~3% VFree). 07-hostname.sh — тот же скрипт, что в golden-образе.
-  bash /tmp/nuc-scripts/07-hostname.sh
+  # ~3% VFree). nuc-setup.sh — общий скрипт обеих сборок (images/common).
+  bash /tmp/nuc-scripts/nuc-setup.sh
 
   install -m 0755 /tmp/nuc-scripts/firstboot-storage.sh /usr/local/sbin/nuc-firstboot
   cat > /etc/systemd/system/nuc-firstboot.service <<'EOF'
@@ -256,11 +263,11 @@ EOF
 
   install -m 0755 /tmp/nuc-scripts/firstboot-import.sh /usr/local/sbin/nuc-import-images
   cat > /etc/systemd/system/nuc-import-images.service <<'EOF'
-# Импорт образов из packer/images.list в containerd при первом старте ноды.
+# Импорт образов из images/common/images.list в containerd при первом старте ноды.
 # При установке containerd не запущен, поэтому импорт отложен на загрузку.
 # Флаг /var/lib/nuc-offline/.imported делает unit неактивным после успеха.
 [Unit]
-Description=Import offline images (packer/images.list) into containerd
+Description=Import offline images (images/common/images.list) into containerd
 After=containerd.service
 Wants=containerd.service
 Before=kubelet.service
@@ -426,14 +433,24 @@ EOF
          "${OFFLINE}/topolvm"
 fi
 
-# --- 8. apt: закрытый контур ---------------------------------------------
+# --- 8. apt: sources.list с зеркалом (для будущих обновлений) --------------
+# Репозитории нужны не при установке (она офлайн, пакеты — с DVD и из локальных
+# .deb), а позже: `apt update && apt upgrade` обновляет системные пакеты и
+# security-фиксы. Пакеты Kubernetes/containerd удерживаются (`apt-mark hold`
+# выше) — их обновляют через kubeadm upgrade.
 cat > /etc/apt/sources.list <<'EOF'
-# Закрытый контур: сетевых репозиториев нет. Пакеты — с DVD или из локальных
-# .deb. Если в контуре есть зеркало Debian, укажите его здесь (см. README).
+# Debian 13 (trixie), зеркало mirror.yandex.ru. Каждая строка — с non-free и
+# non-free-firmware (нужны для firmware-iwlwifi и подобных).
+deb https://mirror.yandex.ru/debian trixie main contrib non-free non-free-firmware
+deb https://mirror.yandex.ru/debian trixie-updates main contrib non-free non-free-firmware
+deb https://mirror.yandex.ru/debian-security trixie-security main contrib non-free non-free-firmware
 EOF
+# Установщик добавляет cdrom-строку, cloud-образ Debian — deb822-файл; оба
+# дублировали бы репозитории, поэтому удаляем.
 rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
 apt-get clean >/dev/null 2>&1 || true
 rm -rf /var/lib/apt/lists/* 2>/dev/null || true
+log "sources.list: mirror.yandex.ru (trixie, trixie-updates, trixie-security)"
 
 log "готово"
 

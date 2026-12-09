@@ -5,8 +5,8 @@
 # то, что нужно именно образу):
 #   * пакеты, без которых не работает kubelet/диагностика (conntrack, socat,
 #     iptables) и не работает firstboot (xfsprogs, cloud-guest-utils, lvm2);
-#   * синхронизация времени через systemd-timesyncd (в закрытом контуре —
-#     MikroTik 192.168.88.1, сервер уже настроен в mikrotik/*.rsc);
+#   * синхронизация времени через chrony (в закрытом контуре — MikroTik
+#     192.168.88.1, сервер задаётся в mikrotik/ntp.rsc);
 #   * swap выключен навсегда;
 #   * модули overlay/br_netfilter и sysctl для kubeadm;
 #   * grub-install --removable: образ должен грузиться на железе, где в NVRAM
@@ -24,7 +24,7 @@ export DEBIAN_FRONTEND=noninteractive
 echo "==> [01] /etc/hosts и настройки apt для нестабильного DNS"
 # apt — единственный шаг сборки, которому нужен DNS внутри гостя, а DNS
 # QEMU user-mode сети (slirp, 10.0.2.3) под нагрузкой отвечает таймаутом.
-# Поэтому имена репозиториев резолвит сборщик (packer/build.sh) и раздаёт по
+# Поэтому имена репозиториев резолвит сборщик (images/cloud/build.sh) и раздаёт по
 # HTTP; 99-cleanup.sh эти строки удаляет — в образе они не остаются.
 NUC_HTTP="${NUC_HTTP:-http://10.0.2.2:8321}"
 HOSTS_MARK="# packer-offline-hosts"
@@ -48,25 +48,49 @@ Acquire::http::Timeout "60";
 Acquire::https::Timeout "60";
 EOF
 
+echo "==> [01] apt: /etc/apt/sources.list (зеркало mirror.yandex.ru)"
+# Cloud-образ Debian 13 использует deb822 (/etc/apt/sources.list.d/debian.sources):
+# удаляем его, иначе репозитории дублируются и apt ругается. Один sources.list
+# нужен и после сборки — для `apt upgrade` системных пакетов на ноде (пакеты
+# Kubernetes/containerd удерживаются apt-mark hold). Строки совпадают с
+# late-command.sh в images/onprem.
+cat > /etc/apt/sources.list <<'EOF'
+# Debian 13 (trixie), зеркало mirror.yandex.ru; каждая строка — с contrib,
+# non-free и non-free-firmware.
+deb https://mirror.yandex.ru/debian trixie main contrib non-free non-free-firmware
+deb https://mirror.yandex.ru/debian trixie-updates main contrib non-free non-free-firmware
+deb https://mirror.yandex.ru/debian-security trixie-security main contrib non-free non-free-firmware
+EOF
+rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+
 echo "==> [01] Базовые пакеты"
 apt-get update
 apt-get install --no-install-recommends -y \
   apt-transport-https ca-certificates curl gpg \
   conntrack socat iptables \
-  systemd-timesyncd xfsprogs cloud-guest-utils lvm2 \
+  chrony xfsprogs cloud-guest-utils lvm2 \
   jq less vim-tiny
 
-echo "==> [01] Синхронизация времени"
-cat > /etc/systemd/timesyncd.conf <<'EOF'
+echo "==> [01] Синхронизация времени (chrony)"
+mkdir -p /var/lib/chrony
+cat > /etc/chrony/chrony.conf <<'EOF'
 # В закрытом контуре внешний NTP недоступен: источник времени — MikroTik
-# (192.168.88.1). Fallback оставлен пустым осознанно, чтобы timesyncd не ждал
-# интернет-серверы и не писал шум в лог.
-[Time]
-NTP=192.168.88.1
-FallbackNTP=
+# (192.168.88.1, сервер включается в mikrotik/ntp.rsc). Интернет-пулы не
+# задаются, чтобы chrony не ждал недоступные серверы.
+server 192.168.88.1 iburst
+driftfile /var/lib/chrony/chrony.drift
+makestep 1.0 3
+rtcsync
 EOF
-systemctl enable --now systemd-timesyncd
-timedatectl set-ntp true || true
+systemctl enable --now chrony
+# Пакет chrony при установке стартует с дефолтным debian-pool и успевает
+# синхронизироваться до того, как мы перезаписали конфиг. Перезапуск применяет
+# /etc/chrony/chrony.conf (единственный источник — MikroTik): в закрытом контуре
+# интернет-пулы недоступны.
+systemctl restart chrony
+systemctl disable --now systemd-timesyncd >/dev/null 2>&1 || true
+dpkg -s systemd-timesyncd >/dev/null 2>&1 && apt-get purge -y systemd-timesyncd || true
+chronyc sources -v || true
 
 echo "==> [01] swap: выключаем сейчас и в /etc/fstab"
 swapoff -a || true
