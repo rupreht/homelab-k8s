@@ -168,10 +168,10 @@ EOF
 
 echo "==> [06] systemd unit nuc-firstboot.service"
 cat > /etc/systemd/system/nuc-firstboot.service <<'EOF'
-# Одноразовый первый старт ноды: до старта containerd/kubelet, после local-fs.
+# Одноразовый первый старт инстанса: до старта containerd/kubelet, после local-fs.
 # Флаг /var/lib/nuc-firstboot.done делает unit неактивным при следующих загрузках.
 [Unit]
-Description=NUC first boot: grow root partition, create nuc-vg thin pool, ssh host keys
+Description=Node first boot: grow root partition, create nuc-vg thin pool, ssh host keys
 Documentation=file:///opt/offline/README.md
 After=local-fs.target
 Before=ssh.service containerd.service kubelet.service

@@ -8,11 +8,14 @@
 #
 # Откуда файлы: их скачал сборщик (images/cloud/build.sh) и раздаёт по HTTP; размер
 # небольшой (~400 КБ чарты + 17 МБ helm), поэтому кладём их в образ.
+#
+# Читает HTTP_BASE (передаётся из debian-k8s-node.pkr.hcl): базовый URL HTTP-раздачи
+# артефактов на сборщике (гость видит его как 10.0.2.2).
 
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
-NUC_HTTP="${NUC_HTTP:-http://10.0.2.2:8321}"
+HTTP_BASE="${HTTP_BASE:-http://10.0.2.2:8321}"
 DEST="/opt/offline"
 HELM_TGZ="helm-v3.22.1-linux-amd64.tar.gz"
 CHARTS="cilium-1.20.5.tgz topolvm-17.4.0.tgz"
@@ -20,7 +23,7 @@ CHARTS="cilium-1.20.5.tgz topolvm-17.4.0.tgz"
 echo "==> [05] helm из локального HTTP-сервера сборщика"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "${tmpdir}"' EXIT
-curl -fsS "${NUC_HTTP}/${HELM_TGZ}" -o "${tmpdir}/${HELM_TGZ}"
+curl -fsS "${HTTP_BASE}/${HELM_TGZ}" -o "${tmpdir}/${HELM_TGZ}"
 tar -xzf "${tmpdir}/${HELM_TGZ}" -C "${tmpdir}"
 install -m 0755 "${tmpdir}/linux-amd64/helm" /usr/local/bin/helm
 helm version --short
@@ -28,7 +31,7 @@ helm version --short
 echo "==> [05] Чарты в ${DEST}/charts"
 install -d -m 0755 "${DEST}/charts"
 for chart in ${CHARTS}; do
-  curl -fsS "${NUC_HTTP}/charts/${chart}" -o "${DEST}/charts/${chart}"
+  curl -fsS "${HTTP_BASE}/charts/${chart}" -o "${DEST}/charts/${chart}"
 done
 ls -la "${DEST}/charts"
 

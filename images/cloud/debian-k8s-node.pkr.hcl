@@ -8,9 +8,9 @@
 #     user/sudo, placeholder-пароли, включённый sshd;
 #   * provisioners повторяют docs/bootstrap-nodes.md и запекают образы
 #     контейнеров + helm-чарты (раздаются локальным HTTP-сервером сборщика);
-#   * результат — raw-диск, который заливается на ноду через dd и грузится уже
-#     без интернета. LVM VG nuc-vg и thin-pool создаются на ноде при первом
-#     старте (grow под реальный диск).
+#   * результат — raw-диск: загружается в облако как образ диска
+#     (OpenStack/Glance) или запускается как VM, без интернета. LVM VG nuc-vg и
+#     thin-pool создаются при первом старте (рост корня под реальный диск).
 #
 # Сборка (из корня репозитория):
 #   packer init images/cloud
@@ -67,10 +67,12 @@ source "qemu" "debian_k8s_node" {
   net_device   = "virtio-net"
 
   # cloud-init seed (NoCloud): CD с меткой cidata и файлами user-data/meta-data.
+  # Каталог берётся из cloud_init_dir: build.sh передаёт `.staging/cloud-init`,
+  # где user-data уже отрендерен с личными SSH-ключами (см. build.sh).
   # Для создания ISO Packer использует xorriso/mkisofs/hdiutil (см. README).
   cd_files = [
-    "${path.root}/http-cloud-init/user-data",
-    "${path.root}/http-cloud-init/meta-data",
+    "${path.root}/${var.cloud_init_dir}/user-data",
+    "${path.root}/${var.cloud_init_dir}/meta-data",
   ]
   cd_label = "cidata"
 
@@ -94,57 +96,55 @@ build {
   # docs/bootstrap-nodes.md — порядок важен (containerd → k8s → образы → чарты).
   # Артефакты (образы, чарты, helm) гость забирает с локального HTTP-сервера
   # сборщика: в ВМ ничего не заливается целиком, диск при сборке — 6 GiB.
+  # HTTP_BASE передаётся только шагам, которые действительно качают артефакты
+  # (01, 04, 05): остальным он не нужен и лишь маскирует зависимость от сети.
   provisioner "shell" {
     execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = [
-      "NUC_HTTP=${local.guest_http}",
+      "HTTP_BASE=${local.guest_http}",
     ]
     script = "${path.root}/scripts/01-base.sh"
   }
 
   provisioner "shell" {
-    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
-    environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script           = "${path.root}/scripts/02-containerd.sh"
+    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    script          = "${path.root}/scripts/02-containerd.sh"
+  }
+
+  provisioner "shell" {
+    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    script          = "${path.root}/scripts/03-kubernetes.sh"
   }
 
   provisioner "shell" {
     execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
-    environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script           = "${path.root}/scripts/03-kubernetes.sh"
-  }
-
-  provisioner "shell" {
-    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
-    environment_vars = ["NUC_HTTP=${local.guest_http}"]
+    environment_vars = ["HTTP_BASE=${local.guest_http}"]
     script           = "${path.root}/scripts/04-images.sh"
   }
 
   provisioner "shell" {
     execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
-    environment_vars = ["NUC_HTTP=${local.guest_http}"]
+    environment_vars = ["HTTP_BASE=${local.guest_http}"]
     script           = "${path.root}/scripts/05-assets.sh"
   }
 
-  # Первый старт на ноде: рост корня, создание VG nuc-vg + thin-pool, SSH-ключи.
+  # Первый старт (нода или VM): рост корня, создание VG nuc-vg + thin-pool,
+  # SSH host keys.
   provisioner "shell" {
-    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
-    environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script           = "${path.root}/scripts/06-firstboot.sh"
+    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    script          = "${path.root}/scripts/06-firstboot.sh"
   }
 
   # Первичная настройка hostname/IP при первом SSH-входе (общий скрипт обеих
   # сборок: images/common/nuc-setup.sh).
   provisioner "shell" {
-    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
-    environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script           = "${path.root}/../common/nuc-setup.sh"
+    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    script          = "${path.root}/../common/nuc-setup.sh"
   }
 
   provisioner "shell" {
-    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
-    environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script           = "${path.root}/scripts/99-cleanup.sh"
+    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    script          = "${path.root}/scripts/99-cleanup.sh"
   }
 
   # Отчёт по артефакту: формат, размер, SHA-256 (для переноса в закрытый контур).

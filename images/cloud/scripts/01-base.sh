@@ -9,12 +9,15 @@
 #     192.168.88.1, сервер задаётся в mikrotik/ntp.rsc);
 #   * swap выключен навсегда;
 #   * модули overlay/br_netfilter и sysctl для kubeadm;
-#   * grub-install --removable: образ должен грузиться на железе, где в NVRAM
-#     нет записи Debian (NUC создаст свою запись при первом старте);
-#   * заготовка systemd-networkd вместо ifupdown: имя интерфейса в QEMU (ens3)
-#     и на NUC (enp0s31f6/wlp0s20f3) различаются, поэтому конфиг сети матчится
-#     по шаблону имени, а не по конкретному интерфейсу. Активация — в
-#     99-cleanup.sh (иначе provisioning потеряет SSH).
+#   * grub-install --removable: образ должен грузиться там, где в NVRAM нет
+#     записи Debian (запись создаст прошивка/гипервизор при первом старте);
+#   * заготовка systemd-networkd вместо ifupdown: имя интерфейса в QEMU/VM
+#     (ens3) и на физической ноде (enp0s31f6/wlp0s20f3) различаются, поэтому
+#     конфиг сети матчится по шаблону имени, а не по конкретному интерфейсу.
+#     Активация — в 99-cleanup.sh (иначе provisioning потеряет SSH).
+#
+# Читает HTTP_BASE (передаётся из debian-k8s-node.pkr.hcl): базовый URL
+# HTTP-раздачи офлайн-артефактов на сборщике (гость видит его как 10.0.2.2).
 #
 # Скрипт идемпотентен: повторный запуск ничего не ломает.
 
@@ -26,9 +29,9 @@ echo "==> [01] /etc/hosts и настройки apt для нестабильн�
 # QEMU user-mode сети (slirp, 10.0.2.3) под нагрузкой отвечает таймаутом.
 # Поэтому имена репозиториев резолвит сборщик (images/cloud/build.sh) и раздаёт по
 # HTTP; 99-cleanup.sh эти строки удаляет — в образе они не остаются.
-NUC_HTTP="${NUC_HTTP:-http://10.0.2.2:8321}"
+HTTP_BASE="${HTTP_BASE:-http://10.0.2.2:8321}"
 HOSTS_MARK="# packer-offline-hosts"
-if curl -fsS "${NUC_HTTP}/hosts.extra" -o /tmp/hosts.extra; then
+if curl -fsS "${HTTP_BASE}/hosts.extra" -o /tmp/hosts.extra; then
   {
     printf '\n%s\n' "${HOSTS_MARK}"
     cat /tmp/hosts.extra
@@ -123,9 +126,9 @@ update-grub
 echo "==> [01] Заготовка systemd-networkd (активируется в 99-cleanup.sh)"
 mkdir -p /etc/systemd/network
 cat > /etc/systemd/network/10-dhcp-uplink.network <<'EOF'
-# DHCP для любого проводного/беспроводного интерфейса: имя NIC в QEMU и на
-# NUC различаются, поэтому матчим по шаблону. Статический адрес (если нужен)
-# добавляет /usr/local/sbin/nuc-setup в /etc/systemd/network/20-static.network
+# DHCP для любого проводного/беспроводного интерфейса: имя NIC в QEMU/VM и на
+# физической ноде различаются, поэтому матчим по шаблону. Статический адрес
+# (если нужен) добавляет /usr/local/sbin/nuc-setup в /etc/systemd/network/20-static.network
 # — файлы с большим номером имеют приоритет.
 [Match]
 Name=en* eth* wl*

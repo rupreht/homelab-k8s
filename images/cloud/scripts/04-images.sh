@@ -15,15 +15,18 @@
 # В конце — проверка: все образы из images.list и все образы, которые kubeadm
 # ожидает для control-plane, должны быть в containerd, иначе kubeadm init в
 # закрытом контуре упадёт на ImagePullBackOff.
+#
+# Читает HTTP_BASE (передаётся из debian-k8s-node.pkr.hcl): базовый URL HTTP-раздачи
+# артефактов на сборщике (гость видит его как 10.0.2.2).
 
 set -euo pipefail
 
-NUC_HTTP="${NUC_HTTP:-http://10.0.2.2:8321}"
+HTTP_BASE="${HTTP_BASE:-http://10.0.2.2:8321}"
 LIST="/tmp/images.list"
 
 echo "==> [04] Проверки"
 systemctl is-active --quiet containerd || { echo "ОШИБКА: containerd не запущен" >&2; exit 1; }
-curl -fsS "${NUC_HTTP}/images.list" -o "${LIST}" || { echo "ОШИБКА: нет ${NUC_HTTP}/images.list" >&2; exit 1; }
+curl -fsS "${HTTP_BASE}/images.list" -o "${LIST}" || { echo "ОШИБКА: нет ${HTTP_BASE}/images.list" >&2; exit 1; }
 df -h / | sed -n '1,2p'
 
 sanitize() { printf '%s' "$1" | sed -E 's|[/:@]|_|g'; }
@@ -34,7 +37,7 @@ while IFS= read -r line; do
   [ -n "${ref}" ] || continue
   tarname="$(sanitize "${ref}").tar"
   echo "--> ${ref}"
-  curl -fsS "${NUC_HTTP}/images/${tarname}" | ctr -n k8s.io images import -
+  curl -fsS "${HTTP_BASE}/images/${tarname}" | ctr -n k8s.io images import -
 done < "${LIST}"
 
 echo "==> [04] Алиасы digest-ссылок"
