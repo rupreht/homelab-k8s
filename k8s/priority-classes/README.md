@@ -55,7 +55,7 @@ low-priority            1000000    CI/CD и второстепенные зад�
    `192.168.88.2:6443` ([`../kube-vip/README.md`](../kube-vip/README.md)).
 
 2. Kubernetes **>= 1.30** — для `ValidatingAdmissionPolicy` в стабильном
-   `admissionregistration.k8s.io/v1`. В лаборатории — v1.36.7.
+   `admissionregistration.k8s.io/v1`. В лаборатории — v1.36.8.
 
 3. Права кластерного администратора: создание `priorityclasses`,
    `validatingadmissionpolicies`, `validatingadmissionpolicybindings`,

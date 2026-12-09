@@ -72,16 +72,16 @@ MIN_DISK_SIZE_MB="${MIN_DISK_SIZE_MB:-$((GUIDED_SIZE_MB + MIN_FREE_MB))}"
 USER_PASSWORD="${USER_PASSWORD:-packer}"
 TIMEZONE="${TIMEZONE:-Europe/Moscow}"
 NTP_SERVER="${NTP_SERVER:-192.168.88.1}"
-K8S_VERSION="${K8S_VERSION:-v1.36.7}"
+K8S_VERSION="${K8S_VERSION:-v1.36.8}"
 REGISTRY_HOST="${REGISTRY_HOST:-192.168.88.210:5000}"
 
 # --- Пины сторонних пакетов (совпадают с docs/bootstrap-nodes.md) ---------
 CONTAINERD_DEB_URL="https://download.docker.com/linux/debian/dists/trixie/pool/stable/amd64/containerd.io_2.4.2-4~debian.13~trixie_amd64.deb"
 K8S_BASE="https://pkgs.k8s.io/core:/stable:/v1.36/deb"
 K8S_DEBS=(
-  "amd64/kubelet_1.36.7-1.1_amd64.deb"
-  "amd64/kubeadm_1.36.7-1.1_amd64.deb"
-  "amd64/kubectl_1.36.7-1.1_amd64.deb"
+  "amd64/kubelet_1.36.8-1.1_amd64.deb"
+  "amd64/kubeadm_1.36.8-1.1_amd64.deb"
+  "amd64/kubectl_1.36.8-1.1_amd64.deb"
   "amd64/cri-tools_1.36.0-1.1_amd64.deb"
   "amd64/kubernetes-cni_1.9.1-1.1_amd64.deb"
 )

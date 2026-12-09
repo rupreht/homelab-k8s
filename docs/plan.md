@@ -58,7 +58,7 @@
 | Параметр | Значение |
 | --- | --- |
 | ОС | Debian 13.8 (trixie), amd64 netinst |
-| Kubernetes | v1.36.7 (kubeadm; Cilium 1.20.5 тестируется с 1.33–1.36) |
+| Kubernetes | v1.36.8 (kubeadm; Cilium 1.20.5 тестируется с 1.33–1.36) |
 | Дистрибутив k8s | kubeadm (vanilla) |
 | Топология | control-plane + worker на всех нодах; 3 ноды, etcd-кворум 2/3 (переживает потерю одной) |
 | Runtime | containerd.io 2.4.2 (версия пиннится `apt-mark hold`) |
@@ -100,7 +100,7 @@
 Два способа получить ноду, оба в `images/` (общий кэш и общий `images.list`):
 
 - **Путь `images/cloud`** (Packer + официальный cloud-образ Debian 13): собирается
-  raw-диск 6 GiB — containerd 2.4.2, kubeadm 1.36.7, образы Cilium/kube-vip/
+  raw-диск 6 GiB — containerd 2.4.2, kubeadm 1.36.8, образы Cilium/kube-vip/
   TopoLVM/registry в containerd, helm и чарты в `/opt/offline`. На ноду образ
   заливается `dd`, первый старт создаёт VG `nuc-vg` — [`../images/cloud/README.md`](../images/cloud/README.md).
 - **Путь `images/onprem`** (штатный установщик Debian, Packer не используется):
@@ -113,7 +113,7 @@
 - Ручная установка с интернетом: `debian-13.8.0-amd64-netinst.iso` →
   [`usb-install-debian.md`](usb-install-debian.md), затем пошагово
   [`bootstrap-nodes.md`](bootstrap-nodes.md) (версии: containerd.io 2.4.2,
-  Kubernetes v1.36.7).
+  Kubernetes v1.36.8).
 - BIOS: VT-x/VT-d on, Secure Boot off.
 - ОС, адреса из DHCP-резерваций (`.11`/`.12`, для `nuc3` — `.13`), hostname,
   `/etc/hosts`, пользователь `user` (в группе `sudo`).

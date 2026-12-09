@@ -15,17 +15,17 @@
 # При обновлении компонента пины меняются здесь и в соответствующем values.yaml
 # одним коммитом.
 
-# --- control-plane Kubernetes 1.36.7 (дефолты kubeadm 1.36.7) --------------
-# `kubeadm config images list --kubernetes-version v1.36.7`; версии etcd/coredns/
+# --- control-plane Kubernetes 1.36.8 (дефолты kubeadm 1.36.8) --------------
+# `kubeadm config images list --kubernetes-version v1.36.8`; версии etcd/coredns/
 # pause — из kubernetes/cmd/kubeadm/app/constants (release-1.36).
-registry.k8s.io/kube-apiserver:v1.36.7
-registry.k8s.io/kube-controller-manager:v1.36.7
-registry.k8s.io/kube-scheduler:v1.36.7
+registry.k8s.io/kube-apiserver:v1.36.8
+registry.k8s.io/kube-controller-manager:v1.36.8
+registry.k8s.io/kube-scheduler:v1.36.8
 registry.k8s.io/etcd:3.6.8-0
 registry.k8s.io/coredns/coredns:v1.14.2
 # kube-proxy не запускается (kubeadm init идёт с --skip-phases=addon/kube-proxy),
 # но kubeadm ожидает его в списке образов — держим, чтобы проверка совпадала.
-registry.k8s.io/kube-proxy:v1.36.7
+registry.k8s.io/kube-proxy:v1.36.8
 registry.k8s.io/pause:3.10.2
 
 # --- Cilium 1.20.5 -------------------------------------------------------

@@ -2,7 +2,7 @@
 
 Сборка готового диска ноды Kubernetes из официального cloud-образа Debian
 (`genericcloud`, qcow2, amd64). Внутри: containerd 2.4.2, kubeadm/kubelet/kubectl
-1.36.7, образы Cilium/kube-vip/TopoLVM/registry в containerd, helm и чарты в
+1.36.8, образы Cilium/kube-vip/TopoLVM/registry в containerd, helm и чарты в
 `/opt/offline`, chrony (в лаборатории — MikroTik, в облаке — NTP провайдера),
 `sources.list` на `mirror.yandex.ru`. Установщик Debian и preseed не используются:
 система уже установлена, cloud-init получает seed с CD и создаёт пользователя/SSH.
@@ -22,7 +22,7 @@ ISO + штатный установщик). Имена `nuc-*` внутри об
 | `http-cloud-init/user-data`, `meta-data` | cloud-init NoCloud seed: пользователь `user`/`sudo`, placeholder-пароли, место под `ssh_authorized_keys` (рендерит `build.sh`), включённый `sshd` |
 | `scripts/01-base.sh` | пакеты, `sources.list` (mirror.yandex.ru), chrony, swap off, модули/sysctl, заготовка systemd-networkd |
 | `scripts/02-containerd.sh` | containerd.io 2.4.2 (пин + hold), `SystemdCgroup=true`, `certs.d` для HTTP-реестра |
-| `scripts/03-kubernetes.sh` | kubeadm/kubelet/kubectl 1.36.7, cri-tools, `apt-mark hold`, `crictl.yaml`, `kubeadm config images list` |
+| `scripts/03-kubernetes.sh` | kubeadm/kubelet/kubectl 1.36.8, cri-tools, `apt-mark hold`, `crictl.yaml`, `kubeadm config images list` |
 | `scripts/04-images.sh` | импорт образов потоком с HTTP-сервера сборщика (`curl … \| ctr images import -`), алиасы digest-ссылок, проверка |
 | `scripts/05-assets.sh` | helm 3.22.1 и чарты Cilium/TopoLVM → `/opt/offline` |
 | `scripts/06-firstboot.sh` | первый старт инстанса: рост корня, партиция под VG `nuc-vg` + thin-pool, SSH host keys |
@@ -70,7 +70,7 @@ ISO + штатный установщик). Имена `nuc-*` внутри об
 2. Интернет на сборщике (список хостов — в [`../README.md`](../README.md)).
 3. Пины версий должны существовать в репозиториях — см.
    [`../../docs/bootstrap-nodes.md`](../../docs/bootstrap-nodes.md) (containerd 2.4.2,
-   Kubernetes 1.36.7) и [`../common/images.list`](../common/images.list).
+   Kubernetes 1.36.8) и [`../common/images.list`](../common/images.list).
 4. ≈10 минут времени: гость amd64 на Apple Silicon собирается TCG-эмуляцией. На
    Linux/x86_64 с `/dev/kvm` передайте `-var accelerator=kvm`.
 5. **Личный SSH-ключ** (публичная часть) — `~/.ssh/id_ed25519.pub` или файл из
@@ -225,7 +225,7 @@ lsmod | grep -E '^(overlay|br_netfilter)'   # оба модуля
 sudo sysctl -n net.ipv4.ip_forward          # 1
 stat -fc %T /sys/fs/cgroup                  # cgroup2fs
 sudo crictl version                         # RuntimeName: containerd, 2.4.2
-kubeadm version -o short; kubelet --version # v1.36.7 / v1.36.7
+kubeadm version -o short; kubelet --version # v1.36.8 / v1.36.8
 sudo crictl images | wc -l                  # 14 строк: 13 образов + заголовок
 ls /opt/offline/charts                      # cilium-1.20.5.tgz, topolvm-17.4.0.tgz
 cat /etc/apt/sources.list                   # три строки mirror.yandex.ru
@@ -259,7 +259,7 @@ getent hosts "$(hostname)"                  # после nuc-setup: адрес �
      --min-disk 6 --min-ram 2048 \
      --property hw_disk_bus=virtio \
      --property os_type=linux --property os_distro=debian --property os_version=13 \
-     debian-13.8-k8s-node-v1.36.7
+     debian-13.8-k8s-node-v1.36.8
    ```
 
    - `--min-disk 6` — виртуальный размер образа: флейвор с `root_gb` меньше не
@@ -277,7 +277,7 @@ getent hosts "$(hostname)"                  # после nuc-setup: адрес �
 
    ```bash
    openstack server create \
-     --image debian-13.8-k8s-node-v1.36.7 --flavor <flavor с root_gb ≥ 12> \
+     --image debian-13.8-k8s-node-v1.36.8 --flavor <flavor с root_gb ≥ 12> \
      --key-name <ваш-keypair> --network <сеть> k8s-node-1
    ```
 
@@ -359,7 +359,7 @@ kubectl create deploy demo --image=192.168.88.210:5000/nginx:1.29.0
 | `Output directory ... already exists` | в `images/cloud/output/` лежит прошлый артефакт: `rm -rf images/cloud/output` |
 | `Qemu failed to start` / `Failed to lock byte 100` | QEMU не может взять блокировку образа (macOS FileProvider на `~/Downloads`): используйте `images/cloud/build.sh` — он кэширует образ в `cache/cloud/` |
 | `Version '2.4.2-4~debian.13~trixie' ... not found` | репозиторий Docker обновился: `apt-cache madison containerd.io` и обновите пин здесь и в `docs/bootstrap-nodes.md` одним коммитом |
-| `Version '1.36.7-1.1' ... not found` | то же для `pkgs.k8s.io` (`kubeadm`, `kubelet`, `kubectl`, `cri-tools`) |
+| `Version '1.36.8-1.1' ... not found` | то же для `pkgs.k8s.io` (`kubeadm`, `kubelet`, `kubectl`, `cri-tools`) |
 | Cilium/TopoLVM в `ImagePullBackOff`, хотя образы в `crictl images` есть | у импортированного образа нет имени с digest: `04-images.sh` создаёт алиасы `repo@sha256:…` и `repo:tag@sha256:…`; проверьте `sudo ctr -n k8s.io images ls -q \| grep cilium` |
 | В облаке не применился keypair из `--key-name` | cloud-init не нашёл datasource: в облаке без HTTP-метаданных нужен config drive (`openstack server create --help`, опция `--config-drive`). Проверка на инстансе: `cloud-init status --long`; образ должен быть собран после `cloud-init clean` (`99-cleanup.sh`) |
 | В облаке нет SSH-доступа вообще | образ старой сборки (cloud-init был отключён) или seed без ключей: пересоберите; `--key-name` в инстанс только для образа с `99-homelab.cfg` |
@@ -381,6 +381,6 @@ rm -rf images/cloud/output images/cloud/.staging cache/cloud
 rm -rf ~/.config/packer/plugins      # плагин Packer для qemu
 ```
 
-В облаке образ удаляется штатно: `openstack image delete debian-13.8-k8s-node-v1.36.7`
+В облаке образ удаляется штатно: `openstack image delete debian-13.8-k8s-node-v1.36.8`
 (инстансы, созданные из него, при этом продолжают работать).
 

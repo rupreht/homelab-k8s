@@ -1,7 +1,7 @@
 # images — сборка образов ноды Kubernetes (on-premise и cloud)
 
 Два независимых пути получить ноду Debian 13.8 с containerd 2.4.2,
-kubeadm/kubelet/kubectl 1.36.7, образами Cilium 1.20.5 / kube-vip / TopoLVM /
+kubeadm/kubelet/kubectl 1.36.8, образами Cilium 1.20.5 / kube-vip / TopoLVM /
 registry в containerd и helm + чартами в `/opt/offline`. Нода после установки не
 требует интернета.
 
@@ -54,7 +54,7 @@ registry в containerd и helm + чартами в `/opt/offline`. Нода по
 3. Свободное место: ≈12 GiB (кэш + оба артефакта + временная копия root-раздела при
    сжатии).
 4. Пины версий должны существовать в репозиториях: containerd.io 2.4.2,
-   Kubernetes 1.36.7, cri-tools 1.36.0, Cilium 1.20.5, TopoLVM 17.4.0,
+   Kubernetes 1.36.8, cri-tools 1.36.0, Cilium 1.20.5, TopoLVM 17.4.0,
    Gateway API 1.6.3 — см. `common/images.list` и
    [`../docs/bootstrap-nodes.md`](../docs/bootstrap-nodes.md).
 

@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | ОС | Debian 13.8 (trixie), amd64, kernel 6.12, cgroup v2 | netinst |
 | containerd | `containerd.io=2.4.2-4~debian.13~trixie` | репозиторий Docker (`download.docker.com/linux/debian`, `trixie`) |
-| kubeadm / kubelet / kubectl | `1.36.7-1.1` | `pkgs.k8s.io/core:/stable:/v1.36/deb` |
+| kubeadm / kubelet / kubectl | `1.36.8-1.1` | `pkgs.k8s.io/core:/stable:/v1.36/deb` |
 | cri-tools (`crictl`) | `1.36.0-1.1` | `pkgs.k8s.io/core:/stable:/v1.36/deb` |
 | CNI (позже, Фаза 3) | Cilium `1.20.5` — e2e с Kubernetes 1.33–1.36 | [`../k8s/cilium`](../k8s/cilium/README.md) |
 
@@ -240,7 +240,7 @@ echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.
 
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y \
-  kubelet=1.36.7-1.1 kubeadm=1.36.7-1.1 kubectl=1.36.7-1.1 cri-tools=1.36.0-1.1
+  kubelet=1.36.8-1.1 kubeadm=1.36.8-1.1 kubectl=1.36.8-1.1 cri-tools=1.36.0-1.1
 sudo apt-mark hold kubelet kubeadm kubectl cri-tools
 ```
 
@@ -277,7 +277,7 @@ sudo systemctl enable kubelet
 
 | Проверка | Команда | Ожидаемо |
 | --- | --- | --- |
-| Версии пакетов | `kubeadm version -o short; kubelet --version; kubectl version --client` | `v1.36.7` везде |
+| Версии пакетов | `kubeadm version -o short; kubelet --version; kubectl version --client` | `v1.36.8` везде |
 | Swap выключен | `swapon --show` | пустой вывод |
 | Модули | `lsmod \| grep -E '^(overlay\|br_netfilter)'` | обе строки |
 | sysctl | `sysctl net.ipv4.ip_forward` | `1` |
@@ -302,7 +302,7 @@ grep -q ' nuc1' /etc/hosts || \
 sudo kubeadm config images pull
 ```
 
-Ожидаемо: `registry.k8s.io/kube-apiserver:v1.36.7`,
+Ожидаемо: `registry.k8s.io/kube-apiserver:v1.36.8`,
 `kube-controller-manager`, `kube-scheduler`, `etcd`, `coredns`, `pause:3.10.2`
 без ошибок `connection refused`/`TLS`.
 

@@ -24,7 +24,7 @@ Runbook: как ввести третий Intel NUC в лабораторию �
 | --- | --- | --- |
 | MikroTik DHCP | статический lease `192.168.88.13` → MAC `nuc3` | [`../mikrotik/dhcp-reservations.rsc`](../mikrotik/dhcp-reservations.rsc) |
 | ОС | Debian 13.8, hostname `nuc3`, VG `nuc-vg` | [`usb-install-debian.md`](usb-install-debian.md) |
-| Нода | containerd 2.4.2, kubeadm/kubelet/kubectl v1.36.7, swap off | [`bootstrap-nodes.md`](bootstrap-nodes.md) |
+| Нода | containerd 2.4.2, kubeadm/kubelet/kubectl v1.36.8, swap off | [`bootstrap-nodes.md`](bootstrap-nodes.md) |
 | Кластер | `kubeadm join --control-plane` + kube-vip static pod | [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md) |
 | Cilium BGP | ничего менять не нужно: `nodeSelector` — `kubernetes.io/os: linux` | [`../k8s/cilium/bgp-cluster-config.yaml`](../k8s/cilium/bgp-cluster-config.yaml) |
 | MikroTik BGP | третья eBGP-сессия `nuc3` (`n3ip` уже задан) | [`../mikrotik/bgp.rsc`](../mikrotik/bgp.rsc) |
@@ -93,7 +93,7 @@ ping -c 2 192.168.88.1
 
 Пройдите [`bootstrap-nodes.md`](bootstrap-nodes.md) целиком **на `nuc3`**
 (разделы 1–5): swap off, `overlay`/`br_netfilter`, sysctl, containerd 2.4.2,
-kubeadm/kubelet/kubectl v1.36.7, `/etc/crictl.yaml`, `kubeadm config images pull`.
+kubeadm/kubelet/kubectl v1.36.8, `/etc/crictl.yaml`, `kubeadm config images pull`.
 
 Отдельно проверьте hostname и `/etc/hosts` — kubeadm падает, если имя не
 резолвится:

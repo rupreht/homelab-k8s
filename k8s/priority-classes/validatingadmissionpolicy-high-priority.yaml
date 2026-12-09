@@ -8,7 +8,7 @@
 #
 # Почему ValidatingAdmissionPolicy, а не webhook: встроенный CEL-механизм
 # API-сервера — без внешнего сервиса, сертификатов и простоя. Стабилен
-# (admissionregistration.k8s.io/v1) с Kubernetes 1.30, в лаборатории — 1.36.7.
+# (admissionregistration.k8s.io/v1) с Kubernetes 1.30, в лаборатории — 1.36.8.
 #
 # Почему фильтр по метке namespace — в Binding (namespaceSelector), а не в CEL:
 # по документации namespaceObject доступен в validation-выражениях, но для

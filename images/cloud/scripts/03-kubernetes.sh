@@ -14,7 +14,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 K8S_MINOR="v1.36"
-K8S_VERSION="1.36.7-1.1"
+K8S_VERSION="1.36.8-1.1"
 CRI_TOOLS_VERSION="1.36.0-1.1"
 
 echo "==> [03] Ключ и репозиторий pkgs.k8s.io (${K8S_MINOR})"
@@ -51,7 +51,7 @@ systemctl enable kubelet
 echo "==> [03] Ожидаемые control-plane-образы (для 04-images.sh)"
 # Только вывод списка: сами образы уже скачаны на сборщике и импортируются в
 # 04-images.sh. kubeadm здесь ничего не тянет из сети.
-kubeadm config images list --kubernetes-version v1.36.7 | tee /tmp/kubeadm-images.list
+kubeadm config images list --kubernetes-version v1.36.8 | tee /tmp/kubeadm-images.list
 
 echo "==> [03] Готово: $(kubeadm version -o short)"
 

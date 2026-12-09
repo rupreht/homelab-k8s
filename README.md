@@ -22,7 +22,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 
 | Что | Значение |
 | --- | --- |
-| ОС / k8s | Debian 13.8 (trixie) + kubeadm v1.36.7, containerd.io 2.4.2 (3× control-plane, etcd-кворум 2/3) |
+| ОС / k8s | Debian 13.8 (trixie) + kubeadm v1.36.8, containerd.io 2.4.2 (3× control-plane, etcd-кворум 2/3) |
 | CNI | Cilium 1.20.5 (`kubeProxyReplacement=true`, BGP Control Plane) |
 | LB | Cilium LB IPAM + BGP-анонсы в MikroTik (ECMP) |
 | LB-пул | `192.168.88.200–240` |

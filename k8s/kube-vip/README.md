@@ -44,7 +44,7 @@ kube-vip держит **один** виртуальный адрес `192.168.88
 ## Предварительные требования
 
 1. Ноды подготовлены по [`../../docs/bootstrap-nodes.md`](../../docs/bootstrap-nodes.md):
-   containerd 2.4.2, kubeadm/kubelet/kubectl v1.36.7, swap off, `br_netfilter`.
+   containerd 2.4.2, kubeadm/kubelet/kubectl v1.36.8, swap off, `br_netfilter`.
 2. VIP `192.168.88.2` **исключён из DHCP** на MikroTik
    ([`../../mikrotik/README.md`](../../mikrotik/README.md)): иначе DHCP отдаст `.2`
    клиенту и получится ARP-конфликт с VIP.

@@ -116,7 +116,7 @@ control-plane. VG `nuc-vg`, thin-pool `topolvm_thinpool` и образы в cont
 4. **Флешка ≥ 8 GB** (DVD 3.7 GiB + extras 0.9 GiB + запас); её содержимое
    уничтожается.
 5. Пины версий должны существовать в репозиториях: containerd.io 2.4.2,
-   Kubernetes 1.36.7, cri-tools 1.36.0, Cilium 1.20.5, TopoLVM 17.4.0,
+   Kubernetes 1.36.8, cri-tools 1.36.0, Cilium 1.20.5, TopoLVM 17.4.0,
    Gateway API 1.6.3 — см. [`../common/images.list`](../common/images.list) и
    [`../../docs/bootstrap-nodes.md`](../../docs/bootstrap-nodes.md).
 
@@ -134,7 +134,7 @@ images/onprem/build.sh
    (`curl -C -` + `--retry`) и сверяет SHA-256 с официальным `SHA256SUMS`
    (`mirror.yandex.ru/debian-cd/current/amd64/iso-dvd`). Версию файла фиксирует
    `DVD_FILE`; хеш можно задать вручную `DVD_SHA256=...`;
-2. готовит `assets/offline/`: `.deb` (containerd.io 2.4.2, Kubernetes 1.36.7,
+2. готовит `assets/offline/`: `.deb` (containerd.io 2.4.2, Kubernetes 1.36.8,
    cri-tools 1.36.0, kubernetes-cni, `conntrack` с зависимостями — их нет на
    DVD-1), образы `images.list` (`crane pull --platform linux/amd64`), helm,
    чарты, CRD Gateway API, шаблон kube-vip, манифесты PriorityClass, values
@@ -341,7 +341,7 @@ helm upgrade --install topolvm /opt/offline/charts/topolvm-17.4.0.tgz \
 | `SRC_ISO` | `cache/iso/debian-13.8.0-amd64-DVD-1.iso` | другой исходный ISO (netinst для smoke) |
 | `NO_EXTRAS` | `0` | `1` — не готовить и не встраивать extras |
 | `USE_CACHE` | `1` | брать образы/чарты из `cache/http`, если есть |
-| `K8S_VERSION` | `v1.36.7` | версия k8s в именах `.deb` |
+| `K8S_VERSION` | `v1.36.8` | версия k8s в именах `.deb` |
 | `GATEWAY_API_VERSION` | `1.6.3` | версия CRD Gateway API (совместима с Cilium 1.20) |
 | `USER_PASSWORD` | `packer` | placeholder-пароль `user` (менять при первом входе) |
 | `TIMEZONE` / `NTP_SERVER` | `Europe/Moscow` / `192.168.88.1` | `/etc/timezone` и `server` в `chrony.conf` |

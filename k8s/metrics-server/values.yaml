@@ -1,7 +1,7 @@
 # Metrics Server — метрики CPU/памяти для `kubectl top` и Horizontal Pod Autoscaler.
 #
 # Чарт: metrics-server/metrics-server 3.14.0 (appVersion 0.9.0; собран с
-# Kubernetes-зависимостями v1.36.2 — совместим с кластером v1.36.7). Образ
+# Kubernetes-зависимостями v1.36.2 — совместим с кластером v1.36.8). Образ
 # чарт пинит сам: registry.k8s.io/metrics-server/metrics-server:v0.9.0.
 # (Образ 0.9.1 уже выпущен, но чарта с ним ещё нет — обновлять образ и чарт
 # вместе, а не переопределять image.tag вручную.)

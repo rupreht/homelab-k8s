@@ -10,7 +10,7 @@ Metrics API (`metrics.k8s.io/v1beta1`) в kube-apiserver. На этих данн
 
 В лаборатории ставится Helm-чартом `metrics-server/metrics-server` **3.14.0**
 (appVersion **0.9.0**, Kubernetes-зависимости v1.36.2 — совместим с кластером
-v1.36.7), namespace `kube-system`, одна реплика.
+v1.36.8), namespace `kube-system`, одна реплика.
 
 ## Файлы
 
