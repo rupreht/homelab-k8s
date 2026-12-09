@@ -12,9 +12,11 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 - PriorityClass `high-priority`/`medium-priority`/`low-priority` + защита `high-priority` (ResourceQuota + ValidatingAdmissionPolicy), применяется сразу после `kubeadm init`: [`k8s/priority-classes/README.md`](k8s/priority-classes/README.md)
 - Хранилище: TopoLVM 0.43.0 (CSI на LVM, локальные тома в thin-pool `nuc-vg/topolvm_thinpool`) — [`k8s/storage/topolvm/README.md`](k8s/storage/topolvm/README.md)
 - Metrics Server 0.9.0 (Helm-чарт 3.14.0) — метрики для `kubectl top` и HPA: [`k8s/metrics-server/README.md`](k8s/metrics-server/README.md)
-- Конфигурация MikroTik (DHCP-резервации + BGP): [`mikrotik/README.md`](mikrotik/README.md)
-- Офлайн-образ ноды (golden-образ из официального cloud-образа Debian 13 + containerd + k8s + образы/чарты, диск 6 GiB) для закрытого контура: [`packer/README.md`](packer/README.md)
-- Preseed-установка ноды Kubernetes с DVD-1 — офлайн, с preseed и extras на флешке: [`packer/preseed/README.md`](packer/preseed/README.md)
+- Конфигурация MikroTik (DHCP-резервации, BGP, NTP-сервер для нод): [`mikrotik/README.md`](mikrotik/README.md)
+- Образы ноды для закрытого контура (два пути, общий кэш): [`images/README.md`](images/README.md)
+  - `images/cloud` — Packer + cloud-образ Debian 13 → raw-диск (≈5,4 GiB), `dd` на NUC/VM
+  - `images/onprem` — Debian 13.8 DVD-1 + preseed → загрузочный ISO, штатный установщик
+- Приватный registry в кластере (`192.168.88.210:5000`): [`k8s/registry/README.md`](k8s/registry/README.md)
 
 ## Кратко
 
@@ -28,6 +30,8 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 | VIP API server | `192.168.88.2` |
 | LB-пул | `192.168.88.200–240` |
 | Ноды | `nuc1` `192.168.88.11`, `nuc2` `192.168.88.12`, `nuc3` `192.168.88.13` — все `control-plane` + worker, etcd 2/3 |
+| NTP | `chrony` на нодах, источник — MikroTik `192.168.88.1` (`mikrotik/ntp.rsc`) |
+| Репозитории | `/etc/apt/sources.list` → `mirror.yandex.ru` (trixie, trixie-updates, trixie-security; main/contrib/non-free/non-free-firmware) |
 | Storage | TopoLVM 0.43.0 (CSI на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool` — установлен; репликации нет, том живёт на одной ноде |
 
 ## Структура
@@ -35,15 +39,20 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 ```
 homelab/
 ├── docs/         # план, топология, runbook
-├── mikrotik/     # *.rsc (dhcp-reservations, bgp) + README
+├── mikrotik/     # *.rsc (dhcp-reservations, bgp, ntp) + README
 ├── ansible/      # bootstrap нод (в работе)
-├── packer/       # офлайн-образ ноды (golden-образ для закрытого контура)
-├── k8s/          # манифесты:
-   |--- cilium/
-   |--- gateway-api/
-   |--- kube-vip/
-   |--- metrics-server/
-   |--- priority-classes/
-   |--- storage/topolvm/
+├── images/       # сборка образов ноды:
+│   ├── cloud/    #   Packer + cloud-образ Debian → raw (dd на NUC/VM)
+│   ├── onprem/   #   DVD-1 + preseed → загрузочный ISO
+│   └── common/   #   images.list, nuc-setup.sh (общее)
+├── cache/        # общий кэш сборки (gitignore)
+├── k8s/          # манифесты и helm-values:
+│   ├── cilium/
+│   ├── gateway-api/
+│   ├── kube-vip/
+│   ├── metrics-server/
+│   ├── priority-classes/
+│   ├── registry/            # приватный registry в кластере
+│   └── storage/topolvm/
 └── apps/         # тестовое приложение для приёмки
 ```

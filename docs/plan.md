@@ -97,36 +97,38 @@
 
 ### Фаза 1 — Подготовка NUC (Debian 13.8)
 
-- Вариант А (закрытый контур, рекомендуется): готовый golden-образ —
-  [`../packer/README.md`](../packer/README.md): образ 6 GiB из официального
-  cloud-образа Debian 13 (containerd, kubeadm 1.36.7, образы Cilium/TopoLVM,
-  helm-чарты внутри), `dd` на диск ноды (или загрузочной флешкой-установщиком —
-  [`../packer/installer/README.md`](../packer/installer/README.md)), первый старт
-  создаёт VG `nuc-vg`.
-- Вариант Б (с интернетом): установка с флешки —
-  `debian-13.8.0-amd64-netinst.iso` → [`usb-install-debian.md`](usb-install-debian.md).
-- Вариант В (закрытый контур, штатный установщик): Debian 13.8 **DVD-1** +
-  preseed, k8s-пакеты/образы/helm встроены в ISO — нода ставится автоответами
-  без сети, k8s-слой добавляется в конце установки; kube-vip static pod
-  разворачивается автоматически (`nuc-kube-vip`: `vip_interface` — из default
-  route), на `nuc1` автоматически выполняется `kubeadm init` (`nuc-bootstrap`),
-  затем `nuc-stack` ставит Gateway API → Cilium (+ LB IPAM/BGP) → TopoLVM и
-  снимает taint control-plane при числе нод ≤ 3 —
-  [`../packer/preseed/README.md`](../packer/preseed/README.md).
+Два способа получить ноду, оба в `images/` (общий кэш и общий `images.list`):
+
+- **Путь `images/cloud`** (Packer + официальный cloud-образ Debian 13): собирается
+  raw-диск 6 GiB — containerd 2.4.2, kubeadm 1.36.7, образы Cilium/kube-vip/
+  TopoLVM/registry в containerd, helm и чарты в `/opt/offline`. На ноду образ
+  заливается `dd`, первый старт создаёт VG `nuc-vg` — [`../images/cloud/README.md`](../images/cloud/README.md).
+- **Путь `images/onprem`** (штатный установщик Debian, Packer не используется):
+  DVD-1 + preseed, k8s-пакеты/образы/helm/CRD встроены в ISO (`/offline`) — нода
+  ставится автоответами без сети. После установки `nuc-kube-vip` разворачивает
+  static pod kube-vip (`vip_interface` — из default route), на `nuc1`
+  `nuc-bootstrap` выполняет `kubeadm init`, затем `nuc-stack` ставит
+  Gateway API → Cilium (+ LB IPAM/BGP) → TopoLVM и снимает taint control-plane
+  при числе нод ≤ 3 — [`../images/onprem/README.md`](../images/onprem/README.md).
+- Ручная установка с интернетом: `debian-13.8.0-amd64-netinst.iso` →
+  [`usb-install-debian.md`](usb-install-debian.md), затем пошагово
+  [`bootstrap-nodes.md`](bootstrap-nodes.md) (версии: containerd.io 2.4.2,
+  Kubernetes v1.36.7).
 - BIOS: VT-x/VT-d on, Secure Boot off.
-- ОС, адреса из DHCP-резерваций (`.11`/`.12`, для `nuc3` — `.13`), hostname, `/etc/hosts`,
-  пользователь `user` (в группе `sudo`).
+- ОС, адреса из DHCP-резерваций (`.11`/`.12`, для `nuc3` — `.13`), hostname,
+  `/etc/hosts`, пользователь `user` (в группе `sudo`).
 - Диск под хранилище: LVM VG `nuc-vg` на каждой ноде (одинаковое имя — на него
   ссылается `lvmd.deviceClasses` в TopoLVM, см.
   [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)), плюс
-  thin-pool `topolvm_thinpool` под тома. При установке из packer-образа это
+  thin-pool `topolvm_thinpool` под тома. При установке из `images/cloud` это
   делается автоматически при первом старте (`nuc-firstboot`: корень получает
-  `ROOT_GROW_PERCENT` свободного места, остаток — партиция с VG и thin-pool).
-- Отключить swap; модули `overlay`/`br_netfilter`; `sysctl`; `containerd`;
-  `kubeadm/kubelet/kubectl` — пошагово в
-  [`bootstrap-nodes.md`](bootstrap-nodes.md) (версии: containerd.io 2.4.2,
-  Kubernetes v1.36.7). В packer-образе эти шаги уже выполнены и закреплены
-  (`apt-mark hold`), `bootstrap-nodes.md` остаётся для ручной установки.
+  `ROOT_GROW_PERCENT` свободного места, остаток — партиция с VG и thin-pool);
+  при установке из `images/onprem` VG и LV создаёт установщик, а `nuc-firstboot`
+  отдаёт свободные экстенты VG под thin-pool.
+- swap off; модули `overlay`/`br_netfilter`; `sysctl`; containerd;
+  `kubeadm/kubelet/kubectl`; `chrony` (источник времени — MikroTik
+  [`../mikrotik/ntp.rsc`](../mikrotik/ntp.rsc)). В обоих образах это уже
+  выполнено, пакеты закреплены `apt-mark hold`.
 
 ### Фаза 2 — Bootstrap кластера
 
@@ -171,7 +173,7 @@ kubeadm init \
   меткой `priority.homelab.io/allow-high-priority=true`; `ResourceQuota`
   `deny-high-priority` из файла создаётся в `default` — повторите её в каждом
   прикладном namespace (`metadata.namespace`), см. README. На нодах из
-  [`../packer/preseed/README.md`](../packer/preseed/README.md) шаг выполняется
+  [`../images/onprem/README.md`](../images/onprem/README.md) шаг выполняется
   автоматически после `kubeadm init` (юнит `nuc-priority-classes`).
 
 ### Фаза 3 — Cilium (Helm)
@@ -187,7 +189,7 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
   -f k8s/cilium/values.yaml
 ```
 
-> В закрытом контуре (ноды из [`../packer/preseed/README.md`](../packer/preseed/README.md)
+> В закрытом контуре (ноды из [`../images/onprem/README.md`](../images/onprem/README.md)
 > или golden-образа) `helm repo add` недоступен: чарт ставится из локального
 > файла `/opt/offline/charts/cilium-1.20.5.tgz` с тем же `values.yaml`, а CRD
 > Gateway API — из `/opt/offline/gateway-api/` **до** чарта. На preseed-нодах
@@ -238,16 +240,21 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
 ```
 homelab/
 ├── docs/                  # этот план, топология, runbook
-├── mikrotik/              # *.rsc: dhcp-reservations, bgp (+ README)
+├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp (+ README)
 ├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
+├── images/                # сборка образов ноды:
+│   ├── cloud/             #   Packer + cloud-образ Debian → raw (dd на NUC/VM)
+│   ├── onprem/            #   DVD-1 + preseed → загрузочный ISO
+│   └── common/            #   images.list, nuc-setup.sh (общее для обеих сборок)
+├── cache/                 # общий кэш сборки (gitignore)
 ├── k8s/
 │   ├── cilium/            # helm values + CRD (IPPool, BGP*, Advertisement, Gateway API)
 │   ├── kube-vip/          # static pod + RBAC
 │   ├── gateway-api/       # Cilium Gateway API: пример Gateway/HTTPRoute + README
 │   ├── priority-classes/  # PriorityClass (high/medium/low) + защита high-priority
 │   ├── metrics-server/    # metrics-server (Helm): метрики для kubectl top/HPA
-│   ├── ingress/           # ingress-nginx (опционально)
+│   ├── registry/          # приватный registry в кластере (Service LB .210:5000)
 │   ├── storage/           # topolvm (CSI на LVM: локальные тома в thin-pool)
-│   └── monitoring/        # kube-prometheus-stack, hubble
+│   └── monitoring/        # kube-prometheus-stack, hubble (план)
 └── apps/                  # пример приложения для приёмки
 ```

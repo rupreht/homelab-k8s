@@ -11,7 +11,7 @@ Runbook: как ввести третий Intel NUC в лабораторию �
 > интерфейс ноды — `wlo1` (нужен `sed` из шага 5 + `systemctl restart kubelet`).
 > Runbook оставлен как памятка для повторного ввода или добавления следующей ноды.
 >
-> Для нод, установленных из [`../packer/preseed/README.md`](../packer/preseed/README.md):
+> Для нод, установленных из [`../images/onprem/README.md`](../images/onprem/README.md):
 > шаги bootstrap (containerd/kubeadm) и автоустановка стека уже выполнены;
 > `kubeadm init` на `nuc1` делается автоматически (`nuc-bootstrap`), а после
 > `kubeadm join --control-plane` юнит `nuc-stack` при числе нод ≤ 3 сам снимает
@@ -288,7 +288,7 @@ kubectl -n kube-system exec \
 | `nuc3` получает адрес из пула `.100–199` | резервация `.13` не применилась или MAC в `n3mac` другой — сверьте `/ip/dhcp-server/lease/print` с MAC на ноде; затем `dhclient -r/-v` |
 | kube-vip на `nuc3` в `CrashLoopBackOff`, `could not get link for interface` | неверный `vip_interface` в манифесте — сверьте с `ip -br link` |
 | На MikroTik только 2 сессии `ESTABLISHED` | на `nuc3` нет пода Cilium или BGP не поднялся: `kubectl -n kube-system logs -l k8s-app=cilium --field-selector spec.nodeName=nuc3`, `cilium-dbg bgp peers`; проверьте `179/tcp` между нодой и `.1` |
-| `etcd` на `nuc3` не поднимается | расходятся часы (`timedatectl`), нет связности `2379–2380/tcp` или истёк certificate-key при join — смотрите `kubectl -n kube-system logs etcd-nuc3` |
+| `etcd` на `nuc3` не поднимается | расходятся часы (`chronyc tracking`), нет связности `2379–2380/tcp` или истёк certificate-key при join — смотрите `kubectl -n kube-system logs etcd-nuc3` |
 | `lvmd` на новой ноде в `CrashLoopBackOff`, `Thin pool not found` | на ноде нет пула `nuc-vg/topolvm_thinpool` или VG названа иначе: `sudo vgs; sudo lvs nuc-vg`, затем создайте пул (шаг 7) |
 | Нода `NotReady` после join | Cilium-под не запустился (образ не скачался, `8472/udp` закрыт) — `kubectl describe node nuc3`, `kubectl -n kube-system logs <cilium-pod>` |
 
