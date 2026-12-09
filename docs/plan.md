@@ -40,6 +40,12 @@
 > Control-plane три: etcd-кворум **2 из 3**, потеря одной ноды кластер не роняет.
 > `kubeadm join --control-plane` на `nuc3` выполнен 02.12.2026 (runbook —
 > [`add-nodes.md`](add-nodes.md)).
+>
+> **Пины репозитория опережают кластер.** В git закреплён Kubernetes v1.36.8
+> (`bootstrap-nodes.md`, `images/*/build.sh`, `images/common/images.list`), на
+> нодах пока v1.36.7. Пины описывают, что получит новая нода, а не что уже
+> работает. Апгрейд — по [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md); полная
+> таблица версий и матрица совместимости — [`versions.md`](versions.md).
 
 ### Что развёрнуто в кластере (проверено 02.12.2026)
 
@@ -58,7 +64,7 @@
 | Параметр | Значение |
 | --- | --- |
 | ОС | Debian 13.8 (trixie), amd64 netinst |
-| Kubernetes | v1.36.8 (kubeadm; Cilium 1.20.5 тестируется с 1.33–1.36) |
+| Kubernetes | v1.36.8 (kubeadm; Cilium 1.20.5 тестируется с 1.33–1.36) — [`versions.md`](versions.md) |
 | Дистрибутив k8s | kubeadm (vanilla) |
 | Топология | control-plane + worker на всех нодах; 3 ноды, etcd-кворум 2/3 (переживает потерю одной) |
 | Runtime | containerd.io 2.4.2 (версия пиннится `apt-mark hold`) |
