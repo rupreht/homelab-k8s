@@ -1,0 +1,14 @@
+# Общий кэш сборки образов (DVD-1, cloud-образ, тарболы контейнеров, чарты, helm).
+# Один на обе сборки: images/cloud и images/onprem.
+cache/
+
+# Артефакты сборки образов.
+images/cloud/output/
+images/cloud/.staging/
+images/onprem/build/
+images/onprem/output/
+images/onprem/assets/
+*.iso
+*.img
+*.raw
+crash.log

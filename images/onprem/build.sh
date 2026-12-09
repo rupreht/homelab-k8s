@@ -1,12 +1,15 @@
 #!/bin/bash
 # build.sh — сборка загрузочного ISO для офлайн-установки ноды Kubernetes:
 # Debian 13.8 DVD-1 + preseed (автоустановка) + перепаковка xorriso (BIOS+UEFI).
+# Packer здесь НЕ используется: это второй, независимый путь установки — образ
+# ставится штатным установщиком Debian (ср. images/cloud: golden-образ из
+# официального cloud-образа).
 #
 # Что делает:
-#   1) кэширует официальный DVD-1 (пин URL + SHA-256) в ../packer_cache;
+#   1) кэширует официальный DVD-1 (пин URL + SHA-256) в ../../cache/iso;
 #   2) готовит offline-extras в assets/offline: .deb (containerd/k8s/cri-tools),
-#      образы из packer/images.list (crane pull amd64), helm, чарты Cilium/TopoLVM,
-#      CRD Gateway API (standard-install.yaml), шаблон kube-vip
+#      образы из images/common/images.list (crane pull amd64), helm, чарты
+#      Cilium/TopoLVM, CRD Gateway API (standard-install.yaml), шаблон kube-vip
 #      (k8s/kube-vip/kube-vip.yaml), манифесты PriorityClass
 #      (k8s/priority-classes/*.yaml), values + LB IPAM/BGP-манифесты Cilium
 #      (k8s/cilium/) и values TopoLVM (k8s/storage/topolvm/);
@@ -34,6 +37,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE="$(pwd)"
+# Общий кэш репозитория (создаётся при первом запуске): cloud-образ (cloud/),
+# офлайн-артефакты и DVD-1 (http/, iso/) — см. images/README.md.
+CACHE="${HERE}/../../cache"
+mkdir -p "${CACHE}/cloud" "${CACHE}/http"
+CACHE="$(cd "${CACHE}" && pwd)"
 
 # --- Исходный образ (Debian 13.8.0 DVD-1) --------------------------------
 # Версия файла закреплена (DVD_FILE); SHA-256 берётся из официального
@@ -44,7 +52,7 @@ DVD_DIR_URL="https://mirror.yandex.ru/debian-cd/current/amd64/iso-dvd"
 DVD_URL="${DVD_DIR_URL}/${DVD_FILE}"
 SHA256SUMS_URL="${DVD_DIR_URL}/SHA256SUMS"
 DVD_SHA256="${DVD_SHA256:-}"
-SRC_ISO="${SRC_ISO:-${HERE}/../packer_cache/${DVD_FILE}}"
+SRC_ISO="${SRC_ISO:-${CACHE}/iso/${DVD_FILE}}"
 
 # --- Значения, подставляемые в preseed.cfg/late-command.sh ----------------
 # Размеры LV разметки (в «MB» партиционера; фактически ~GiB — см. README).
@@ -107,12 +115,10 @@ ISO_DIR="${BUILD}/iso"
 OUT="${HERE}/output/debian-13.8.0-amd64-DVD-1-preseed.iso"
 ASSETS="${HERE}/assets/offline"
 NO_EXTRAS="${NO_EXTRAS:-0}"
-# EMBED_EXTRAS=1 (по умолчанию): extras кладутся В ISO (/offline). Это надёжный
-# путь: GPT Debian isohybrid нестандартный (партиция с LBA 0), sgdisk его не
-# правит. Тогда на флешку достаточно dd ISO, второй раздел не нужен.
-# EMBED_EXTRAS=0 — старый режим (extras на втором разделе LABEL=OFFLINE).
-EMBED_EXTRAS="${EMBED_EXTRAS:-1}"
-USE_CACHE="${USE_CACHE:-1}"   # переиспользовать ../packer_cache/http, если есть
+# extras всегда встраиваются в ISO (/offline): GPT Debian isohybrid нестандартный
+# (партиция с LBA 0), sgdisk его не правит, поэтому второй раздел на флешке не
+# создаётся — достаточно одного `dd` ISO.
+USE_CACHE="${USE_CACHE:-1}"   # брать образы/чарты из ../../cache/http, если есть
 
 say()  { printf '==> %s\n' "$*"; }
 die()  { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
@@ -149,7 +155,7 @@ export ROOT_SIZE_MB CONTAINERD_SIZE_MB LOG_SIZE_MB GUIDED_SIZE_MB \
 for t in xorriso python3 curl shasum; do require "$t"; done
 
 # --- 1. Исходный ISO (с докачкой при обрыве) ------------------------------
-DEFAULT_ISO="${HERE}/../packer_cache/${DVD_FILE}"
+DEFAULT_ISO="${CACHE}/iso/${DVD_FILE}"
 
 # SHA-256 берём из официального SHA256SUMS (или из DVD_SHA256, если задан).
 get_dvd_sha() {
@@ -275,9 +281,9 @@ else
       echo "    (кэш) ${ref}"
       continue
     fi
-    if [ "${USE_CACHE}" = "1" ] && [ -f "${HERE}/../packer_cache/http/images/$(sanitize "${ref}").tar" ]; then
-      echo "    (packer_cache) ${ref}"
-      cp -f "${HERE}/../packer_cache/http/images/$(sanitize "${ref}").tar" "${tar}"
+    if [ "${USE_CACHE}" = "1" ] && [ -f "${CACHE}/http/images/$(sanitize "${ref}").tar" ]; then
+      echo "    (cache/http) ${ref}"
+      cp -f "${CACHE}/http/images/$(sanitize "${ref}").tar" "${tar}"
       continue
     fi
     pull_ref="${ref}"
@@ -291,8 +297,8 @@ else
     esac
     echo "    crane pull ${pull_ref}"
     crane pull --platform linux/amd64 "${pull_ref}" "${tar}"
-  done < "${HERE}/../images.list"
-  cp -f "${HERE}/../images.list" "${ASSETS}/images.list"
+  done < "${HERE}/../common/images.list"
+  cp -f "${HERE}/../common/images.list" "${ASSETS}/images.list"
   say "extras: $(du -sh "${ASSETS}" | awk '{print $1}') в ${ASSETS}"
 fi
 
@@ -303,10 +309,11 @@ say "распаковываю $(basename "${SRC_ISO}")"
 xorriso -osirrox on -indev "${SRC_ISO}" -extract / "${ISO_DIR}" >/dev/null
 chmod -R u+w "${ISO_DIR}"
 
-# --- 3b. Встраивание offline-extras в ISO (режим по умолчанию) ------------
-if [ "${EMBED_EXTRAS}" = "1" ] && [ "${NO_EXTRAS}" != "1" ]; then
-  [ -d "${ASSETS}" ] || die "EMBED_EXTRAS=1, но нет ${ASSETS}
-(соберите без NO_EXTRAS=1 или задайте EMBED_EXTRAS=0 для режима второго раздела)"
+# --- 3b. Встраивание offline-extras в ISO ---------------------------------
+# Extras всегда внутри ISO (/offline): второй раздел флешки не нужен, достаточно
+# одного `dd` (GPT Debian isohybrid с партицией от LBA 0 sgdisk не правит).
+if [ "${NO_EXTRAS}" != "1" ]; then
+  [ -d "${ASSETS}" ] || die "нет ${ASSETS} (соберите без NO_EXTRAS=1)"
   say "встраиваю extras в ISO: /offline ($(du -sh "${ASSETS}" | awk '{print $1}'))"
   rm -rf "${ISO_DIR}/offline"
   mkdir -p "${ISO_DIR}/offline"
@@ -319,8 +326,9 @@ mkdir -p "${ISO_DIR}/preseed/scripts"
 substitute_tokens "${HERE}/preseed.cfg"          "${ISO_DIR}/preseed/preseed.cfg"
 substitute_tokens "${HERE}/late-command.sh"      "${ISO_DIR}/preseed/late-command.sh"
 substitute_tokens "${HERE}/firstboot-import.sh"  "${ISO_DIR}/preseed/scripts/firstboot-import.sh"
-# 07-hostname.sh — из golden-образа (создаёт nuc-setup: hostname/IP).
-cp -f "${HERE}/../scripts/07-hostname.sh" "${ISO_DIR}/preseed/scripts/07-hostname.sh"
+# nuc-setup.sh — общий скрипт обеих сборок (создаёт /usr/local/sbin/nuc-setup:
+# hostname/IP при первом SSH-входе).
+cp -f "${HERE}/../common/nuc-setup.sh" "${ISO_DIR}/preseed/scripts/nuc-setup.sh"
 # firstboot-storage.sh — первый старт preseed-варианта: thin-pool в VG nuc-vg
 # (VG и три LV уже созданы установщиком через LVM).
 cp -f "${HERE}/firstboot-storage.sh" "${ISO_DIR}/preseed/scripts/firstboot-storage.sh"

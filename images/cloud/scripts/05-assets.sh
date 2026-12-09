@@ -6,7 +6,7 @@
 # а helm установлен локально. Команды установки не меняются, меняется источник:
 #   helm upgrade --install cilium /opt/offline/charts/cilium-1.20.5.tgz ...
 #
-# Откуда файлы: их скачал сборщик (packer/build.sh) и раздаёт по HTTP; размер
+# Откуда файлы: их скачал сборщик (images/cloud/build.sh) и раздаёт по HTTP; размер
 # небольшой (~400 КБ чарты + 17 МБ helm), поэтому кладём их в образ.
 
 set -euo pipefail
@@ -36,7 +36,7 @@ echo "==> [05] Пояснение для работы в закрытом кон
 cat > "${DEST}/README.md" <<'EOF'
 # /opt/offline — офлайн-артефакты golden-образа
 
-Содержимое (запекается при сборке, см. packer/README.md):
+Содержимое (запекается при сборке, см. images/cloud/README.md):
 
 | Путь | Что это |
 |---|---|
@@ -51,7 +51,7 @@ Helm-бинарник — `/usr/local/bin/helm` (v3.22.1).
 
 Репозитория homelab на ноде нет: `values.yaml` и BGP-манифесты скопируйте по
 SSH (с рабочей машины из корня репозитория) в `~/k8s/` — см. раздел
-«Init k8s → Cilium → TopoLVM» в `packer/preseed/README.md`.
+«Init k8s → Cilium → TopoLVM» в `images/onprem/README.md`.
 
 ```bash
 # 1) CRD Gateway API — ДО чарта Cilium (в values включён gatewayAPI.enabled)
@@ -78,7 +78,7 @@ helm upgrade --install topolvm /opt/offline/charts/topolvm-17.4.0.tgz \
 `helm repo add` в закрытом контуре не работает — источник чарта локальный `.tgz`.
 
 Новые образы в закрытый контур попадают через private registry
-(см. `packer/registry/README.md`).
+(см. `k8s/registry/README.md`).
 EOF
 
 echo "==> [05] Готово"

@@ -1,5 +1,0 @@
-# Артефакты сборки Packer: raw-образ, лог установки, OVMF VARS.
-output/
-crash.log
-packer_cache/
-*.raw

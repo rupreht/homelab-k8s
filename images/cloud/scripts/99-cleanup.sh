@@ -10,8 +10,8 @@
 #     systemd-networkd: имя интерфейса в QEMU (enp0s2) и на NUC
 #     (enp0s31f6/wlp0s20f3) различаются, а .network-файл матчится по шаблону;
 #   * /etc/resolv.conf — DNS закрытого контура (MikroTik 192.168.88.1);
-#   * apt-кэш и списки репозиториев удаляются: в закрытом контуре apt не
-#     используется, а место в образе конечно (диск — 6 GiB).
+#   * apt-кэш и индексы пакетов удаляются: место в образе конечно (диск 6 GiB).
+#     Сам /etc/apt/sources.list остаётся — на ноде он нужен для apt upgrade.
 
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -36,6 +36,9 @@ if dpkg -s cloud-initramfs-growroot >/dev/null 2>&1; then
 fi
 
 echo "==> [99] apt: кэш и списки"
+# sources.list оставляем: на ноде он нужен для `apt upgrade` системных пакетов
+# (пакеты Kubernetes/containerd удерживаются apt-mark hold). Кэш и индексы
+# удаляем — образ компактнее, индексы всё равно пересоздаются `apt update`.
 apt-get -y clean
 rm -rf /var/lib/apt/lists/*
 rm -rf /var/cache/apt/archives/*.deb

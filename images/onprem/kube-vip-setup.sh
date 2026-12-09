@@ -31,7 +31,7 @@ log() { echo "[nuc-kube-vip] $*"; }
 [ "$(id -u)" -eq 0 ] || exec sudo -- "$0" "$@"
 
 if [ ! -f "${SRC}" ]; then
-  log "ОШИБКА: нет ${SRC} — offline-extras не встроены (см. packer/preseed/README.md)"
+  log "ОШИБКА: нет ${SRC} — offline-extras не встроены (см. images/onprem/README.md)"
   exit 1
 fi
 

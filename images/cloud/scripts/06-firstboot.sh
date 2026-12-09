@@ -88,7 +88,7 @@ else
 
   if [ "${free_gb}" -lt "${MIN_FREE_GB}" ]; then
     log "ВНИМАНИЕ: свободного места меньше ${MIN_FREE_GB} GiB — рост корня и создание ${VG} пропущены."
-    log "ВНИМАНИЕ: TopoLVM не запустится, пока в VG нет места (см. packer/README.md)."
+    log "ВНИМАНИЕ: TopoLVM не запустится, пока в VG нет места (см. images/cloud/README.md)."
   else
     # --- 1. корень: ROOT_GROW_PERCENT% свободного места ---
     add=$(( free_sectors * ROOT_GROW_PERCENT / 100 ))

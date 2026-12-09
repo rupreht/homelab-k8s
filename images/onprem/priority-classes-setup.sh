@@ -37,7 +37,7 @@ if [ -f "${FLAG}" ]; then
 fi
 
 if [ ! -d "${SRC_DIR}" ]; then
-  log "ОШИБКА: нет ${SRC_DIR} — offline-extras не встроены (см. packer/preseed/README.md)"
+  log "ОШИБКА: нет ${SRC_DIR} — offline-extras не встроены (см. images/onprem/README.md)"
   exit 1
 fi
 for f in priorityclass.yaml validatingadmissionpolicy-high-priority.yaml \

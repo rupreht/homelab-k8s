@@ -47,7 +47,7 @@ grep -q 'SystemdCgroup = true' /etc/containerd/config.toml || {
   exit 1
 }
 
-# Реестр закрытого контура — private registry без TLS (packer/registry/).
+# Реестр закрытого контура — private registry без TLS (k8s/registry/).
 # containerd 2.x берёт per-host настройки из /etc/containerd/certs.d; включаем
 # эту директорию и описываем HTTP-хост.
 sed -i -E "s|^([[:space:]]*)config_path[[:space:]]*=[[:space:]]*''[[:space:]]*\$|\1config_path = \"/etc/containerd/certs.d\"|" /etc/containerd/config.toml

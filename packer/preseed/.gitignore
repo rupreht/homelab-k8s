@@ -1,7 +1,0 @@
-# Артефакты сборки preseed-носителя (не в git).
-build/
-output/
-assets/
-*.iso
-*.img
-*.raw

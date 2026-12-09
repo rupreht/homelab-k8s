@@ -9,7 +9,7 @@
 #   - Wi-Fi и SSID/пароль — секрет, настраиваются на устройстве (nuc-wifi);
 #     пока нет default route и адреса из DHCP-резерваций .11–.13, скрипт
 #     повторяет попытку (exit 2 -> Restart=on-failure через 30 с);
-#   - hostname и /etc/hosts выставляются через nuc-setup (07-hostname.sh) без
+#   - hostname и /etc/hosts выставляются через nuc-setup (images/common/nuc-setup.sh) без
 #     интерактивного ввода: имя определяется по IP (.11 -> nuc1 и т.д.);
 #   - kubeadm init выполняется ТОЛЬКО на nuc1 (.11). Остальные ноды join-ятся
 #     вручную командой из /var/lib/nuc-bootstrap/control-plane-join.sh:
@@ -75,7 +75,7 @@ log "default route: ${node_ip} на ${default_iface} (hostname ${node_host})"
 
 # --- 2. hostname и /etc/hosts ----------------------------------------------
 if [ ! -x /usr/local/sbin/nuc-setup ]; then
-  log "ОШИБКА: нет /usr/local/sbin/nuc-setup (07-hostname.sh не выполнен?)"
+  log "ОШИБКА: нет /usr/local/sbin/nuc-setup (nuc-setup.sh не выполнен?)"
   exit 1
 fi
 if [ "$(hostname)" != "${node_host}" ] \

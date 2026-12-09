@@ -1,11 +1,11 @@
 #!/bin/bash
-# firstboot-import.sh — импорт образов из packer/images.list в containerd.
+# firstboot-import.sh — импорт образов из images/common/images.list в containerd.
 #
 # Устанавливается как /usr/local/sbin/nuc-import-images и запускается systemd
 # юнитом nuc-import-images.service при ПЕРВОМ старте ноды (в процессе установки
 # containerd ещё не запущен, поэтому импорт нельзя сделать в late-command).
 #
-# Логика повторяет packer/scripts/04-images.sh: тарболы лежат на диске в
+# Логика повторяет images/cloud/scripts/04-images.sh: тарболы лежат на диске в
 # /var/lib/nuc-offline/images, имя файла — санитизированная ссылка; после
 # импорта создаются алиасы digest-ссылок (Cilium/TopoLVM ищутся по repo@sha256).
 # По завершении тарболы удаляются (место на корне конечно), ставится флаг.

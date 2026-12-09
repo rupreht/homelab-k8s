@@ -1,10 +1,12 @@
 #!/bin/bash
-# 07-hostname.sh — первичная настройка ноды при первом SSH-входе.
+# nuc-setup.sh — первичная настройка ноды (hostname / статический адрес) при
+# первом SSH-входе. Общий скрипт обеих сборок: его запускает provisioner
+# images/cloud и late-command.sh в images/onprem (как /usr/local/sbin/nuc-setup).
 #
-# Зачем (требование 7.3): если DHCP не выдал резервированный адрес (.11/.12/.13)
-# или нода «безымянная» (hostname debian-node из preseed), настраивать её нужно
-# интерактивно. kubeadm падает, если hostname не резолвится или повторяется на
-# другой ноде, поэтому hostname и /etc/hosts — обязательный шаг.
+# Зачем: если DHCP не выдал резервированный адрес (.11/.12/.13) или нода
+# «безымянная», настраивать её нужно интерактивно. kubeadm падает, если hostname
+# не резолвится или повторяется на другой ноде, поэтому hostname и /etc/hosts —
+# обязательный шаг.
 #
 # Как работает:
 #   * /usr/local/sbin/nuc-setup — интерактивный (или с флагами) настройщик:
@@ -13,11 +15,11 @@
 #     и в QEMU, и на NUC);
 #   * /etc/profile.d/zz-nuc-setup.sh — хук: запускает nuc-setup один раз при
 #     первом интерактивном SSH-входе (не мешает неинтерактивным командам и
-#     provisioning-у Packer-а).
+#     provisioning-у образа).
 
 set -euo pipefail
 
-echo "==> [07] /usr/local/sbin/nuc-setup"
+echo "==> nuc-setup: /usr/local/sbin/nuc-setup"
 cat > /usr/local/sbin/nuc-setup <<'RUNTIME'
 #!/bin/bash
 # nuc-setup — hostname / статический IP для ноды. Идемпотентен.
@@ -178,7 +180,7 @@ EOF
 RUNTIME
 chmod 0755 /usr/local/sbin/nuc-setup
 
-echo "==> [07] /etc/profile.d/zz-nuc-setup.sh"
+echo "==> nuc-setup: /etc/profile.d/zz-nuc-setup.sh"
 cat > /etc/profile.d/zz-nuc-setup.sh <<'EOF'
 # Запускает первичную настройку ноды при первом интерактивном SSH-входе.
 # Не срабатывает для неинтерактивных команд (scp/ssh cmd) и после успешной

@@ -13,10 +13,10 @@
 #     старте (grow под реальный диск).
 #
 # Сборка (из корня репозитория):
-#   packer init packer/
-#   packer validate packer/
-#   packer build packer/
-#   либо одной командой: packer/build.sh
+#   packer init images/cloud
+#   packer validate images/cloud
+#   packer build images/cloud
+#   либо одной командой: images/cloud/build.sh
 #
 # Почему cloud-образ, а не netinst + preseed: в образе уже установлена система с
 # cloud-init и sshd — нет интерактивного установщика, нет ввода через VNC, сборка
@@ -33,7 +33,7 @@ packer {
 }
 
 locals {
-  # Каталог артефактов относительно этого файла: packer/output/.
+  # Каталог артефактов относительно этого файла: images/cloud/output/.
   output_directory = "${path.root}/${var.output_directory}"
 
   # Гость обращается к HTTP-серверу сборщика по адресу 10.0.2.2 (QEMU user-net).
@@ -74,9 +74,9 @@ source "qemu" "debian_k8s_node" {
   ]
   cd_label = "cidata"
 
-  ssh_username = var.ssh_username
-  ssh_password = var.ssh_password
-  ssh_timeout  = var.ssh_timeout
+  ssh_username           = var.ssh_username
+  ssh_password           = var.ssh_password
+  ssh_timeout            = var.ssh_timeout
   ssh_handshake_attempts = 60
 
   # Установщика нет: GRUB в образе выбирает единственную запись сам.
@@ -103,47 +103,48 @@ build {
   }
 
   provisioner "shell" {
-    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script          = "${path.root}/scripts/02-containerd.sh"
+    script           = "${path.root}/scripts/02-containerd.sh"
   }
 
   provisioner "shell" {
-    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script          = "${path.root}/scripts/03-kubernetes.sh"
+    script           = "${path.root}/scripts/03-kubernetes.sh"
   }
 
   provisioner "shell" {
-    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script          = "${path.root}/scripts/04-images.sh"
+    script           = "${path.root}/scripts/04-images.sh"
   }
 
   provisioner "shell" {
-    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script          = "${path.root}/scripts/05-assets.sh"
+    script           = "${path.root}/scripts/05-assets.sh"
   }
 
   # Первый старт на ноде: рост корня, создание VG nuc-vg + thin-pool, SSH-ключи.
   provisioner "shell" {
-    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script          = "${path.root}/scripts/06-firstboot.sh"
+    script           = "${path.root}/scripts/06-firstboot.sh"
   }
 
-  # Первичная настройка hostname/IP при первом SSH-входе.
+  # Первичная настройка hostname/IP при первом SSH-входе (общий скрипт обеих
+  # сборок: images/common/nuc-setup.sh).
   provisioner "shell" {
-    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script          = "${path.root}/scripts/07-hostname.sh"
+    script           = "${path.root}/../common/nuc-setup.sh"
   }
 
   provisioner "shell" {
-    execute_command = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
+    execute_command  = "echo '${var.ssh_password}' | sudo -S -E bash -eux '{{ .Path }}'"
     environment_vars = ["NUC_HTTP=${local.guest_http}"]
-    script          = "${path.root}/scripts/99-cleanup.sh"
+    script           = "${path.root}/scripts/99-cleanup.sh"
   }
 
   # Отчёт по артефакту: формат, размер, SHA-256 (для переноса в закрытый контур).
