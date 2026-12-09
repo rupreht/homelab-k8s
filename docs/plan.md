@@ -63,12 +63,12 @@
 | Топология | control-plane + worker на всех нодах; 3 ноды, etcd-кворум 2/3 (переживает потерю одной) |
 | Runtime | containerd.io 2.4.2 (версия пиннится `apt-mark hold`) |
 | HA control-plane | kube-vip v1.3.2 (VIP `192.168.88.2`, ARP + leader election) — [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md) |
-| CNI | Cilium 1.20.x, `kubeProxyReplacement=true` |
+| CNI | Cilium 1.20.5, `kubeProxyReplacement=true` |
 | LB | Cilium LB IPAM + BGP Control Plane; L2-анонсы (ARP) — для клиентов из LAN `192.168.88.0/24` |
 | Pod / Service CIDR | `10.42.0.0/16` / `10.96.0.0/12` |
 | BGP | Cilium (ASN 64513) ↔ MikroTik (ASN 64512), eBGP |
 | Ingress / L7 | Cilium Gateway API v1.6.3 (`GatewayClass cilium`; CRD — в офлайн-наборе preseed) — [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md); ingress-nginx — по необходимости |
-| Storage | TopoLVM 0.43.0 (CSI на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
+| CSI | TopoLVM 0.43.0 (Storage на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
 | LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
 | Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; kube-prometheus-stack + Hubble |
@@ -243,7 +243,7 @@ homelab/
 ├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp (+ README)
 ├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
 ├── images/                # сборка образов ноды:
-│   ├── cloud/             #   Packer + cloud-образ Debian → raw (dd на NUC/VM)
+│   ├── cloud/             #   Packer + cloud-образ Debian → образ диска для облака/VM
 │   ├── onprem/            #   DVD-1 + preseed → загрузочный ISO
 │   └── common/            #   images.list, nuc-setup.sh (общее для обеих сборок)
 ├── cache/                 # общий кэш сборки (gitignore)

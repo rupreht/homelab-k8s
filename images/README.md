@@ -7,7 +7,7 @@ registry в containerd и helm + чартами в `/opt/offline`. Нода по
 
 | Каталог | База | Инструменты | Артефакт | Сценарий |
 | --- | --- | --- | --- | --- |
-| [`cloud/`](cloud/README.md) | официальный cloud-образ Debian 13 (qcow2, amd64) | Packer + QEMU | `cloud/output/debian-13.8-k8s-node.raw` (≈5,4 GiB) | готовый диск: `dd` на NUC или запуск как VM |
+| [`cloud/`](cloud/README.md) | официальный cloud-образ Debian 13 (qcow2, amd64) | Packer + QEMU | `cloud/output/debian-13.8-k8s-node.raw` (≈5,4 GiB) | образ диска: загрузка в облако (OpenStack/Glance) или запуск как VM |
 | [`onprem/`](onprem/README.md) | Debian 13.8 **DVD-1** + preseed | `xorriso` (Packer не используется) | `onprem/output/debian-13.8.0-amd64-DVD-1-preseed.iso` | загрузочная флешка, ОС ставит штатный установщик |
 | `common/` | — | — | — | общее для обеих сборок: `images.list`, `nuc-setup.sh` |
 
@@ -23,7 +23,7 @@ registry в containerd и helm + чартами в `/opt/offline`. Нода по
 ```
        общий кэш (gitignore)                       сборка                        артефакт
  ┌──────────────────────────────┐
- │ cache/cloud/*.qcow2          │──► cloud/build.sh (Packer, QEMU)  ──► cloud/output/*.raw   ──► dd на диск NUC / VM
+ │ cache/cloud/*.qcow2          │──► cloud/build.sh (Packer, QEMU)  ──► cloud/output/*.raw   ──► qcow2/Glance ──► инстанс (VM)
  │ cache/iso/debian-13.8.0-*.iso│──► onprem/build.sh (xorriso)      ──► onprem/output/*.iso ──► dd на флешку
  │ cache/http/{images,charts,..}│◄── обе сборки берут отсюда тарболы, чарты и helm
  └──────────────────────────────┘
