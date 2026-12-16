@@ -12,3 +12,9 @@ images/onprem/assets/
 *.img
 *.raw
 crash.log
+graphify-out/
+
+# Приватные ключи TLS IdP выпускаются вне git (~/.homelab-ca, k8s/keycloak/tls/issue-cert.sh).
+k8s/keycloak/tls/*.key
+k8s/keycloak/tls/*.csr
+__pycache__/

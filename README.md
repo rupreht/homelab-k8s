@@ -6,7 +6,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 - Полный план: [`docs/plan.md`](docs/plan.md)
 - Версии, матрица совместимости и правило апгрейда: [`docs/versions.md`](docs/versions.md)
 - Патч-апгрейд Kubernetes (1.36.x) — runbook: [`docs/upgrade-k8s-patch.md`](docs/upgrade-k8s-patch.md)
-- Spec-Driven Development (Spec Kit 1.4.9, шаблоны переопределены под IaC): спека → план → задачи → реализация — [`docs/sdd.md`](docs/sdd.md)
+- Spec-Driven Development (OpenSpec 2.3.0: change → дельта спеки → design → задачи): [`docs/sdd.md`](docs/sdd.md)
 - Загрузочная флешка Debian 13.8.0 (netinst): [`docs/usb-install-debian.md`](docs/usb-install-debian.md)
 - Подготовка нод (containerd, kubeadm/kubelet/kubectl): [`docs/bootstrap-nodes.md`](docs/bootstrap-nodes.md)
 - Добавление ноды `nuc3` (`.13`) — выполнено 02.12.2026, runbook: [`docs/add-nodes.md`](docs/add-nodes.md)
@@ -15,7 +15,10 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 - PriorityClass `high-priority`/`medium-priority`/`low-priority` + защита `high-priority` (ResourceQuota + ValidatingAdmissionPolicy), применяется сразу после `kubeadm init`: [`k8s/priority-classes/README.md`](k8s/priority-classes/README.md)
 - Хранилище: TopoLVM 0.43.0 (CSI на LVM, локальные тома в thin-pool `nuc-vg/topolvm_thinpool`) — [`k8s/storage/topolvm/README.md`](k8s/storage/topolvm/README.md)
 - Metrics Server 0.9.0 (Helm-чарт 3.14.0) — метрики для `kubectl top` и HPA: [`k8s/metrics-server/README.md`](k8s/metrics-server/README.md)
-- Конфигурация MikroTik (DHCP-резервации, BGP, NTP-сервер для нод): [`mikrotik/README.md`](mikrotik/README.md)
+- Конфигурация MikroTik (DHCP-резервации, BGP, NTP-сервер, DNS-запись `sso.homelab.lan` → `.211`): [`mikrotik/README.md`](mikrotik/README.md)
+- Доступ разработчиков по OIDC (аутентификация API-сервера, аудит, RBAC/тенанты, kubeconfig с `kubelogin`): [`k8s/access/README.md`](k8s/access/README.md)
+- IdP лаборатории Keycloak 26.8.1 (`sso.homelab.lan` → `192.168.88.211`, realm `homelab`, TLS от `homelab-ca`): [`k8s/keycloak/README.md`](k8s/keycloak/README.md)
+- Оператор БД CloudNativePG 0.30.0 (кластер БД IdP — 3 инстанса PostgreSQL): [`k8s/databases/README.md`](k8s/databases/README.md)
 - Образы ноды для закрытого контура (два пути, общий кэш): [`images/README.md`](images/README.md)
   - `images/cloud` — Packer + cloud-образ Debian 13 → образ диска (raw/qcow2, ≈5,4 GiB) для облака (OpenStack/Glance) или VM
   - `images/onprem` — Debian 13.8 DVD-1 + preseed → загрузочный ISO, штатный установщик
@@ -35,6 +38,8 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 | VIP API server | `192.168.88.2` |
 | Ноды | `nuc1` `192.168.88.11`, `nuc2` `192.168.88.12`, `nuc3` `192.168.88.13` — все `control-plane` + worker, etcd 2/3 |
 | NTP | `chrony` на нодах, источник — MikroTik `192.168.88.1` (`mikrotik/ntp.rsc`) |
+| Доступ разработчиков | OIDC-вход через IdP `https://sso.homelab.lan` (Keycloak 26.8.1, LB `192.168.88.211`); аудит API-сервера `Metadata`; тенант `dev-<логин>` — `k8s/access/tenant.sh` |
+| IdP и БД IdP | Keycloak `keycloak-0` (1 реплика, `codecentric/keycloakx` 7.4.0) + `Cluster keycloak-db` (CNPG 1.31.0, 3× PostgreSQL 18.7 на разных нодах) |
 | Репозитории | `/etc/apt/sources.list` → `mirror.yandex.ru` (trixie, trixie-updates, trixie-security; main/contrib/non-free/non-free-firmware) |
 
 ## Структура
@@ -42,9 +47,8 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 ```
 homelab/
 ├── docs/         # план, топология, runbook, процесс SDD
-├── .specify/     # Spec-Driven Development: шаблоны (overrides), скрипты, конституция
-├── specs/        # спеки фич: spec/plan/tasks (появляется с первой фичей)
-├── mikrotik/     # *.rsc (dhcp-reservations, bgp, ntp) + README
+├── openspec/     # OpenSpec: config.yaml, specs (канон требований), changes (планы изменений)
+├── mikrotik/     # *.rsc (dhcp-reservations, bgp, ntp, dns-static) + README
 ├── ansible/      # bootstrap нод (в работе)
 ├── images/       # сборка образов ноды:
 │   ├── cloud/    #   Packer + cloud-образ Debian → образ диска для облака/VM
@@ -58,6 +62,9 @@ homelab/
 │   ├── metrics-server/
 │   ├── priority-classes/
 │   ├── registry/            # приватный registry в кластере
+│   ├── keycloak/            # IdP Keycloak: values, realm, db-cluster, TLS
+│   ├── databases/           # оператор БД CloudNativePG
+│   ├── access/              # OIDC-аутентификация, аудит, RBAC/тенанты, kubeconfig
 │   └── storage/topolvm/
 └── apps/         # тестовое приложение для приёмки
 ```

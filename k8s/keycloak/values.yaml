@@ -1,0 +1,149 @@
+# Helm values IdP лаборатории (Keycloak) — чарт codecentric/keycloakx.
+#
+# ВНИМАНИЕ: IdP развёрнут через Deployment (k8s/keycloak/deployment.yaml), а не
+# StatefulSet из этого чарта — см. раздел «Deployment IdP» в README.md и
+# openspec/changes/keycloak-statefulset-to-deployment (design.md). Значения применяются
+# только к остальным ресурсам чарта (Service, Gateway, HTTPRoute, Secret);
+# StatefulSet из чарта удалён (helm-релиз keycloak следует удалить:
+# helm -n keycloak uninstall keycloak), иначе helm upgrade вернёт StatefulSet.
+#
+fullnameOverride: keycloak
+
+# Одна реплика IdP (design.md, решение 1, Non-Goals): высокая доступность самой
+# IdP не цель; при потере ноды под переезжает на живую ноду (сценарий US4),
+# окно недоступности входа — единичные минуты.
+replicas: 1
+
+image:
+  repository: quay.io/keycloak/keycloak
+  tag: "26.8.1"
+  pullPolicy: IfNotPresent
+
+args:
+  - start
+  # Импорт realm homelab из realm-homelab.json при первом подъёме; уже
+  # существующий realm не перезаписывается (Keycloak пропускает импорт).
+  - --import-realm
+  - --https-certificate-file=/etc/keycloak-tls/tls.crt
+  - --https-certificate-key-file=/etc/keycloak-tls/tls.key
+  # Публичный адрес IdP — он же issuer OIDC для API-сервера и kubelogin.
+  - --hostname=https://sso.homelab.lan
+
+# Отключаем стандартный Ingress
+ingress:
+  enabled: false
+
+proxy:
+  mode: forwarded
+
+http:
+  relativePath: "/"
+  internalScheme: HTTPS
+
+# Внешняя БД — кластер CloudNativePG keycloak-db (не встроенная H2):
+database:
+  vendor: postgres
+  hostname: keycloak-db-rw.keycloak.svc.cluster.local
+  port: 5432
+  database: keycloak
+  username: keycloak
+  existingSecret: keycloak-db-credentials
+  existingSecretKey: password
+
+# Переменные bootstrap-администратора IdP приходят из Secret keycloak-admin
+# (env-файл вне git, см. README, «Установка»). В values и в git их нет.
+extraEnvFrom: |
+  - secretRef:
+      name: keycloak-admin
+
+# Настройка Gateway API HTTPRoute
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: keycloak-gateway     # Имя вашего ресурса Gateway
+      # namespace: gateway-system  # Namespace, в котором находится Gateway
+      namespace: keycloak
+      sectionName: https         # (Опционально) Имя конкретного listener в Gateway
+  hostnames:
+    - "sso.homelab.lan"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+
+# Внутренний сервис — внешний IP и BGP-анонс теперь на уровне Gateway
+service:
+  type: ClusterIP
+  httpPort: 80
+  httpsPort: 8443
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+extraVolumes: |
+  - name: realm-import
+    configMap:
+      name: keycloak-realm
+  - name: tls
+    secret:
+      secretName: keycloak-tls
+extraVolumeMounts: |
+  - name: realm-import
+    mountPath: /opt/keycloak/data/import
+    readOnly: true
+  - name: tls
+    mountPath: /etc/keycloak-tls
+    readOnly: true
+
+# Дополнительные ресурсы Gateway API (Cilium Gateway + редирект HTTP -> HTTPS)
+extraManifests:
+  - |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: keycloak-gateway
+      namespace: {{ .Release.Namespace }}
+    spec:
+      gatewayClassName: cilium
+      infrastructure:
+        annotations:
+          lbipam.cilium.io/ips: "192.168.88.211"
+        labels:
+          bgp: advertise
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+          hostname: "sso.homelab.lan"
+        - name: https
+          protocol: HTTPS
+          port: 443
+          hostname: "sso.homelab.lan"
+          tls:
+            mode: Terminate
+            certificateRefs:
+              - name: keycloak-tls
+  - |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: keycloak-http-redirect
+      namespace: {{ .Release.Namespace }}
+    spec:
+      parentRefs:
+        - name: keycloak-gateway
+          sectionName: http
+      hostnames:
+        - "sso.homelab.lan"
+      rules:
+        - filters:
+            - type: RequestRedirect
+              requestRedirect:
+                scheme: https
+                statusCode: 301

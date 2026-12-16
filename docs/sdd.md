@@ -1,191 +1,196 @@
-# Spec-Driven Development — регламент изменений через спецификации
+# Spec-Driven Development (OpenSpec) — регламент изменений через спецификации
 
-Процесс на базе GitHub Spec Kit (`specify` CLI, версия пиннится): изменение
-инфраструктуры сначала описывается спецификацией в `specs/<NNN>-<slug>/`, затем
-планом, задачами и только потом кодом. Шаблоны переопределены под IaC и русский
-язык; правила для агента — `.clinerules/SDD.md`, принципы —
-`.specify/memory/constitution.md`.
+Процесс на базе **OpenSpec 2.3.0** (`openspec` CLI, версия пиннится): изменение
+инфраструктуры сначала описывается как change в `openspec/changes/<name>/`
+(предложение → дельта требований → решения → задачи), затем реализуется, а после
+приёмки архивируется — требования переезжают в `openspec/specs/<capability>/`.
+Правила для агента — `.clinerules/SDD.md`, ограничения для артефактов —
+`openspec/config.yaml`.
 
 ## Файлы
 
 | Файл / каталог | Назначение |
 | --- | --- |
-| `.specify/integration.json` | установленная интеграция агента (`cline`), версия процесса |
-| `.specify/init-options.json` | параметры инициализации (`feature_numbering: sequential`, `script: sh`) |
-| `.specify/memory/constitution.md` | конституция проекта: принципы, ограничения, гейты (версия + даты) |
-| `.specify/templates/overrides/*.md` | русские IaC-шаблоны spec/plan/tasks/checklist/constitution (приоритет 1) |
-| `.specify/templates/*.md` | шаблоны ядра Spec Kit — не редактируются |
-| `.specify/scripts/bash/resolve-template.sh` | резолвер шаблонов (overrides → presets → extensions → core) |
-| `.specify/scripts/bash/{create-new-feature,setup-plan,setup-tasks,check-prerequisites}.sh` | помощники воркфлоу |
-| `.clinerules/workflows/speckit-*.md` | воркфлоу Cline `/speckit-*` (генерируются CLI, восстанавливаются `specify integration install cline`) |
-| `.clinerules/SDD.md` | правила: когда спека обязательна, гейты, Definition of Done |
-| `specs/<NNN>-<slug>/` | артефакты фичи: `spec.md`, `plan.md`, `tasks.md`, `research.md`, `quickstart.md` |
+| `openspec/config.yaml` | схема процесса (`spec-driven`), `context` и `rules` — ограничения, которые агент читает на каждом артефакте |
+| `openspec/specs/<capability>/spec.md` | как система ведёт себя сегодня: требования (`### Requirement:`) и сценарии (`#### Scenario:`) |
+| `openspec/changes/<name>/` | активный change: `proposal.md`, `specs/<capability>/spec.md` (дельта), `design.md`, `tasks.md`, `.openspec.yaml` |
+| `openspec/changes/archive/` | завершённые change (история решений) |
+| `.clinerules/SDD.md` | правила агента: когда change обязателен, гейты, принципы, Definition of Done |
+| `.clinerules/IaC.md` | как писать код и документацию (шаблон README, Helm, манифесты, `.rsc`) |
 | `docs/plan.md`, `docs/versions.md` | источник истины по топологии/адресам и по версиям |
+| `~/.agents/skills/openspec-*` | скиллы агента (глобально на машине, в git не входят; восстанавливаются командой) |
+| `~/.config/openspec/config.json` | глобальный профиль workflow (какие скиллы установлены) |
 
 ## Схема
 
-```
+```text
  запрос пользователя
         │
         ▼
-/speckit-specify ──► specs/NNN-slug/spec.md        (что и зачем, проверяемые критерии)
-        │              └── checklists/requirements.md
-        ▼
-/speckit-clarify ──► уточнения (снимает [NEEDS CLARIFICATION], максимум 3 маркера)
+ openspec-explore?   ──► заметки исследования (файлов нет)
         │
         ▼
-/speckit-plan ─────► plan.md + research.md + quickstart.md   (версии, порядок, откат)
+ openspec-propose   ──► openspec/changes/<name>/
+        │                ├── proposal.md                  (зачем, границы, «Вне области»)
+        │                ├── specs/<capability>/spec.md   (дельта: ADDED/MODIFIED/REMOVED + Scenario)
+        │                ├── design.md                    (пины, порядок применения, откат, риски)
+        │                └── tasks.md                     (задачи с командами проверки)
+        ▼
+ openspec-apply-change  ──► k8s/…, mikrotik/…, images/…, README, docs/plan.md, docs/versions.md
+        │                   отметки - [x] в tasks.md
+        ▼
+ openspec-verify-change ──► openspec validate --all --strict (отчёт о расхождениях)
         │
         ▼
-/speckit-tasks ────► tasks.md                        (задачи с командами проверки)
-        │
-        ▼
-/speckit-analyze ──► отчёт о согласованности (рекомендуется)
-        │
-        ▼
-/speckit-implement ► k8s/…, mikrotik/…, images/…, README, docs/plan.md
-        │
-        ▼
-/speckit-converge ─► дописать задачи, если остались расхождения со спекой
+ openspec-archive-change ─► openspec/specs/<capability>/spec.md обновлён, change → archive/
 ```
 
-Гейты между шагами и состав Definition of Done — в `.clinerules/SDD.md`
-(разделы 3 и 5). Принципы, на которые опираются гейты, — в
-`.specify/memory/constitution.md`.
+Гейты между шагами, принципы и Definition of Done — в `.clinerules/SDD.md`
+(разделы 3, 5, 6).
 
 ## Предварительные требования
 
-1. `git` — репозиторий с инициализированным процессом (`.specify/` в git).
-2. `uv` (или `uvx`) — запуск `specify` без установки в систему:
-   `brew install uv`, либо `curl -LsSf https://astral.sh/uv/install.sh | sh`.
-   В этом окружении `uv` доступен только внутри pyenv-env `ai`:
-   `/Users/user/.pyenv/versions/ai/bin/uvx` (глобальный шим `uvx` не находит `uv`).
-3. Cline (расширение IDE) — воркфлоу вызываются из чата: `/speckit-specify …`.
-4. Интернет — только на первой установке/обновлении CLI (ассеты шаблонов
-   встроены в пакет, `specify init` работает без сети).
-5. Версия CLI зафиксирована: **v1.4.9** (тег git). Не используйте `main`/`latest`.
+1. `git` — репозиторий с `openspec/` (каталог в git).
+2. `openspec` CLI **2.3.0** (глобально: `npm install -g @fission-ai/openspec@2.3.0`).
+   Проверка: `openspec --version` → `2.3.0`.
+3. Агент с поддержкой скиллов (Cline): скиллы `openspec-*` лежат глобально в
+   `~/.agents/skills` — Cline видит их без копирования в проект.
+4. Интернет — только на установку/обновление CLI и доставку образов/чартов на
+   этапе подготовки фичи; сама работа с OpenSpec офлайн.
+5. Глобальный профиль workflow (какие скиллы включены) — см. «Установка», шаг 2.
 
 ## Установка
 
 Процесс уже развёрнут в репозитории; ниже — воспроизведение с нуля и
-восстановление после клонирования. Порядок важен: сначала CLI, затем
-интеграция, затем проверка шаблонов.
+восстановление на новой машине. Порядок важен: CLI → профиль → init в проекте →
+скиллы.
 
 ```bash
-# 0. Рабочая команда (пин версии + запуск без установки)
-uvx --from git+https://github.com/github/spec-kit.git@v1.4.9 specify --version
-# ожидаемо: specify 1.4.9
+# 1. CLI с пином версии
+npm install -g @fission-ai/openspec@2.3.0
+openspec --version
+# ожидаемо: 2.3.0
 
-# 1. Первичная инициализация в текущем каталоге (если .specify/ отсутствует)
-uvx --from git+https://github.com/github/spec-kit.git@v1.4.9 specify init . \
-  --here --integration cline --force --non-interactive
+# 2. Глобальный профиль workflow (какие скиллы агента установлены)
+openspec config profile core          # базовый набор: propose, explore, apply, update, sync, archive
+# или полный набор:
+openspec config set workflows '["propose","explore","apply","update","verify","sync","archive","new","continue","ff","bulk-archive","onboard"]'
 
-# 2. Восстановить воркфлоу Cline (каталог .clinerules/ может отсутствовать
-#    в клоне, если он попадает под глобальный gitignore)
-uvx --from git+https://github.com/github/spec-kit.git@v1.4.9 specify integration install cline
+# 3. Инициализация в каталоге проекта (если openspec/ ещё нет)
+openspec init --tools cline --language ru
+# скиллы уходят глобально в ~/.agents/skills, проект получает openspec/{config.yaml,specs,changes}
 
-# 3. Убедиться, что интеграция одна и активна
-uvx --from git+https://github.com/github/spec-kit.git@v1.4.9 specify integration status
+# 4. После смены профиля или обновления CLI — обновить скиллы
+openspec update
+# ожидаемо: «Updated the N skills for this machine in ~/.agents/skills (v2.3.0)»
 ```
 
-После шага 1 (особенно с `--force`) проверьте, что переопределения на месте:
-`git status --short .specify/templates/overrides`. Если файлы затёрты —
-`git checkout -- .specify/templates/overrides`.
+После `openspec init` в `openspec/config.yaml` вместо комментариев-примеров должны
+остаться `context` и `rules` проекта (см. текущий файл — он и есть эталон).
 
 ## Проверка
 
 ```bash
-# 1. Версия и интеграция
-uvx --from git+https://github.com/github/spec-kit.git@v1.4.9 specify integration status
+# 1. CLI и профиль
+openspec --version                              # 2.3.0
+openspec config list                            # profile + список workflows
 
-# 2. Шаблоны резолвятся в русские переопределения, а не в ядро
-bash .specify/scripts/bash/resolve-template.sh spec-template | head -1
-bash .specify/scripts/bash/resolve-template.sh plan-template | head -1
-bash .specify/scripts/bash/resolve-template.sh tasks-template | grep -m1 '^# '
+# 2. Корень OpenSpec найден, ссылки целы
+openspec doctor                                 # «OpenSpec root: ok»
+openspec list --json                            # root.path = каталог репозитория
+openspec list --specs                           # capability в openspec/specs/
 
-# 3. Маркеры, по которым работают скрипты, не переведены
-grep -c 'NEEDS CLARIFICATION' .specify/templates/overrides/spec-template.md
+# 3. Текущие change и их готовность
+openspec list
+openspec status --change oidc-dev-namespaces    # Progress: 4/4 artifacts complete
 
-# 4. Воркфлоу Cline на месте
-ls .clinerules/workflows/ | grep -c 'speckit-'
+# 4. Валидация (строгий режим — как в гейтах)
+openspec validate --all --strict
+# ожидаемо: «Totals: N passed, 0 failed»
 
-# 5. Попадут ли правила агента в git (зависит от глобального gitignore)
-git check-ignore -v .clinerules/SDD.md || echo '.clinerules не игнорируется'
+# 5. Контекст и правила доехали до артефактов
+openspec instructions proposal --change oidc-dev-namespaces --json | grep -c 'Язык артефактов'
+# ожидаемо: >= 1
+
+# 6. Скиллы агента на месте
+ls ~/.agents/skills | grep -c '^openspec'
+# ожидаемо: 13 (openspec + 12 workflow)
 ```
 
-Ожидаемо: `specify integration status` показывает установленной только `cline`
-(версия 1.4.9 и активной по умолчанию); резолвер возвращает
-`# Спецификация фичи: [FEATURE NAME]`, `# План реализации: [FEATURE]` и
-(в `tasks-template`, после YAML-frontmatter) `# Задачи: [FEATURE NAME]` — то есть
-русские переопределения, а не `# Feature Specification: …`; `grep -c` даёт ≥ 1;
-в каталоге воркфлоу 9 файлов `speckit-*.md` (`analyze`, `checklist`, `clarify`,
-`constitution`, `converge`, `implement`, `plan`, `specify`, `tasks`); шаг 5 либо
-печатает путь к глобальному `.gitignore` с совпадением (тогда правила в коммит не
-попадут — это допустимо, воркфлоу восстанавливаются командой), либо
-`.clinerules не игнорируется`.
+Ожидаемо: `openspec doctor` не ругается; `openspec list` показывает активные
+change (после архивации — пусто); `openspec validate --all --strict` — только
+`passed`; `openspec instructions <artifact>` содержит `context` и `rules` из
+`openspec/config.yaml` (без предупреждения `could not parse`); в `~/.agents/skills`
+— 13 каталогов `openspec*`.
 
 ## Как начать новую фичу
 
 Минимальный рабочий пример — приёмка приложения с LB-IP (Фаза 8 плана):
 
-1. В чате Cline:
+1. В чате Cline попросите агента выполнить шаг планирования, назвав скилл:
 
-   ```
-   /speckit-specify Приложение в apps/ с Service LoadBalancer и меткой bgp: advertise,
+   ```text
+   openspec-propose: приложение в apps/ с Service LoadBalancer и меткой bgp: advertise,
    доступное из LAN по LB-IP из пула 192.168.88.200–240; проверка — curl с ноутбука
    из той же подсети и отзыв маршрута при выключении ноды
    ```
 
-2. Команда создаёт `specs/001-<slug>/spec.md` и `checklists/requirements.md` по
-   русскому шаблону. Заполните сценарии приёмки командами проверки; если
-   остались `[NEEDS CLARIFICATION]` — `/speckit-clarify`.
-3. `/speckit-plan` → `plan.md` (пины, порядок применения, откат), `research.md`,
-   `quickstart.md`.
-4. `/speckit-tasks` → `tasks.md`; `/speckit-analyze` — проверить согласованность.
-5. `/speckit-implement` → файлы в `apps/`, `k8s/…`, README, обновление
-   `docs/plan.md`.
+   Агент сам выполнит `openspec instructions create`, `openspec new change <name>`,
+   затем соберёт `proposal.md` → `specs/<capability>/spec.md` → `design.md` →
+   `tasks.md` по инструкциям `openspec instructions <artifact> --change <name>`.
+   Код на этом шаге не пишется.
 
-Проверка результата — по `quickstart.md` и по разделу «Проверка» в README
-компонента; фактические выводы фиксируются в артефакте фичи, а не только в чате.
+2. Проверьте план: `openspec validate <name> --strict`, `openspec status --change
+   <name>` → 4/4 артефактов. Замечания — `openspec-update-change` (правки плана) или
+   `openspec-continue-change` (дописать один артефакт).
+
+3. Реализация — отдельным запросом: `openspec-apply-change` для `<name>`. Агент
+   идёт по `tasks.md`, отмечая `- [x]`, и обновляет README компонента,
+   `docs/plan.md`, `docs/versions.md`.
+
+4. Перед закрытием: `openspec-verify-change` (`openspec validate --all --strict`),
+   затем `openspec-archive-change` — `openspec archive <name>` переносит дельту в
+   `openspec/specs/<capability>/spec.md` и уводит change в `archive/`.
+
+Фактические результаты проверок фиксируются в README компонента (раздел
+«Проверка») и в `tasks.md`, а не только в чате.
 
 ## Полезные параметры
 
 | Параметр | Где задаётся | Значение в репозитории |
 | --- | --- | --- |
-| Версия CLI | команда запуска | тег `v1.4.9` (`git+https://github.com/github/spec-kit.git@v1.4.9`) |
-| Интеграция агента | `.specify/integration.json` | `cline` (воркфлоу в `.clinerules/workflows/`) |
-| Нумерация фич | `.specify/init-options.json` | `feature_numbering: sequential` (`NNN-slug`) |
-| Скрипты | `.specify/init-options.json` | `script: sh` (bash) |
-| Приоритет шаблонов | `resolve-template.sh` | `templates/overrides/` → presets → extensions → core |
-| Конституция | `.specify/memory/constitution.md` | версия 1.0.0, 5 принципов + ограничения |
-| Маркеры скриптов | шаблоны | `[NEEDS CLARIFICATION]`, `[DATE]`, `[P]`, `[US1]`, `T001`, `FR-###`, `SC-###`, `CHK###` |
+| Версия CLI | `npm install -g` | `@fission-ai/openspec@2.3.0` |
+| Профиль workflow | `~/.config/openspec/config.json` | `custom`: все 12 workflow (propose, explore, apply, update, verify, sync, archive, new, continue, ff, bulk-archive, onboard) |
+| Схема процесса | `openspec/config.yaml` → `schema` | `spec-driven` (proposal → specs → design → tasks) |
+| Ограничения для агента | `openspec/config.yaml` → `context`, `rules`, `operations` | IaC-адаптация: язык, пины, контур, DoD |
+| Скиллы агента | `~/.agents/skills/openspec-*` | глобально, в git не входят; обновляются `openspec update` |
+| Канонические спеки | `openspec/specs/<capability>/spec.md` | например `access/developer-access` (после архивации первого change) |
+| Критерий «строго» | `openspec validate --strict` | требования ≤ 500 символов, SHALL/MUST, Scenario с WHEN/THEN |
 
 ## Диагностика
 
 | Симптом | Причина | Что делать |
 | --- | --- | --- |
-| `/speckit-specify` не находится в чате | `.clinerules/` отсутствует или не попал в клон (глобальный gitignore) | `specify integration install cline`, затем перезапустить окно Cline |
-| `ERROR: Could not resolve required spec-template` | файл в `templates/overrides/` переименован или удалён | `git checkout -- .specify/templates/overrides` |
-| После `specify init --force` шаблоны англоязычные | `--force` перезаписал `overrides/` | `git status` → `git checkout -- .specify/templates/overrides` |
-| `Python 3 and PyYAML are required…` | композиция preset'ов требует PyYAML (для `overrides/` не нужен) | не используете presets — игнорируйте; иначе `python3 -m pip install --user pyyaml` |
-| `/speckit-plan` пишет «Plan already exists» | `specs/NNN-slug/plan.md` уже создан | либо продолжайте с существующим планом, либо удалите файл и повторите |
-| Спека попала не в тот каталог | `.specify/feature.json` — локальный указатель текущей фичи (в git не идёт) | перезапустите `/speckit-specify` или вручную поправьте `feature.json` |
-| `check-prerequisites.sh` ругается на отсутствующие файлы | фича не дошла до нужного шага | выполните шаги по порядку из раздела «Схема» |
+| Скилл `openspec-*` не находится в чате | профиль не включает workflow или скиллы не обновлены | `openspec config set workflows '[…]'`, затем `openspec update`; перезапустить окно IDE |
+| `Warning: could not parse openspec/config.yaml` | YAML-ошибка в `context`/`rules` (например, скаляр с `: ` без кавычек) | взять строки правил в двойные кавычки; проверить `openspec instructions proposal --change <name> --json` |
+| `Change '…' already exists` | change с таким именем уже создан | продолжить его (`openspec status --change <name>`) или выбрать другое имя |
+| `openspec validate --all` ругается на spec | нет `## Purpose`, нет Requirement/Scenario, нет `SHALL`/`MUST` | исправить дельту в `openspec/changes/<name>/specs/…/spec.md`; `#### Scenario:` — ровно 4 решётки |
+| `openspec list --specs` показывает мусор | в `openspec/specs/` лежит неспека (например, каталог с произвольным `spec.md`) | в `openspec/specs/` живут только `<capability>/spec.md`; чужие файлы убрать |
+| `root: null` в `openspec list --json` | каталог вне репозитория с `openspec/` | перейти в корень репозитория; при отсутствии — `openspec init` |
+| `openspec update` пишет `A newer OpenSpec CLI is available` | вышла новая версия CLI | обновление осознанно: сменить пин в `docs/versions.md` и `npm install -g @fission-ai/openspec@<версия>`, затем `openspec update` и `openspec validate --all --strict` |
 
 ## Удаление
 
 ```bash
-# воркфлоу Cline (вне git)
-uvx --from git+https://github.com/github/spec-kit.git@v1.4.9 specify integration uninstall cline
-rm -rf .clinerules/workflows
+# скиллы агента (глобально, вне git)
+rm -rf ~/.agents/skills/openspec ~/.agents/skills/openspec-*
+# при необходимости — глобальный конфиг OpenSpec
+rm -rf ~/.config/openspec
 
-# процесс и шаблоны (в git — удаляются коммитом)
-rm -rf .specify
-
-# артефакты фич (история решений — удаляйте осознанно)
-rm -rf specs
+# процесс и артефакты (в git — удаляются коммитом)
+rm -rf openspec
 ```
 
-После удаления уберите ссылки на этот документ из `README.md` и
-`docs/plan.md` и упоминания в `.clinerules/IaC.md`. История процесса остаётся
+После удаления уберите ссылки на этот документ из `README.md` и `docs/plan.md`,
+раздел 7 из `.clinerules/IaC.md` и `.clinerules/SDD.md`. История процесса остаётся
 в коммитах — при необходимости верните каталог через `git checkout`.

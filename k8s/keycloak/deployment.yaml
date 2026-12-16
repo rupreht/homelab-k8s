@@ -1,0 +1,190 @@
+# Deployment IdP (Keycloak) —替代 StatefulSet из чарта codecentric/keycloakx.
+#
+# Назначение: IdP развёрнут в одной реплике через Deployment, а не StatefulSet:
+# при потере ноды под переезжает на живую ноду автоматически (сценарий US4
+# спеки developer-access), без ручного force-delete и ожидания.
+#
+# Почему Deployment, а не StatefulSet:
+#   * данные IdP — во внешнем кластере БД CloudNativePG (keycloak-db), у пода
+#     нет собственных PVC (volumeClaimTemplates пуст), стабильные идентификаторы
+#     и упорядоченный запуск не нужны;
+#   * StatefulSet при отказе ноды оставляет под в Terminating и не пересоздаёт
+#     его на живой ноде (инцидент 16.12.2026: keycloak-0 на nuc2 не переехал,
+#     пришлось удалять pod --force);
+#   * Deployment с rollingUpdate (maxUnavailable=1) и 1 репликой пересоздаёт под
+#     на доступной ноде сам; анти-аффинити по hostname сохранено из values чарта.
+#
+# Применение: kubectl apply -f k8s/keycloak/deployment.yaml
+# (после удаления StatefulSet — см. README, «Миграция StatefulSet → Deployment»).
+#
+# Источник: живой StatefulSet keycloak (helm release keycloak, чарт keycloakx
+# 7.4.0), выгружен 16.12.2026; env/probes/resources/volumes совпадают с
+# k8s/keycloak/values.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloakx
+    app.kubernetes.io/instance: keycloak
+    app.kubernetes.io/version: 26.8.1
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloakx
+      app.kubernetes.io/instance: keycloak
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloakx
+        app.kubernetes.io/instance: keycloak
+    spec:
+      # Анти-аффинити из values чарта (как у StatefulSet): не ставить два пода
+      # IdP на одну ноду (required) — при 1 реплике фактически не влияет, но
+      # сохранено для совместимости с будущим масштабированием.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app.kubernetes.io/component
+                      operator: NotIn
+                      values:
+                        - test
+                  matchLabels:
+                    app.kubernetes.io/name: keycloakx
+                    app.kubernetes.io/instance: keycloak
+                topologyKey: topology.kubernetes.io/zone
+              weight: 100
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app.kubernetes.io/component
+                    operator: NotIn
+                    values:
+                      - test
+                matchLabels:
+                  app.kubernetes.io/name: keycloakx
+                  app.kubernetes.io/instance: keycloak
+              topologyKey: kubernetes.io/hostname
+      serviceAccountName: keycloak
+      securityContext:
+        fsGroup: 1000
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.1
+          imagePullPolicy: IfNotPresent
+          args:
+            - start
+            # Импорт realm homelab из realm-homelab.json при первом подъёме; уже
+            # существующий realm не перезаписывается (Keycloak пропускает импорт).
+            - --import-realm
+            - --https-certificate-file=/etc/keycloak-tls/tls.crt
+            - --https-certificate-key-file=/etc/keycloak-tls/tls.key
+            # Публичный адрес IdP — он же issuer OIDC для API-сервера и kubelogin.
+            - --hostname=https://sso.homelab.lan
+          env:
+            - name: KC_HTTP_RELATIVE_PATH
+              value: /
+            - name: KC_CACHE
+              value: ispn
+            - name: KC_CACHE_STACK
+              value: jdbc-ping
+            - name: KC_PROXY_HEADERS
+              value: forwarded
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL_HOST
+              value: keycloak-db-rw.keycloak.svc.cluster.local
+            - name: KC_DB_URL_PORT
+              value: "5432"
+            - name: KC_DB_URL_DATABASE
+              value: keycloak
+            - name: KC_DB_USERNAME
+              value: keycloak
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: keycloak-db-credentials
+            - name: KC_METRICS_ENABLED
+              value: "true"
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: keycloak-admin
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: http-internal
+              containerPort: 9000
+              protocol: TCP
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http-internal
+              scheme: HTTPS
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http-internal
+              scheme: HTTPS
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 1
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http-internal
+              scheme: HTTPS
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 1
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - name: realm-import
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+            - name: tls
+              mountPath: /etc/keycloak-tls
+              readOnly: true
+      volumes:
+        - name: realm-import
+          configMap:
+            name: keycloak-realm
+            defaultMode: 0440
+        - name: tls
+          secret:
+            secretName: keycloak-tls
+            defaultMode: 0440

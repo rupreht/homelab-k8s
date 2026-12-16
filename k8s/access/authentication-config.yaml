@@ -1,0 +1,85 @@
+# Конфигурация structured authentication для API-сервера (Kubernetes 1.36).
+#
+# Назначение: API-сервер принимает OIDC-токены IdP лаборатории
+# (issuer https://sso.homelab.lan/realms/homelab, audience kubernetes).
+# Решение 4 в openspec/changes/oidc-dev-namespaces/design.md.
+#
+# Почему structured authentication (--authentication-config), а не legacy
+# --oidc-* флаги: только здесь есть claim validation, встраиваемый CA и
+# контроль prefix для групп; legacy-флаги устарели.
+#
+# Формат Kubernetes 1.36: apiVersion apiserver.config.k8s.io/v1 (GA),
+# аутентификатор — элемент списка jwt (в 1.36 поля issuer/claimMappings
+# на верхнем уровне уже не принимаются: "unknown field"). v1beta1 в 1.36
+# декодируется по-другому и выдаёт ту же ошибку — используем v1 + jwt.
+#
+# Поля:
+#   * jwt[].issuer.url — realm homelab в Keycloak; certificateAuthority —
+#     публичный сертификат лабораторного CA homelab-ca (тот же, что в
+#     k8s/keycloak/tls/, встроен сюда, чтобы ноды не зависели от доверия
+#     системного store);
+#   * issuer.audiences + claimValidationRules: принимаются только токены с
+#     aud=kubernetes (маппер audience-kubernetes в realm-homelab.json); токены
+#     с чужим audience, просроченные или подписанные чужим ключом отклоняются;
+#   * username: claim preferred_username с префиксом "oidc:" (oidc:alice);
+#   * groups: claim groups без префикса (k8s-dev-alice, k8s-admins) — по ним
+#     работает RBAC (rbac-admins.yaml, tenant.sh).
+#
+# Применение: копируется на каждую control-plane ноду в
+# /etc/kubernetes/oidc/authentication-config.yaml; API-сервер получает
+# --authentication-config (порядок раскатки — k8s/access/README.md,
+# шаг 4.4 tasks.md: по одной ноде nuc2 -> nuc3 -> nuc1).
+#
+# Проверка: kubectl -n kube-system get pod kube-apiserver-<нода> \
+#   -o jsonpath='{.spec.containers[0].command}' | grep authentication-config
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+  - issuer:
+      url: https://sso.homelab.lan/realms/homelab
+      audiences:
+        - kubernetes
+      certificateAuthority: |
+        -----BEGIN CERTIFICATE-----
+        MIIE/TCCAuWgAwIBAgIUJ81kQf0L32YZ9F6/eH9tNPtlgbMwDQYJKoZIhvcNAQEL
+        BQAwFTETMBEGA1UEAwwKaG9tZWxhYi1jYTAeFw0yNjEyMTUxNjU0MjNaFw0zNjEy
+        MTIxNjU0MjNaMBUxEzARBgNVBAMMCmhvbWVsYWItY2EwggIiMA0GCSqGSIb3DQEB
+        AQUAA4ICDwAwggIKAoICAQDTkSt1t8pcCwP479ITxaQ5cmp+0tV0+P+xkdZ3tbd/
+        voQVqI6XgSVJoYy8oR9hxBDeZP41D4RGM8Y2VjLA/HgrynsfUY5yQ9uvrTGkaF0J
+        8c09hcelGrc15n2hfkMgfw9GtE0w3iYh9sGpmO/RYlRaE5Qp5oQbQprWxNALPaJQ
+        2w9Hcybv4IChiCpdlql9ilaJoCdUuaw0gmiQRf8iTIXvg/lpuEvDyrD/wPZDwAXZ
+        8SNRNiIohqis3hIAKcgyqTbFAqt474KVo6tu/rrSQKgZv8eWEYqOvJPATGJM+6yF
+        T93e+16RIIDmdLal8Cl61q3MWIQg6Oo6Iw+LSxP04DLfHu4EocrL2IdAB8iU9n6+
+        uQJuG1Q147wlw6iK9nj/oUSeegqJmNgib0P5hEIT6aiTu8+eYiXZryB4cYMQN4vX
+        MPs/XuTTMFWWP38s1tLgVm+sFrkoyrNIOQIvUyYnC9Sxht8jjGEKByQdt5PaAm+M
+        iuC7R/ahN3hyGgZjeNACz9liTPaelMpoHucpwpmZaijDhDbuiYQQENjcyc2Y2tQR
+        R2mp9TkSePR8oBpPhYTbc9ZE/nlTO/agZ74wE+hqIB+wPjCcShjoAF0bZof5/la9
+        xFHnNAGYjSB5cCEIHc2Y5IgyoEmbnPXFJDd/shw0XFd4LDAE5Ewpay0JrkazU04V
+        GQIDAQABo0UwQzAdBgNVHQ4EFgQUAj9I2Fn/nhtUfg6ypSM6K8D2ytUwEgYDVR0T
+        AQH/BAgwBgEB/wIBADAOBgNVHQ8BAf8EBAMCAQYwDQYJKoZIhvcNAQELBQADggIB
+        ALvLK3LGph1wPmTr7H3XZ5lE4kDdqhH2vRjDj9NqM113bOUb5Ha3hpsETgQYrEUA
+        4+XtHQ5HV28bxBxVbh0jT6+KFoDgAqJuOFxRDevwSDvkg1d8o/r0UqzeB684sZDK
+        upn4H94ujQhM2jxFwCitaAVMQ8RYMznt2BBocu70aNsfyCpo1kBObAs93tmsvhIZ
+        mrkoalmpdZzNXRuTYpRHpGz/ssXUwhsZQhHIHmNU2iq0Am4y5I4yvDRmTM5fH5Gb
+        cuwCFhjC/X1pDARJ914Uis47EoRfaGZpNn9ioa1s6o8DnMFesESVORjgciY20BJw
+        K6gL7SDMxlVW3W0dcle4CMwPSXUGE6Vs1CfvaW3OrsSYREv/TzJMEveSulZjFfj1
+        V746P+P3MJJ+Z2CRlittUIarOa9w+UOgPGkzBkPLkpaOxjrOwZfEKYhAgurYCu8N
+        yyzhGXsTq4yNzoPvyzIMNiDriKguakc70q4ROA8z+rGnCEq9xo3bkrqsjrzgWmHN
+        N+K9b6NISrU+lRhYCFMHG+dN75Ob/27I1W/MCO2mgKeC6Cacqvt1U6Jb0rQQc76i
+        K4pMKalUVKHwL5dwtWFEcsr1cwLzoefREkGVtn93Y7izcbM6x5JCO7pdzVgohCkc
+        CQexG5i/Eem0p823a7Li8uNAx7AcUqiwn8hBLP82mcug
+        -----END CERTIFICATE-----
+    claimValidationRules:
+      # requiredClaim aud=kubernetes (аналог --oidc-required-claim): Keycloak при
+      # одном audience отдаёт aud строкой, поэтому claim/requiredValue, а не CEL
+      # `'kubernetes' in claims.aud` (для строки CEL даёт "no such overload").
+      # Дополнительно audience проверяет сам issuer.audiences (работает и с массивом).
+      - claim: aud
+        requiredValue: kubernetes
+    claimMappings:
+      username:
+        claim: preferred_username
+        prefix: "oidc:"
+      groups:
+        claim: groups
+        prefix: ""

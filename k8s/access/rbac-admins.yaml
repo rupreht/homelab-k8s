@@ -1,0 +1,32 @@
+# ClusterRoleBinding: группа IdP k8s-admins → cluster-admin.
+#
+# Назначение: администраторы лаборатории входят в кластер по OIDC-токену
+# (единая учётная запись в IdP), а не по общему сертификату. Группа приходит в
+# токене из claim groups без префикса (claimMappings.groups.prefix: "" в
+# authentication-config.yaml), поэтому subject — Group k8s-admins.
+#
+# Почему так, а не только сертификат: сертификатная админская учётка остаётся
+# как break-glass (design.md, решение 4), но повседневный доступ — через IdP,
+# чтобы действовали аудит API-сервера и журнал входов IdP.
+#
+# Предусловия:
+#   * группа k8s-admins создана в realm homelab (realm-homelab.json), в неё
+#     администратор добавляет пользователей в консоли IdP (в git их нет);
+#   * structured authentication API-сервера включён (authentication-config.yaml,
+#     шаг 4.4 tasks.md) — до этого привязка есть, но группа из токена не приходит.
+#
+# Применение: kubectl apply -f k8s/access/rbac-admins.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8s-admins
+  labels:
+    app.kubernetes.io/part-of: homelab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: Group
+    name: k8s-admins
+    apiGroup: rbac.authorization.k8s.io

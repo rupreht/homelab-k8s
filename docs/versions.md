@@ -5,7 +5,7 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **10.12.2026**.
+Дата последней проверки: **15.12.2026**.
 
 ## 1. Пины
 
@@ -22,10 +22,14 @@
 | metrics-server | чарт **3.14.0** / app **0.9.0** | [`../k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | `metrics-server/metrics-server` |
 | kube-vip | **v1.3.2** | [`../k8s/kube-vip/kube-vip.yaml`](../k8s/kube-vip/kube-vip.yaml) | `ghcr.io/kube-vip` |
 | registry (приватный) | `registry:2.8.3` | [`../k8s/registry/registry.yaml`](../k8s/registry/registry.yaml), `images/common/images.list` | `docker.io/library` |
+| CloudNativePG (оператор БД IdP) | чарт **0.30.0** / app **1.31.0** | [`../k8s/databases/README.md`](../k8s/databases/README.md), `images/common/images.list` | `helm search repo cnpg/cloudnative-pg --versions` |
+| PostgreSQL (образ CNPG для IdP) | `18.7-system-trixie` (`sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5`) | [`../k8s/keycloak/db-cluster.yaml`](../k8s/keycloak/db-cluster.yaml), `images/common/images.list` | тег `18.7-system-trixie` образа `ghcr.io/cloudnative-pg/postgresql`; digest сверен `crane digest` 15.12.2026. Патч внутри ветки 18 — каталог данных совместим, живой кластер переводится rolling-апгрейдом; см. журнал 15.12.2026 |
+| Keycloak (IdP, OIDC-вход разработчиков) | чарт **keycloakx 7.4.0** / app **26.8.1**, образ `quay.io/keycloak/keycloak:26.8.1` (`sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332`) | [`../k8s/keycloak/values.yaml`](../k8s/keycloak/values.yaml), `images/common/images.list` | `helm search repo codecentric/keycloakx --versions` (чарт `codecentric/keycloak` 18.10.0 — legacy Keycloak 17, не используем) |
+| kubelogin (клиент разработчика, на ноды не ставится) | **v1.36.5** | [`../k8s/access/README.md`](../k8s/access/README.md) | releases `int128/kubelogin` |
 | helm | `v3.22.1` (linux-amd64) | `images/onprem/build.sh` (`HELM_TGZ`), `images/cloud/build.sh` | `get.helm.sh` |
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
 | MikroTik RouterOS | **7.21.1** | [`../mikrotik/README.md`](../mikrotik/README.md) | MikroTik |
-| Spec Kit (`specify` CLI) — dev-инструмент, на ноды не ставится | **v1.4.9** (тег git) | [`sdd.md`](sdd.md) (команда запуска), `.specify/integration.json` | `github.com/github/spec-kit` |
+| OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.3.0** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
 
 > **Пины ≠ фактическое состояние.** Ноды пока работают на **v1.36.7**
 > (см. «Текущее состояние» в [`plan.md`](plan.md)); пины описывают, что
@@ -96,6 +100,59 @@
 Вердикт: пины приведены к **1.36.8**, живой кластер не трогали (апгрейд —
 по [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md)), 1.37 — после GA Cilium 1.21.
 
+### 2026-12-15 — OIDC-доступ разработчиков (`oidc-dev-namespaces`)
+
+Пины фичи зафиксированы командами (шаг 1.1 `tasks.md`):
+
+```bash
+helm repo add cnpg https://cloudnative-pg.github.io/charts && helm repo update
+helm search repo cnpg/cloudnative-pg --versions     # 0.30.0 / app 1.31.0
+helm search repo codecentric/keycloakx --versions   # 7.4.0 / app 26.8.1
+curl -fsSL https://api.github.com/repos/cloudnative-pg/cloudnative-pg/releases/tags/v1.31.0  # 19.0-system-trixie — образ по умолчанию
+curl -fsSL "https://api.github.com/repos/int128/kubelogin/releases?per_page=1"           # v1.36.5
+crane digest quay.io/keycloak/keycloak:26.8.1                                    # sha256:3f3c5f8e…
+crane digest ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie               # sha256:03e8e859…
+crane digest ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0                       # sha256:6ed63fb1…
+```
+
+Вердикт: чарты и образы фичи закреплены (чарт + `--version`, образ + digest),
+образы добавлены в `images/common/images.list`, чарты — в офлайн-набор
+(`images/onprem/build.sh`, `images/cloud/build.sh`); `latest` не используется.
+Живой кластер на дату проверки — Kubernetes **v1.36.7** (пины репозитория — 1.36.8,
+апгрейд отдельным runbook).
+
+Проверено в кластере 15.12.2026: установлены именно эти пины —
+оператор `ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0` (чарт 0.30.0),
+PostgreSQL `ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:03e8e859…`
+(3 инстанса `keycloak-db`), Keycloak `quay.io/keycloak/keycloak:26.8.1`
+(чарт keycloakx 7.4.0), клиент `kubectl-oidc_login` / `kubelogin` **v1.36.5**
+(вход alice → `kubectl get pods -n dev-alice` → ok); плавающих тегов в
+`k8s/keycloak/`, `k8s/access/`, `k8s/databases/` нет; в этих каталогах нет
+приватных ключей/паролей (ключи — в `~/.homelab-ca/` вне git).
+
+### 2026-12-15 — PostgreSQL 18.7 для кластера IdP
+
+```bash
+crane digest ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie   # sha256:aa612272…
+crane config ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie | jq -r '.config.Env'  # /usr/lib/postgresql/18/bin
+```
+
+### 2026-12-16 — Миграция синхронной репликации на `.spec.postgresql.synchronous`
+
+Оператор CloudNativePG **1.31.0** (чарт 0.30.0) объявил `spec.minSyncReplicas` /
+`spec.maxSyncReplicas` deprecated (удаление в 1.33.0) и возвращает admission
+warning. Манифест `k8s/keycloak/db-cluster.yaml` переведён на новую секцию
+`.spec.postgresql.synchronous` (`method: any`, `number: 2`,
+`dataDurability: preferred`) — поведение синхронной репликации сохранено,
+пины не менялись.
+
+```bash
+kubectl get crd clusters.postgresql.cnpg.io -o json \
+  | jq -r '.spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.postgresql.properties.synchronous.properties | keys'  # новая секция есть в CRD 1.31.0
+kubectl apply -f k8s/keycloak/db-cluster.yaml   # configured, без warning
+kubectl -n keycloak exec keycloak-db-1 -- psql -U postgres -d keycloak -tAc "SHOW synchronous_standby_names"  # ANY 2 ("keycloak-db-2","keycloak-db-3")
+```
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
@@ -109,6 +166,10 @@ crane digest registry.k8s.io/kube-apiserver:v1.36.8   # тег образа су
 crane digest quay.io/cilium/cilium:v1.20.5            # сверка digest с images.list
 helm repo add cilium https://helm.cilium.io/ && helm repo update
 helm search repo cilium/cilium --versions | head -3   # верхняя строка — последний чарт
+helm repo add cnpg https://cloudnative-pg.github.io/charts
+helm search repo cnpg/cloudnative-pg --versions | head -3
+helm repo add codecentric https://codecentric.github.io/helm-charts
+helm search repo codecentric/keycloakx --versions | head -3
 ```
 
 Матрицы совместимости (читать перед любым minor-апгрейдом):
@@ -133,4 +194,3 @@ git grep -n 'v1\.36' -- images/common/images.list images/onprem/build.sh \
 Ожидаемо: список `.deb` в `images/onprem/build.sh` (`K8S_DEBS`) совпадает по
 версии с `kubelet`/`kubeadm`/`kubectl` в [`bootstrap-nodes.md`](bootstrap-nodes.md),
 а теги образов в `images/common/images.list` — с этими же пакетами.
-

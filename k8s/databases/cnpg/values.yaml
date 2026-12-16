@@ -1,0 +1,34 @@
+# Helm values оператора CloudNativePG (БД IdP лаборатории).
+#
+# Чарт: cnpg/cloudnative-pg, версия 0.30.0 (app 1.31.0) — пины в docs/versions.md.
+# Решение 2 в openspec/changes/oidc-dev-namespaces/design.md.
+#
+# Установка (идемпотентно):
+#   helm upgrade --install cnpg cnpg/cloudnative-pg \
+#     --namespace cnpg-system --create-namespace \
+#     --version 0.30.0 -f k8s/databases/cnpg/values.yaml
+#
+# Закрытый контур: на нодах чарт лежит в /opt/offline/charts/cloudnative-pg-0.30.0.tgz —
+# вместо cnpg/cloudnative-pg указывается путь к файлу чарта.
+
+# Образ оператора закреплён тегом явно (docs/versions.md:
+# ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0, дайджест — в images.list).
+# Тег = appVersion чарта, но пин должен читаться в values, а не выводиться из чарта.
+image:
+  repository: ghcr.io/cloudnative-pg/cloudnative-pg
+  tag: "1.31.0"
+  pullPolicy: IfNotPresent
+
+# Один экземпляр оператора: кластер маленький (nuc3 — 4 CPU / ~3.9 GiB),
+# оператор не входит в горячий путь доступа разработчиков.
+replicaCount: 1
+
+# Ресурсы под nuc3: суммарные requests компонентов фичи — в пределах
+# ~0.6 CPU / ~1.4 GiB (design.md, «Риски / компромиссы»).
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi

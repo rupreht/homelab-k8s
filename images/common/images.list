@@ -41,3 +41,11 @@ ghcr.io/kube-vip/kube-vip:v1.3.2
 
 # --- private registry (Deployment в кластере) ----------------------------
 docker.io/library/registry:2.8.3
+
+# --- OIDC-доступ разработчиков (openspec/changes/oidc-dev-namespaces) -----
+# Оператор БД CNPG 1.31.0, PostgreSQL 18.7-system-trixie,
+# Keycloak 26.8.1 (чарт keycloakx 7.4.0). Digest'ы сверены
+# crane digest 15.12.2026, пины — docs/versions.md.
+ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
+ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5
+quay.io/keycloak/keycloak:26.8.1@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332

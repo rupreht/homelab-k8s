@@ -13,6 +13,7 @@
 | `192.168.88.11` / `.12` / `.13` | ноды `nuc1` / `nuc2` / `nuc3` | статические DHCP-leases |
 | `192.168.88.100–199` | динамический DHCP-pool | раздаётся клиентам |
 | `192.168.88.200–240` | пул LoadBalancer (Cilium) | **исключён из DHCP** |
+| `192.168.88.211` | IdP Keycloak `sso.homelab.lan` (Service `keycloak-http`) | статически в пуле: аннотация `lbipam.cilium.io/ips` + DNS A-запись `dns-static.rsc` |
 
 > Ключевое правило: адреса `.2`, `.11–13` и `.200–240` **не должны выдаваться DHCP**,
 > иначе получите ARP-конфликты для VIP и LB-адресов. Сейчас `.103`/`.105`, которые
@@ -25,6 +26,8 @@
   `nuc1`–`nuc3`, все `ESTABLISHED`.
 - `ntp.rsc` — NTP-сервер для LAN: источник времени для `chrony` на нодах
   (`server 192.168.88.1`); по умолчанию на RouterOS выключен.
+- `dns-static.rsc` — статическая A-запись `sso.homelab.lan` → `192.168.88.211`
+  (LB-IP IdP Keycloak из пула `.200–240`).
 
 ## Предварительные требования
 
@@ -127,6 +130,25 @@
 > время). На старых сборках RouterOS свойство `use-local-clock` может
 > отсутствовать — тогда достаточно `enabled=yes`.
 
+## Применение `dns-static.rsc`
+
+Keycloak (IdP для OIDC-входа разработчиков) опубликован Service'ом
+`LoadBalancer` на адресе `192.168.88.211` (пул `.200–240`, `docs/plan.md`).
+Ноды и ноутбуки резолвят имена через роутер (`nameserver 192.168.88.1`),
+поэтому без этой записи не работает `https://sso.homelab.lan/realms/homelab`.
+
+1. При необходимости поправьте `SETTINGS`: `dnsName` (`sso.homelab.lan`),
+   `dnsAddress` (`192.168.88.211`), `dnsTtl` (`1d`).
+2. Скопируйте файл на роутер и импортируйте:
+
+```text
+/import file=dns-static.rsc
+```
+
+Скрипт проверяет наличие меню `/ip/dns/static` и принадлежность адреса LAN,
+создаёт запись (create-if-missing) и печатает её состояние. Повторный импорт
+ничего не дублирует; если запись уже есть — она не меняется.
+
 ## Проверка
 
 ```text
@@ -156,6 +178,17 @@ NTP (на роутере и на ноде):
 ```bash
 chronyc sources -v        # ^*192.168.88.1 — выбранный источник
 chronyc tracking          # System time: ... , Stratum < 16
+```
+
+DNS IdP:
+
+```text
+/ip/dns/static/print where name="sso.homelab.lan"
+```
+
+```bash
+# на каждой ноде и на ноутбуке
+getent hosts sso.homelab.lan     # ожидаемо: 192.168.88.211 sso.homelab.lan
 ```
 
 ## Смена IP уже установленной ноды (`.103`/`.105` → `.11`/`.12`)

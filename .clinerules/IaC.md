@@ -79,11 +79,19 @@ Ansible, GitOps.
 ## 7. Spec-Driven Development
 
 1. **Нетривиальные изменения начинаются со спецификации**: новый компонент, сеть/BGP/LB/VIP,
-   образ ноды, версионный апгрейд, повторяемый runbook → `specs/NNN-slug/`
-   (`spec.md` → `plan.md` → `tasks.md`). Процесс, гейты и команды — [`docs/sdd.md`](../docs/sdd.md),
-   правила для агента — `.clinerules/SDD.md`.
-2. **Принципы проекта** — `.specify/memory/constitution.md`; русские IaC-шаблоны артефактов —
-   `.specify/templates/overrides/`. Шаблоны и скрипты ядра Spec Kit не редактируются.
-3. **Definition of Done** фичи = раздел «Проверка» в README компонента с фактическим выводом
-   команд + обновлённые `docs/plan.md` и `docs/versions.md` + закрытый `tasks.md`.
-4. **Исключение**: опечатки, правки формулировок и словаря cspell спеки не требуют.
+   образ ноды, версионный апгрейд, повторяемый runbook → OpenSpec-change в
+   `openspec/changes/<name>/` (`proposal.md` → `specs/<capability>/spec.md` → `design.md` →
+   `tasks.md`). Процесс, гейты и команды — [`docs/sdd.md`](../docs/sdd.md), правила для
+   агента — `.clinerules/SDD.md`.
+2. **Ограничения для артефактов** — `openspec/config.yaml` (`context`, `rules`, `operations`);
+   принципы проекта — `.clinerules/SDD.md` (раздел «Принципы проекта и ограничения»).
+   Канонические требования — `openspec/specs/<capability>/spec.md`, меняются только
+   архивацией change (`openspec archive <name>`).
+3. **Definition of Done** change = раздел «Проверка» в README компонента с фактическим выводом
+   команд + обновлённые `docs/plan.md` и `docs/versions.md` + закрытый `tasks.md` +
+   заархивированный change.
+4. **Исключение**: опечатки, правки формулировок и словаря cspell change не требуют.
+
+## 8. Не читать, не изучать
+
+1. Директории с кэш: ./cache, ./images/onprem/output, ./images/onprem/build, ./images/onprem/assets

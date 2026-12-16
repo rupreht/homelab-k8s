@@ -25,7 +25,7 @@
 > 02.12.2026). kube-vip static pod развёрнут на всех трёх нодах; на `nuc3`
 > `vip_interface` пока не поправлен на `wlo1` (см. «Текущее состояние»).
 
-## Текущее состояние (на 02.12.2026)
+## Текущее состояние (на 15.12.2026)
 
 | Нода | Адрес | Состояние |
 | --- | --- | --- |
@@ -46,8 +46,17 @@
 > нодах пока v1.36.7. Пины описывают, что получит новая нода, а не что уже
 > работает. Апгрейд — по [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md); полная
 > таблица версий и матрица совместимости — [`versions.md`](versions.md).
+>
+> **Доступ разработчиков (15.12.2026):** кластер аутентифицирует разработчиков
+> по OIDC-токену IdP лаборатории (`https://sso.homelab.lan`, realm `homelab`,
+> клиент `kubernetes` — public + PKCE); RBAC — только по группам IdP
+> (`k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>`);
+> тенант заводится `k8s/access/tenant.sh <логин>`; аудит API-сервера — `Metadata`
+> в `/var/log/kubernetes/audit/audit.log` на каждой ноде; сертификатная админская
+> учётка остаётся как break-glass. Runbook — [`../k8s/access/README.md`](../k8s/access/README.md),
+> IdP — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
 
-### Что развёрнуто в кластере (проверено 02.12.2026)
+### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026)
 
 | Компонент | Фактическое состояние |
 | --- | --- |
@@ -56,7 +65,10 @@
 | BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); пир `192.168.88.1` на `nuc3` — `established`, на MikroTik — 3× `ESTABLISHED`; L2-анонсы (`l2announcements.enabled` + `CiliumL2AnnouncementPolicy lab-l2`) — ARP на LB-IP отвечает лидер (lease `cilium-l2announce-…`) |
 | kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3`, лидер `nuc1`). **Дефект:** на `nuc3` в `vip_interface` осталось `wlp0s20f3` вместо `wlo1` ⇒ failover на `nuc3` не сработает — поправить манифест и `systemctl restart kubelet` (шаг 6 в [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md)). Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip |
 | TopoLVM | 0.43.0: `lvmd` и `node` — 3/3 (по одной на ноду); контроллер пока 2 пода — в `values.yaml` уже `replicaCount: 3`, нужен `helm upgrade` (команда в [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)) |
-| Metrics Server | не установлен; values и README готовы — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md) (Helm chart 3.14.0 / app 0.9.0) |
+| Metrics Server | установлен — `kubectl top nodes` работает (values и README — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md), Helm chart 3.14.0 / app 0.9.0) |
+| IdP Keycloak (OIDC) | `keycloak-0` (`codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
+| БД IdP (CNPG) | оператор `cnpg/cloudnative-pg` 0.30.0 (app 1.31.0) в `cnpg-system`; `Cluster keycloak-db` — 3 инстанса PostgreSQL 18.7-system-trixie на `nuc1`/`nuc2`/`nuc3` (PVC 1Gi `topolvm-thin`, анти-аффинити, автоматический primary) — [`../k8s/databases/README.md`](../k8s/databases/README.md) |
+| Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 | ingress-nginx, kube-prometheus-stack | не установлены |
 
 ## Ключевые решения
@@ -78,6 +90,7 @@
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
 | LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
 | Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; kube-prometheus-stack + Hubble |
+| Доступ разработчиков | OIDC-вход через IdP Keycloak (`https://sso.homelab.lan`, realm `homelab`), аудит API-сервера `Metadata`, RBAC по группам IdP, тенант — `k8s/access/tenant.sh` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 
 ## IP-план
 
@@ -91,6 +104,7 @@
 | Pod CIDR | `10.42.0.0/16` |
 | Service CIDR | `10.96.0.0/12` |
 | LB-пул Cilium | `192.168.88.200–240` |
+| IdP Keycloak (`sso.homelab.lan`) | `192.168.88.211` (Service LB `keycloak-http`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static.rsc`) |
 | Динамический DHCP | `192.168.88.100–199` |
 
 ## Этапы
@@ -239,16 +253,15 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
 
 ### Фаза 9 (опц.) — GitOps и бэкап
 
-- Flux/Argo CD, Ansible, Velero.
+- Argo CD, Ansible.
 
 ## Структура репозитория
 
 ```
 homelab/
 ├── docs/                  # этот план, топология, runbook, процесс SDD (docs/sdd.md)
-├── .specify/              # Spec-Driven Development: конституция, шаблоны overrides, скрипты
-├── specs/                 # артефакты фич: spec/plan/tasks (появляется с первой фичей)
-├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp (+ README)
+├── openspec/              # OpenSpec: config.yaml, specs/<capability> (канон), changes/<name> (планы)
+├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp, dns-static (+ README)
 ├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
 ├── images/                # сборка образов ноды:
 │   ├── cloud/             #   Packer + cloud-образ Debian → образ диска для облака/VM
@@ -263,6 +276,9 @@ homelab/
 │   ├── metrics-server/    # metrics-server (Helm): метрики для kubectl top/HPA
 │   ├── registry/          # приватный registry в кластере (Service LB .210:5000)
 │   ├── storage/           # topolvm (CSI на LVM: локальные тома в thin-pool)
+│   ├── keycloak/          # IdP Keycloak: values, realm, db-cluster (CNPG), TLS от homelab-ca
+│   ├── databases/         # оператор БД CloudNativePG (Helm values + README)
+│   ├── access/            # OIDC-аутентификация, аудит, RBAC/тенанты, шаблон kubeconfig
 │   └── monitoring/        # kube-prometheus-stack, hubble (план)
 └── apps/                  # пример приложения для приёмки
 ```

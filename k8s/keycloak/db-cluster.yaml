@@ -1,0 +1,81 @@
+# Кластер БД для IdP (Keycloak): CloudNativePG Cluster, 3 инстанса.
+#
+# Назначение: пользователи, группы и клиенты Keycloak хранятся в PostgreSQL,
+# реплицированном на три ноды (по одному инстансу на ноду), с автоматическим
+# выбором primary при потере ноды (сценарий US4 спеки).
+#
+# Предусловия:
+#   * оператор CNPG установлен (k8s/databases/README.md, namespace cnpg-system);
+#   * namespace keycloak и Secret keycloak-db-credentials созданы (в git секретов нет):
+#       kubectl create namespace keycloak --dry-run=client -o yaml | kubectl apply -f -
+#       kubectl -n keycloak create secret generic keycloak-db-credentials \
+#         --from-literal=username=keycloak \
+#         --from-literal=password="$(openssl rand -base64 24)" \
+#         --dry-run=client -o yaml | kubectl apply -f -
+#   * StorageClass topolvm-thin (TopoLVM 0.43.0).
+#
+# Применение: kubectl apply -f k8s/keycloak/db-cluster.yaml
+#
+# Почему так:
+#   * 3 инстанса = по одному поду на ноду; анти-аффинити по
+#     kubernetes.io/hostname требует размещения на разных нодах. TopoLVM —
+#     локальные тома без репликации, поэтому репликация данных — на уровне CNPG
+#     (один PVC на инстанс, том живёт на ноде пода);
+#   * образ закреплён тегом и дайджестом (docs/versions.md: PostgreSQL
+#     18.7-system-trixie), latest запрещён;
+#   * requests скромные: три инстанса + IdP + оператор должны поместиться на nuc3
+#     (4 CPU / ~3.9 GiB).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: keycloak-db
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak-db
+    app.kubernetes.io/part-of: homelab
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5
+  imagePullPolicy: IfNotPresent
+
+  storage:
+    storageClass: topolvm-thin
+    size: 1Gi
+
+  # Принудительное анти-размещение: инстансы БД не должны оказаться на одной ноде.
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # Владелец БД keycloak (его же использует IdP) — учётные данные из Secret
+  # keycloak-db-credentials (ключи username/password). В git секрета нет.
+  bootstrap:
+    initdb:
+      database: keycloak
+      owner: keycloak
+      secret:
+        name: keycloak-db-credentials
+
+  # Синхронная репликация (новая схема CNPG ≥1.31; legacy-поля min/max
+  # sync replicas удалены в 1.33.0): кворумная репликация (method: any) — commit
+  # ждёт подтверждения двух синхронных standby при полном кластере; при потере
+  # реплики число синхронных деградирует до доступного (dataDurability: preferred),
+  # чтобы кластер не блокировал записи — при потере primary транзакции не теряются
+  # (сценарий US4 спеки: автоматический выбор нового primary без потери данных).
+  postgresql:
+    synchronous:
+      method: any
+      number: 2
+      dataDurability: preferred
+    parameters:
+      max_connections: "100"
+      shared_buffers: "128MB"
