@@ -1,0 +1,311 @@
+# Spec Delta
+
+## Purpose
+
+Даёт разработчикам лаборатории вход в Kubernetes по OIDC-токену IdP и личный изолированный namespace с квотами, а администратору — воспроизводимое из git заведение тенантов и разбор инцидентов по журналам входа и аудита.
+
+## ADDED Requirements
+
+### Requirement: Вход разработчика в API по OIDC-токену
+
+Вход в Kubernetes API для разработчиков SHALL выполняться по OIDC-токену IdP лаборатории; клиентские сертификаты разработчикам не выдаются.
+
+#### Scenario: Первый вход браузером
+
+- **WHEN** разработчик `alice` с выданным шаблоном kubeconfig и установленным `kubelogin` выполняет `kubectl get pods -n dev-alice`
+- **THEN** открывается браузер с формой входа IdP, после логина команда выполняется, а `kubectl auth whoami -o yaml` показывает `username: oidc:alice`
+
+#### Scenario: Работа в течение дня без повторного входа
+
+- **WHEN** `alice` работает с кластером, пока сессия IdP не истекла по простою 10 часов
+- **THEN** повторный ввод пароля не требуется, а после истечения сессии вход снова проходит через браузер
+
+### Requirement: Маппинг claim'ов в username и группы RBAC
+
+API-сервер SHALL брать имя пользователя из claim `preferred_username` с префиксом `oidc:` (например `oidc:alice`), а группы — из claim `groups` без префикса (`k8s-dev-alice`, `k8s-admins`).
+
+#### Scenario: Имя и группы в whoami
+
+- **WHEN** `alice` вошла через браузер и выполняет `kubectl auth whoami -o yaml`
+- **THEN** `username` равен `oidc:alice`, а в `groups` есть `k8s-dev-alice` без префикса `oidc:`
+
+### Requirement: Приём токенов только от настроенного issuer
+
+API-сервер SHALL принимать токены только от issuer `https://sso.homelab.lan/realms/homelab` с audience `kubernetes`; токены с чужим audience, просроченные или подписанные неизвестным ключом отклоняются.
+
+#### Scenario: Токен с чужим audience
+
+- **WHEN** к API обращаются с токеном, у которого audience не `kubernetes`
+- **THEN** запрос отклоняется с `Unauthorized`, и `kubectl` не получает доступа к кластеру
+
+#### Scenario: Просроченный токен
+
+- **WHEN** срок действия токена истёк
+- **THEN** API отвечает `Unauthorized`, и `kubectl` инициирует повторный вход через браузер
+
+### Requirement: Конфигурация аутентификации воспроизводима на всех control-plane нодах
+
+Конфигурация OIDC-аутентификации API-сервера SHALL описываться файлом structured authentication и воспроизводиться при добавлении новой control-plane ноды — без ручных правок сверх runbook.
+
+#### Scenario: Флаг на каждой control-plane ноде
+
+- **WHEN** проверяют аргументы API-сервера на `nuc1`, `nuc2` и `nuc3`
+- **THEN** `kubectl -n kube-system get pod kube-apiserver-<нода> -o jsonpath='{.spec.containers[0].command}'` содержит `--authentication-config` на всех трёх нодах
+
+### Requirement: Изоляция namespace разработчика
+
+Разработчик SHALL иметь роль `edit` в своём namespace `dev-<логин>` и не иметь прав на объекты в других namespace (включая чтение) и на cluster-scoped ресурсы.
+
+#### Scenario: Свои права разрешены
+
+- **WHEN** `alice` проверяет права в своём namespace
+- **THEN** `kubectl auth can-i create pods -n dev-alice` возвращает `yes`
+
+#### Scenario: Чужой namespace запрещён
+
+- **WHEN** `alice` выполняет `kubectl auth can-i get pods -n dev-bob` и `kubectl get pods -n dev-bob`
+- **THEN** первая команда возвращает `no`, вторая — `Forbidden` (`cannot list resource "pods" in API group "" in the namespace "dev-bob"`)
+
+#### Scenario: Cluster-scoped ресурсы запрещены
+
+- **WHEN** `alice` выполняет `kubectl auth can-i list nodes`
+- **THEN** команда возвращает `no`
+
+#### Scenario: Пользователь без группы IdP
+
+- **WHEN** `bob` аутентифицирован в IdP, но не состоит в группе `k8s-dev-bob`
+- **THEN** `kubectl get pods -n dev-bob` возвращает `Forbidden` — RBAC выдаётся только группам
+
+### Requirement: Группа администраторов и аварийный доступ
+
+Группа `k8s-admins` SHALL получать `cluster-admin`, а существующая сертификатная администраторская учётка SHALL сохраняться как аварийный доступ (break-glass).
+
+#### Scenario: Администратор из группы IdP
+
+- **WHEN** пользователь из группы `k8s-admins` вошёл через браузер
+- **THEN** `kubectl auth can-i create namespaces` возвращает `yes`, а `kubectl auth whoami` показывает `oidc:<логин>`
+
+#### Scenario: Break-glass доступ сохраняется
+
+- **WHEN** OIDC-провайдер недоступен и администратор использует сертификатный kubeconfig
+- **THEN** команды `kubectl get nodes` и `kubectl -n kube-system get pods` выполняются без OIDC
+
+### Requirement: Тенант заводится одной идемпотентной командой
+
+Администратор SHALL заводить тенант одной командой, которая создаёт namespace `dev-<логин>`, RoleBinding группы `k8s-dev-<логин>` на роль `edit`, ResourceQuota (включая запрет `high-priority`), LimitRange и метки Pod Security `restricted`.
+
+#### Scenario: Первый запуск команды тенанта
+
+- **WHEN** администратор заводит `bob` в IdP и запускает команду тенанта для `bob`
+- **THEN** `kubectl -n dev-bob get rolebinding,resourcequota,limitrange` показывает объекты, а `kubectl get ns dev-bob -o jsonpath='{.metadata.labels}'` содержит `pod-security.kubernetes.io/enforce: restricted`
+
+#### Scenario: Повторный запуск ничего не меняет
+
+- **WHEN** администратор запускает команду тенанта для `bob` повторно
+- **THEN** команда завершается успешно, состояние namespace (метки, права, квоты) не меняется, поды не перезапускаются
+
+### Requirement: Квоты и лимиты тенантского namespace
+
+Тенантский namespace SHALL иметь ResourceQuota (`requests.cpu: 16`, `limits.cpu: 16`, `requests.memory: 16Gi`, `limits.memory: 16Gi`, `pods: 30`, `persistentvolumeclaims: 6`, `requests.storage: 60Gi`, `services.loadbalancers: 3`, `services.nodeports: 0`) и LimitRange с дефолтами запроса `100m/256Mi` и лимита `500m/512Mi`.
+
+#### Scenario: Значения квоты в namespace
+
+- **WHEN** администратор читает квоту тенанта
+- **THEN** `kubectl -n dev-alice get resourcequota -o yaml` содержит перечисленные значения `pods: 30`, `services.nodeports: 0`, `requests.storage: 60Gi`
+
+#### Scenario: Под получает дефолты LimitRange
+
+- **WHEN** в `dev-alice` создан под без указания ресурсов
+- **THEN** `kubectl -n dev-alice get pod <имя> -o jsonpath='{.spec.containers[0].resources}'` показывает запрос `100m/256Mi` и лимит `500m/512Mi`
+
+### Requirement: Профиль Pod Security restricted в тенантском namespace
+
+В тенантском namespace SHALL действовать профиль Pod Security `restricted` в режиме `enforce`: привилегированные поды отклоняются, а манифест из README тенантов запускается.
+
+#### Scenario: Привилегированный под отклоняется
+
+- **WHEN** в `dev-alice` пытаются создать привилегированный под
+- **THEN** API отклоняет его с сообщением `violates PodSecurity "restricted:latest"`
+
+#### Scenario: Пример из README тенантов запускается
+
+- **WHEN** в `dev-alice` применяют пример манифеста из README (не-root, `allowPrivilegeEscalation: false`, `seccompProfile: RuntimeDefault`, `capabilities.drop: [ALL]`)
+- **THEN** под переходит в состояние `Running`
+
+### Requirement: IdP доступен по https://sso.homelab.lan из LAN и с нод
+
+IdP SHALL быть доступен по адресу `https://sso.homelab.lan` (A-запись на MikroTik → LB-IP `192.168.88.211` из пула `192.168.88.200–240`) из LAN и с нод кластера; TLS-сертификат подписан лабораторным CA `homelab-ca`, публичный сертификат CA лежит в git, приватные ключи — вне git.
+
+#### Scenario: Discovery-документ отвечает из LAN и с нод
+
+- **WHEN** выполняют `curl -fsS -o /dev/null -w '%{http_code}' https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration` с ноутбука в LAN и с каждой ноды
+- **THEN** во всех случаях возвращается `200`
+
+#### Scenario: Сертификат выдан лабораторным CA
+
+- **WHEN** выполняют `openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan </dev/null | openssl x509 -noout -issuer -enddate`
+- **THEN** issuer содержит `homelab-ca`, а `notAfter` — в пределах следующих 365 дней
+
+### Requirement: БД IdP реплицирована на три ноды с автоматическим primary
+
+IdP SHALL хранить пользователей, группы и клиентов в СУБД, реплицированной на три экземпляра (по одному на ноду, принудительное анти-размещение), с автоматическим выбором нового primary при потере ноды.
+
+#### Scenario: Три экземпляра на разных нодах
+
+- **WHEN** администратор смотрит поды БД IdP
+- **THEN** `kubectl -n keycloak get pods -o wide` показывает три пода БД в состоянии `Running` на трёх разных нодах
+
+#### Scenario: Потеря пода с primary
+
+- **WHEN** удаляют под БД, который был primary
+- **THEN** в течение 5 минут в кластере БД появляется primary на другой ноде, а `curl` из сценария discovery остаётся `200`
+
+### Requirement: Начальная конфигурация IdP воспроизводится из git
+
+Начальная конфигурация IdP (realm `homelab`, клиент `kubernetes`, мапперы, группы `k8s-admins` и `k8s-dev-*`) SHALL воспроизводиться из файла в git при первом подъёме; пользователи и пароли в git не хранятся.
+
+#### Scenario: Realm создаётся из репозитория
+
+- **WHEN** realm `homelab` создаётся в чистом кластере установкой из репозитория
+- **THEN** в нём есть клиент `kubernetes` с маппером audience и группы `k8s-admins` и `k8s-dev-*`
+
+#### Scenario: Секретов в репозитории нет
+
+- **WHEN** выполняют `git grep -lE 'PRIVATE KEY|KC_BOOTSTRAP_ADMIN_PASSWORD'`
+- **THEN** поиск не находит файлов: пароль bootstrap-администратора и приватный ключ CA хранятся только вне git
+
+### Requirement: Публичный OIDC-клиент с Authorization Code и PKCE
+
+OIDC-клиент SHALL быть публичным (без client secret) с потоком Authorization Code + PKCE, redirect URI `http://localhost:8000` и маппером audience `kubernetes`; вход по логину/паролю в обход браузера (password grant) не включается.
+
+#### Scenario: Password grant недоступен
+
+- **WHEN** к token endpoint IdP отправляют запрос с `grant_type=password`
+- **THEN** IdP отвечает ошибкой (`unsupported_grant_type` или `unauthorized_client`), а не выдаёт токен
+
+#### Scenario: Вход через kubelogin проходит
+
+- **WHEN** разработчик выполняет `kubectl oidc-login get-token --oidc-issuer-url=https://sso.homelab.lan/realms/homelab --oidc-client-id=kubernetes`
+- **THEN** открывается браузер с формой входа IdP, после логина возвращается валидный токен с audience `kubernetes`
+
+### Requirement: Время жизни access-токена и сессии IdP
+
+Access token SHALL жить 5 минут, SSO Session Idle — 10 часов, Max — 12 часов; пока сессия жива, обновление токена происходит без участия пользователя.
+
+#### Scenario: Обновление токена без участия пользователя
+
+- **WHEN** с момента получения токена прошло больше 5 минут, но сессия IdP не истекла, и разработчик выполняет `kubectl get pods -n dev-alice`
+- **THEN** команда выполняется без повторного ввода пароля
+
+### Requirement: Один шаблон kubeconfig для разработчиков
+
+Разработчик SHALL получать один копируемый шаблон kubeconfig (без персональных данных), который использует exec-плагин `kubelogin` и CA кластера; установка плагина описана в README.
+
+#### Scenario: Шаблон работает без правок
+
+- **WHEN** разработчик копирует шаблон kubeconfig из репозитория и выполняет `kubectl get pods -n dev-alice`
+- **THEN** команда запускает вход через `kubelogin` и выполняется после логина — без ручной правки путей и сертификатов
+
+### Requirement: Аудит API-сервера уровня Metadata с ротацией
+
+API-сервер SHALL вести аудит уровня `Metadata` в файл `/var/log/kubernetes/audit/audit.log` на каждой control-plane ноде с автоматической ротацией (`maxsize=100`, `maxbackup=10`, `maxage=30`); тела запросов и содержимое Secret'ов в лог не пишутся.
+
+#### Scenario: Запись о запросе разработчика
+
+- **WHEN** `alice` выполнила `kubectl get pods -n dev-alice`, а администратор ищет её в аудит-логе на ноде
+- **THEN** `sudo grep -c 'oidc:alice' /var/log/kubernetes/audit/audit.log` больше 0, запись содержит `verb: list`, `resource: pods`, `namespace: dev-alice` и код `200`
+
+#### Scenario: Тел запросов и данных Secret'ов в логе нет
+
+- **WHEN** `alice` создаёт Secret, а администратор проверяет аудит-лог
+- **THEN** `sudo grep -c 'requestObject' /var/log/kubernetes/audit/audit.log` равен 0, в логе есть только факт создания с именем объекта
+
+#### Scenario: Ротация не съедает диск
+
+- **WHEN** аудит-лог достигает `maxsize`
+- **THEN** файл ротируется, число архивных файлов не превышает `maxbackup`, файлы старше `maxage` удаляются
+
+### Requirement: Журнал событий входа в IdP
+
+IdP SHALL вести журнал событий входа (успешных и неуспешных), доступный администратору в консоли IdP.
+
+#### Scenario: Успешный и неуспешный вход видны в событиях
+
+- **WHEN** `alice` успешно вошла, затем выполнила вход с неверным паролем, а администратор открывает события IdP
+- **THEN** в событиях есть успешная запись входа с её логином и отдельная запись ошибки входа
+
+### Requirement: Поставка в закрытом контуре и пины версий
+
+Все компоненты фичи (оператор БД, СУБД, IdP, чарты, определение кластера БД, клиентский плагин) SHALL иметь путь поставки без интернета (локальные образы и чарты, `/opt/offline`, приватный registry), а версии SHALL быть зафиксированы в design.md и `docs/versions.md`.
+
+#### Scenario: Установка без интернета
+
+- **WHEN** установку выполняют на узле без доступа в интернет
+- **THEN** она завершается успешно, а используемые образы и чарты перечислены в `images/common/images.list` и офлайн-наборе
+
+#### Scenario: Плавающих тегов нет
+
+- **WHEN** проверяют манифесты и values фичи на `latest` и незакреплённые версии
+- **THEN** в `k8s/keycloak/` и `k8s/access/` нет плавающих тегов, а пины зарегистрированы в `docs/versions.md`
+
+### Requirement: IdP в одной реплике с переездом пода
+
+IdP SHALL быть развёрнут в одной реплике: при потере ноды под переезжает на живую ноду, окно недоступности входа — единичные минуты, уже выданные токены продолжают действовать.
+
+#### Scenario: Потеря ноды с подом IdP
+
+- **WHEN** нода с подом IdP выведена из строя
+- **THEN** под переезжает на живую ноду, а после его готовности вход через браузер снова работает
+
+#### Scenario: Выданный токен продолжает действовать
+
+- **WHEN** под IdP переехал, а у разработчика уже есть выданный токен
+- **THEN** `kubectl get pods -n dev-alice` продолжает выполняться без повторного входа
+
+### Requirement: Идемпотентность применения и Helm-обновлений
+
+Применение фичи SHALL быть идемпотентным: повторный запуск команды тенанта, `helm upgrade --install` и `kubectl apply` не меняют состояние и не перезапускают поды.
+
+#### Scenario: Повторное применение без изменений
+
+- **WHEN** администратор повторно применяет манифесты фичи и переустанавливает чарты с теми же values
+- **THEN** вывод команд не содержит изменений, а `kubectl -n keycloak get pods` показывает те же поды с тем же возрастом (0 рестартов)
+
+### Requirement: Рестарт API-сервера без потери кворума
+
+Включение аутентификации и аудита SHALL не требовать одновременного простоя двух control-plane нод: перезапуск API-сервера выполняется по одной ноде.
+
+#### Scenario: Промежуточное состояние между нодами
+
+- **WHEN** применён шаг runbook на первой ноде и вторая ещё не тронута
+- **THEN** `kubectl get nodes` показывает три ноды `Ready`, кворум etcd 2/3 сохранён, API отвечает
+
+### Requirement: Совместимость с Cilium 1.20.5 и Kubernetes 1.36
+
+LB-IP IdP SHALL выдаваться и анонсироваться существующей конфигурацией Cilium (LB IPAM, BGP и L2-анонсы) без её изменений; фича не требует другого минора Kubernetes или Cilium.
+
+#### Scenario: Service получает LB-IP из пула
+
+- **WHEN** применён Service IdP с меткой `bgp: advertise`
+- **THEN** `kubectl -n keycloak get svc` показывает `EXTERNAL-IP 192.168.88.211`, адрес доступен из LAN, а поды `cilium` не перезапускались
+
+### Requirement: Ёмкость компонентов на самых маленьких нодах
+
+Компоненты фичи (3 экземпляра СУБД, IdP, оператор) SHALL помещаться в ёмкость нод, включая `nuc3` (4 CPU / ~3.9 GiB): их requests удовлетворены, поды в состоянии `Running`.
+
+#### Scenario: Запросы компонентов удовлетворены
+
+- **WHEN** фича развёрнута и администратор выполняет `kubectl top nodes` и `kubectl -n keycloak describe nodes`
+- **THEN** все поды фичи `Running`, нет `Evicted`/`OOMKilled`, requests удовлетворены на `nuc3`
+
+### Requirement: Плановый перевыпуск сертификата IdP без перенастройки доверия
+
+Серверный сертификат IdP SHALL перевыпускаться тем же лабораторным CA `homelab-ca` (ключ CA вне git) без изменения доверия на нодах и ноутбуках разработчиков.
+
+#### Scenario: Вход после перевыпуска сертификата
+
+- **WHEN** сертификат перевыпущен, объекты обновлены и под IdP перезапущен
+- **THEN** `kubectl get pods -n dev-alice` проходит без предупреждений о сертификате, а `kubectl auth whoami` показывает `oidc:alice`
+
+
+

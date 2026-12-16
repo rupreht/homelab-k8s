@@ -369,6 +369,10 @@ fetch_chart() {
 }
 fetch_chart "https://helm.cilium.io/cilium-1.20.5.tgz"
 fetch_chart "https://github.com/topolvm/topolvm/releases/download/topolvm-chart-v17.4.0/topolvm-17.4.0.tgz"
+# Фича OIDC-доступа (openspec/changes/oidc-dev-namespaces): оператор БД CNPG и
+# IdP Keycloak (чарт + app — docs/versions.md, не latest).
+fetch_chart "https://github.com/cloudnative-pg/charts/releases/download/cloudnative-pg-v0.30.0/cloudnative-pg-0.30.0.tgz"
+fetch_chart "https://github.com/codecentric/helm-charts/releases/download/keycloakx-7.4.0/keycloakx-7.4.0.tgz"
 
 # --- 4. Образы контейнеров (amd64) --------------------------------------
 # Имя тарбола — санитизированная ссылка; scripts/04-images.sh считает его так же.

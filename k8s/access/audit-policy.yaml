@@ -1,0 +1,38 @@
+# Политика аудита API-сервера: уровень Metadata, ротация в файл на ноде.
+#
+# Назначение: журнал запросов к API (кто, что, когда, к какому объекту) для
+# разбора инцидентов; тела запросов и содержимое Secret'ов не пишутся.
+# Решение 5 в openspec/changes/oidc-dev-namespaces/design.md.
+#
+# Почему именно так:
+#   * Metadata (единственное правило по умолчанию) — фиксируются user, verb, resource, namespace, код ответа
+#     и имя объекта, но не requestObject/responseObject (сценарий US3:
+#     `grep -c 'requestObject' audit.log` → 0, данные Secret не попадают в лог);
+#   * omitStages: [RequestReceived] — не дублировать запись о каждом запросе
+#     в двух стадиях (объём лога вдвое меньше);
+#   * правила None для /healthz, /livez, /readyz — пробы kubelet и
+#     балансировщика не забивают лог (несколько запросов в секунду на ноду);
+#   * правила Metadata для остального — включая запросы разработчиков
+#     (oidc:alice) и системных компонентов.
+#
+# Применение: копируется на каждую control-plane ноду в
+# /etc/kubernetes/audit/policy.yaml; API-сервер получает
+# --audit-policy-file, --audit-log-path=/var/log/kubernetes/audit/audit.log,
+# --audit-log-maxsize=100, --audit-log-maxbackup=10, --audit-log-maxage=30
+# (k8s/access/README.md, шаг 4.4 tasks.md).
+#
+# Проверка: python3 -c 'import yaml;yaml.safe_load(open("k8s/access/audit-policy.yaml"))'
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages:
+  - RequestReceived
+rules:
+  - level: None
+    nonResourceURLs:
+      - /healthz
+      - /healthz/*
+      - /livez
+      - /livez/*
+      - /readyz
+      - /readyz/*
+  - level: Metadata
