@@ -10,6 +10,7 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
 | Файл | Назначение |
 | --- | --- |
 | `values.yaml` | values Helm-чарта Keycloak: внешняя БД, TLS, Service LB `.211`, ресурсы (шаг 2.5) |
+| `deployment.yaml` | `Deployment` IdP (одна реплика): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды |
 | `db-cluster.yaml` | `Cluster` CloudNativePG: 3 инстанса, `topolvm-thin`, анти-аффинити (шаг 2.4) |
 | `realm-homelab.json` | импорт realm `homelab`: клиент `kubernetes`, маппер audience, группы (шаг 2.5) |
 | `tls/homelab-ca.crt` | публичный сертификат лабораторного CA `homelab-ca` (в git) |
@@ -136,6 +137,32 @@ helm upgrade --install keycloak codecentric/keycloakx \
   и без них Keycloak отвечает `invalid_scope`;
 - пользователей в git нет: `alice`, `bob`, администратор и членство в группах
   заводятся в консоли IdP (шаг 4.3 `tasks.md`).
+
+### 3. Deployment IdP (замена StatefulSet)
+
+IdP развёрнут через `Deployment` (`k8s/keycloak/deployment.yaml`), а не
+StatefulSet из чарта `codecentric/keycloakx` (решение change
+`keycloak-statefulset-to-deployment`). Причина: StatefulSet при отказе ноды
+оставляет под в `Terminating` и не пересоздаёт его на живой ноде (инцидент
+16.12.2026: `keycloak-0` на `nuc2` не переехал, потребовался `--force`); при
+внешней БД CloudNativePG и отсутствии собственных PVC у пода Keycloak
+стабильные идентификаторы и упорядоченный запуск не нужны — Deployment
+пересоздаёт под на доступной ноде сам.
+
+```bash
+# одноразовая миграция (StatefulSet → Deployment)
+kubectl -n keycloak delete statefulset keycloak
+kubectl -n keycloak apply -f k8s/keycloak/deployment.yaml
+kubectl -n keycloak wait --for=condition=Ready pod -l app.kubernetes.io/name=keycloakx --timeout=300s
+```
+
+Дальнейшие обновления IdP (realm, сертификаты, образ) выполняются правкой
+`deployment.yaml` + `kubectl apply` / `kubectl -n keycloak rollout restart
+deployment/keycloak`. Helm-релиз `keycloak` остаётся в кластере (сервисы,
+Gateway, HTTPRoute, ServiceAccount), но его StatefulSet удалён — при
+`helm upgrade` чарт снова создаст StatefulSet, поэтому релиз лучше пометить
+как удалённый: `helm -n keycloak uninstall keycloak` после удаления
+StatefulSet (Deployment и остальные ресурсы — в git, не в релизе).
 
 ## Проверка
 
@@ -333,7 +360,10 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
 ## Удаление
 
 ```bash
-helm uninstall keycloak -n keycloak
+# Helm-релиз keycloak удалён при миграции на Deployment (см. «Deployment IdP»):
+# StatefulSet чарта заменён на k8s/keycloak/deployment.yaml (в git).
+helm uninstall keycloak -n keycloak   # если релиз ещё существует
+kubectl delete -f k8s/keycloak/deployment.yaml
 kubectl delete -f k8s/keycloak/db-cluster.yaml
 kubectl -n keycloak delete pvc -l cnpg.io/cluster=keycloak-db
 kubectl delete namespace keycloak --ignore-not-found

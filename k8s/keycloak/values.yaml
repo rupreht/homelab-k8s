@@ -1,5 +1,12 @@
 # Helm values IdP лаборатории (Keycloak) — чарт codecentric/keycloakx.
 #
+# ВНИМАНИЕ: IdP развёрнут через Deployment (k8s/keycloak/deployment.yaml), а не
+# StatefulSet из этого чарта — см. раздел «Deployment IdP» в README.md и
+# openspec/changes/keycloak-statefulset-to-deployment (design.md). Значения применяются
+# только к остальным ресурсам чарта (Service, Gateway, HTTPRoute, Secret);
+# StatefulSet из чарта удалён (helm-релиз keycloak следует удалить:
+# helm -n keycloak uninstall keycloak), иначе helm upgrade вернёт StatefulSet.
+#
 fullnameOverride: keycloak
 
 # Одна реплика IdP (design.md, решение 1, Non-Goals): высокая доступность самой
