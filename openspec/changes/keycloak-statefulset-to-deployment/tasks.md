@@ -58,11 +58,11 @@
 
 ## Phase 4: Documentation Update
 
-- [ ] 4.1 Update values.yaml comment
+- [x] 4.1 Update values.yaml comment
   - Note that StatefulSet is replaced by Deployment
   - Reference deployment.yaml
 
-- [ ] 4.2 Update spec (if needed)
+- [x] 4.2 Update spec (if needed)
   - Check if spec.md requires changes for Deployment vs StatefulSet
 
 ## Rollback (if needed)
