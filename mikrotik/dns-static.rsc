@@ -1,5 +1,5 @@
 # ============================================================
-#  homelab / MikroTik RouterOS 7.21.1
+#  homelab / MikroTik RouterOS 7.25.3
 #  Static DNS A-record: sso.homelab.lan -> 192.168.88.211 (Keycloak IdP)
 # ------------------------------------------------------------
 #  Apply:  Winbox -> New Terminal ->  /import file=dns-static.rsc

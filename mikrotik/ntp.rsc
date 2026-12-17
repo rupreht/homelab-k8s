@@ -1,5 +1,5 @@
 # ============================================================
-#  homelab / MikroTik RouterOS 7.21.1
+#  homelab / MikroTik RouterOS 7.25.3
 #  NTP server for the LAN: time source for the Kubernetes nodes (chrony)
 # ------------------------------------------------------------
 #  Apply:  Winbox -> New Terminal ->  /import file=ntp.rsc

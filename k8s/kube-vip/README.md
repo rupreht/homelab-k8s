@@ -364,6 +364,11 @@ users:
 `certificate-authority-data`/`client-*-data` берутся из `/etc/kubernetes/admin.conf`
 на любой control-plane ноде; в git их не коммитим.
 
+> **Публичный вход в API из интернета** (`https://kube.homelab.rupreht.ru:6443`,
+> через dst-nat MikroTik на этот же VIP, сертификат apiserver с DNS SAN
+> `kube.homelab.rupreht.ru`) — [`../kube-api-public-ingress/README.md`](../kube-api-public-ingress/README.md).
+> LAN-доступ через `192.168.88.2:6443` при этом не меняется.
+
 ## Полезные параметры
 
 | Параметр (env в манифесте) | Значение | Зачем |

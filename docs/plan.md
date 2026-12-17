@@ -4,7 +4,7 @@
 
 ```
                      ┌──────────────────────────────┐
-      LAN-клиенты ──▶│  MikroTik RouterOS 7.21.1    │
+      LAN-клиенты ──▶│  MikroTik RouterOS 7.25.3    │
                      │  ASN 64512  192.168.88.1     │
                      │  BGP eBGP-пиры к нодам       │
                      │  (сейчас 3, по числу нод)    │
@@ -73,6 +73,7 @@
 | IdP Keycloak (OIDC) | `keycloak` (Deployment, `codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json); `/admin` только из приватных сетей (`CiliumClusterwideNetworkPolicy keycloak-admin-private-only`, публичным — `403`, change `idp-admin-console-private-ips`) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
 | БД IdP (CNPG) | оператор `cnpg/cloudnative-pg` 0.30.0 (app 1.31.0) в `cnpg-system`; `Cluster keycloak-db` — 3 инстанса PostgreSQL 18.7-system-trixie на `nuc1`/`nuc2`/`nuc3` (PVC 1Gi `topolvm-thin`, анти-аффинити, автоматический primary) — [`../k8s/databases/README.md`](../k8s/databases/README.md) |
 | Публичный вход (public-gateway) | cert-manager v1.21.3 (ns `cert-manager`, `crds.enabled=true`); Cilium Gateway `public-gateway` (ns `public-gateway`, LB-IP `192.168.88.220`, `bgp: advertise`, listener HTTPS/443 `sso.homelab.rupreht.ru`); HTTPRoute `keycloak-public` → `keycloak-http:80` + ReferenceGrant `keycloak-http-public-gateway` (ns `keycloak`); TLS Let's Encrypt prod (DNS-01 Cloudflare, автопродление); MikroTik dst-nat WAN:443 → `.220:443` — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md) |
+| Публичный Kubernetes API (`kube.homelab.rupreht.ru:6443`) | MikroTik dst-nat `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip) + forward accept (`mikrotik/kube-api-public-ingress.rsc`); `apiServer.certSANs` в `kube-system/kubeadm-config` + перевыпуск сертификата apiserver на всех трёх нодах (`kubeadm init phase certs apiserver`, SAN `DNS:kube.homelab.rupreht.ru`); DNS A-запись Cloudflare → WAN-IP (DNS only); аутентификация/аудит без изменений — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 | ingress-nginx, kube-prometheus-stack | не установлены |
 
@@ -111,12 +112,15 @@
 | LB-пул Cilium | `192.168.88.200–240` |
 | IdP Keycloak (`sso.homelab.lan`) | `192.168.88.211` (Service LB `keycloak-http`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static.rsc`) |
 | Public Gateway (`sso.homelab.rupreht.ru`) | `192.168.88.220` (Cilium Gateway `public-gateway`, `bgp: advertise`, исключён из DHCP; dst-nat WAN:443 → `.220:443` только через MikroTik — `mikrotik/public-ingress.rsc`) |
+| Публичный Kubernetes API (`kube.homelab.rupreht.ru`) | WAN-IP `92.54.127.201`, TCP/6443 (dst-nat WAN:6443 → VIP `192.168.88.2:6443` — `mikrotik/kube-api-public-ingress.rsc`); A-запись Cloudflare (DNS only); новых LB-IP нет |
 | Динамический DHCP | `192.168.88.100–199` |
 
 ## Публичный вход (public-gateway)
 
-Единственный вход из интернета — через публичный Cilium Gateway с фиксированным
-LB-IP `.220`; остальные адреса пула `.200–240` из WAN недоступны.
+Публичный HTTP/HTTPS-вход сервисов кластера — через публичный Cilium Gateway с
+фиксированным LB-IP `.220`; остальные адреса пула `.200–240` из WAN недоступны.
+Единственное исключение — Kubernetes API: отдельное правило на порту 6443 прямо
+на VIP `.2` (ниже, «Публичный Kubernetes API»).
 
 ```
 WAN-клиент ──▶ MikroTik WAN (92.54.127.201):443
@@ -141,6 +145,30 @@ WAN-клиент ──▶ MikroTik WAN (92.54.127.201):443
   меняется.
 - Публичный hostname `sso.homelab.rupreht.ru` (A-запись в Cloudflare → WAN-IP).
 - Манифесты и runbook — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md).
+
+## Публичный Kubernetes API (`kube.homelab.rupreht.ru:6443`)
+
+Отдельный порт 6443 (443 занят публичным Gateway выше) направляет трафик прямо на
+VIP API-сервера `192.168.88.2` (kube-vip); TLS терминирует kube-apiserver
+сертификатом с SAN `kube.homelab.rupreht.ru`. Порт 443 на `kube.homelab.rupreht.ru`
+API не обслуживает.
+
+```
+внешний клиент ──▶ https://kube.homelab.rupreht.ru:6443
+                     │ DNS A (Cloudflare, DNS only) → 92.54.127.201
+                     ▼
+               MikroTik WAN:6443
+                     │ dst-nat → 192.168.88.2:6443 + forward accept (mikrotik/kube-api-public-ingress.rsc)
+                     ▼
+               VIP 192.168.88.2:6443 (kube-vip) → kube-apiserver (TLS SAN kube.homelab.rupreht.ru)
+```
+
+- `apiServer.certSANs` в `kube-system/kubeadm-config` + перевыпуск сертификата
+  apiserver на всех трёх нодах; аутентификация (клиентские сертификаты CA,
+  OIDC-токены Keycloak) и аудит `Metadata` не меняются.
+- Внешний kubeconfig: `server: https://kube.homelab.rupreht.ru:6443`, CA — из
+  `admin.conf`; OIDC-вход из интернета (публичный issuer) — отдельный change.
+- Runbook, проверка и откат — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md).
 
 ## Этапы
 

@@ -5,7 +5,8 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **17.12.2026** (добавлен cert-manager v1.21.3).
+Дата последней проверки: **17.12.2026** (добавлен cert-manager v1.21.3; уточнён
+пин RouterOS — 7.25.3).
 
 ## 1. Пины
 
@@ -29,7 +30,7 @@
 | kubelogin (клиент разработчика, на ноды не ставится) | **v1.36.5** | [`../k8s/access/README.md`](../k8s/access/README.md) | releases `int128/kubelogin` |
 | helm | `v3.22.1` (linux-amd64) | `images/onprem/build.sh` (`HELM_TGZ`), `images/cloud/build.sh` | `get.helm.sh` |
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
-| MikroTik RouterOS | **7.21.1** | [`../mikrotik/README.md`](../mikrotik/README.md) | MikroTik |
+| MikroTik RouterOS | **7.25.3** (фактическая прошивка; было 7.21.1) | [`../mikrotik/README.md`](../mikrotik/README.md) | `/system/resource/print` на роутере, 17.12.2026 |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.3.0** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
 
 > **Пины ≠ фактическое состояние.** Ноды пока работают на **v1.36.7**

@@ -1,5 +1,5 @@
 # ============================================================
-#  homelab / MikroTik RouterOS 7.21.1
+#  homelab / MikroTik RouterOS 7.25.3
 #  BGP peering: MikroTik (AS 64512) <-> Cilium nodes (AS 64513)
 # ------------------------------------------------------------
 #  Apply:  Winbox -> New Terminal -> /import file=bgp.rsc
