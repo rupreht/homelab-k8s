@@ -16,9 +16,9 @@
   (1.1.1.1/8.8.8.8) → `92.54.127.201` = `ip address print where interface=ether1`
   на MikroTik. Hostname изменён с `homelab.rupreht.ru` на
   `sso.homelab.rupreht.ru` по запросу оператора; A-запись `sso.homelab`
-  создана через Cloudflare API (scoped токен из Secret). Старая запись
-  `homelab.rupreht.ru` в Cloudflare пока осталась (Gateway её не обслуживает —
-  чужой Host).
+  создана через Cloudflare API (scoped токен из Secret). Старая A-запись
+  `homelab.rupreht.ru` удалена (тем же scoped токеном): `dig +short
+  homelab.rupreht.ru` → пусто, `sso.homelab.rupreht.ru` → `92.54.127.201`.
 - [x] 1.3 Зафиксировать `.220` за public Gateway в IP-плане: строка в
   `docs/plan.md` (таблица адресов) — «`.220` public Gateway (Cilium), исключён
   из DHCP, dst-nat только через MikroTik» (трассировка: D1).

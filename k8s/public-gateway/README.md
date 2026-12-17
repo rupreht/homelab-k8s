@@ -222,8 +222,7 @@ hostname отдаёт `200` с доверенным TLS, `sso.homelab.lan` из 
 > - Запрос к старому hostname `homelab.rupreht.ru` / по IP без SNI
 >   `sso.homelab.rupreht.ru` не проходит TLS-handshake (listener привязан к
 >   hostname; после смены имени старые Certificate/Secret `homelab-rupreht-ru`
->   удалены). A-запись `homelab.rupreht.ru` в Cloudflare оставлена — Gateway её
->   не обслуживает.
+>   удалены). Старая A-запись `homelab.rupreht.ru` в Cloudflare удалена.
 
 ## Диагностика
 
