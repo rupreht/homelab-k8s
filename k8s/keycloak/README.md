@@ -12,6 +12,7 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
 | `values.yaml` | values Helm-чарта Keycloak: внешняя БД, TLS, Service LB `.211`, ресурсы (шаг 2.5) |
 | `deployment.yaml` | `Deployment` IdP (одна реплика): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды |
 | `db-cluster.yaml` | `Cluster` CloudNativePG: 3 инстанса, `topolvm-thin`, анти-аффинити (шаг 2.4) |
+| `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
 | `realm-homelab.json` | импорт realm `homelab`: клиент `kubernetes`, маппер audience, группы (шаг 2.5) |
 | `tls/homelab-ca.crt` | публичный сертификат лабораторного CA `homelab-ca` (в git) |
 | `tls/issue-cert.sh` | выпуск серверного сертификата `sso.homelab.lan` от `homelab-ca` (ключи вне git) |
@@ -164,6 +165,53 @@ Gateway, HTTPRoute, ServiceAccount), но его StatefulSet удалён — п
 как удалённый: `helm -n keycloak uninstall keycloak` после удаления
 StatefulSet (Deployment и остальные ресурсы — в git, не в релизе).
 
+### 4. Доступ к консоли администратора (`/admin`) только из приватных сетей
+
+Адрес `https://sso.homelab.lan/admin` (консоль и Admin REST API Keycloak)
+должен быть доступен только источникам из приватных диапазонов:
+`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`,
+`fc00::/7`, `fe80::/10`, `::1/128`. Остальным источникам `/admin` и
+`/admin/...` закрыты (Envoy отвечает `403`), а OIDC-пути (`/realms/...`,
+`/resources/...`, `/realms/homelab/account/`) доступны всем.
+
+Ограничение делает `CiliumClusterwideNetworkPolicy keycloak-admin-private-only`
+(`ciliumnetworkpolicy-admin-private.yaml`) на `reserved:ingress`: Gateway API
+не умеет матчить source IP в `HTTPRoute`, а Cilium Ingress/Gateway API
+применяет L7-политику по исходному IP клиента. В `values.yaml` правило
+`/admin` с `URLRewrite` удалено — HTTPRoute снова обслуживает `/` в Keycloak.
+
+Применение (без `helm upgrade`, иначе чарт вернёт удалённый StatefulSet):
+
+```bash
+# HTTPRoute: только правило /
+helm template keycloak codecentric/keycloakx --version 7.4.0 \
+  --namespace keycloak -f k8s/keycloak/values.yaml \
+  --show-only templates/httproute.yaml | kubectl apply -f -
+
+# L7-политика: /admin только из приватных сетей
+kubectl apply -f k8s/keycloak/ciliumnetworkpolicy-admin-private.yaml
+```
+
+Особенности политики (проверено на Cilium 1.20.5):
+
+- `fromCIDRSet` и `fromEntities` в одном `ingress`-правиле смешивать нельзя
+  (policy становится `Invalid`), поэтому правила разделены; `cluster`/`host`/
+  `ingress` разрешают запросы с нод и из подов (их IP приватные, но Cilium
+  различает их по identity);
+- политика на `reserved:ingress` включает default-deny на egress, поэтому явно
+  разрешены `egress` к `cluster`/`host` и loopback (`127.0.0.0/8`, `::1/128`);
+- в `toPorts` кроме `80`/`443` указан диапазон `10000-20000`: локальные
+  запросы с нод Cilium TPROXY перенаправляет в cilium-envoy на loopback-порт
+  из этого диапазона (`cilium-dbg status`: `10000 redirects active on ports
+  10000-20000`), иначе они получают `403`.
+
+Проверка из LAN (`192.168.88.0/24`): `/admin/` → `302` на вход, `/admin/realms/
+homelab/events` без токена → `401`. Отказ публичному источнику проверяется
+временным исключением LAN-CIDR из политики: `/admin` → `403`, discovery →
+`200`, после чего применяется финальный манифест. Резервный доступ
+администратора — `kubectl -n keycloak port-forward svc/keycloak-http 18080:80`
+с заголовком `Host: sso.homelab.lan`.
+
 ## Проверка
 
 ```bash
@@ -179,6 +227,10 @@ kubectl -n keycloak get svc keycloak-http
 curl -fsS -o /dev/null -w '%{http_code}\n' \
   https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration
 
+# из LAN консоль и Admin REST API доступны (302 на вход, 401 без токена)
+curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/admin/
+curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/admin/realms/homelab/events
+
 # TLS: сертификат от homelab-ca
 openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
   </dev/null 2>/dev/null | openssl x509 -noout -issuer -subject -dates
@@ -191,6 +243,9 @@ openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
 - IdP: `keycloak-0` `1/1 Running`; `keycloak-http` — `EXTERNAL-IP
   192.168.88.211`, порты `9000`, `80`, `443`;
 - discovery отвечает `200` с каждой ноды и из LAN;
+- из LAN `https://sso.homelab.lan/admin/` отвечает `302` (редирект на вход),
+  `/admin/realms/homelab/events` — `401` (Admin REST API доступен); с
+  неприватного IP эти пути отдают `403` (`CiliumClusterwideNetworkPolicy`);
 - сертификат: `issuer=CN=homelab-ca`, `subject=CN=sso.homelab.lan`, SAN
   `DNS:sso.homelab.lan`, срок 365 дней.
 
@@ -206,6 +261,16 @@ openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
   клиент `kubernetes` — public, standard flow, PKCE `S256`, redirect
   `http://localhost:8000/*`, password grant → `unauthorized_client`; группы:
   `k8s-admins`, `k8s-dev-alice`, `k8s-dev-bob`.
+
+Факт 17.12.2026 (changes `restrict-idp-admin-console` и
+`idp-admin-console-private-ips`): правило `/admin` с `URLRewrite` из HTTPRoute
+удалено, HTTPRoute снова обслуживает `/`. Добавлена `CiliumClusterwideNetworkPolicy
+keycloak-admin-private-only` (`Valid: True`): с ноутбука LAN (`192.168.88.109`)
+`/admin/` → `302`, `/admin/realms/homelab/events` → `401`, discovery и
+`/realms/homelab/account/` → `200`; с `nuc1`/`nuc3` `/admin/` → `302`, discovery
+→ `200`; при временном исключении LAN-CIDR из политики `/admin` и
+`/admin/realms/...` → `403`, discovery/account → `200`; поды Keycloak и БД не
+перезапускались (`RESTARTS 0`).
 
 > **Принятое ограничение (расхождение с design.md):** порт 80 отдаёт тот же контент
 > по HTTP (200), а не редиректит на 443: Keycloak 26 (Quarkus) не умеет
@@ -316,16 +381,25 @@ kubectl -n keycloak exec keycloak-db-1 -- psql -U postgres -d keycloak \
 ### Журнал событий входа IdP
 
 Входы (успешные и неуспешные) видны администратору в консоли IdP: realm
-`homelab` → Events (или `https://sso.homelab.lan/admin/master/console/#/homelab/events`),
-типы `LOGIN`, `LOGIN_ERROR`, `CODE_TO_TOKEN`, `LOGOUT` (`eventsEnabled: true`
-в `realm-homelab.json`, хранение 7 дней — `eventsExpiration`).
-
-Проверка по Admin REST API (аналог экрана Events):
+`homelab` → Events. Адрес `https://sso.homelab.lan/admin/` доступен только из
+приватных сетей (change `idp-admin-console-private-ips`); из LAN консоль и
+Admin REST API открываются напрямую, резервный путь — port-forward:
 
 ```bash
+# из LAN (192.168.88.0/24): консоль и Admin REST API
+curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/admin/
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
   "https://sso.homelab.lan/admin/realms/homelab/events?type=LOGIN_ERROR&max=5"
+
+# резервно — через port-forward:
+kubectl -n keycloak port-forward svc/keycloak-http 18080:80
+curl -fsS -H 'Host: sso.homelab.lan' -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "http://127.0.0.1:18080/admin/realms/homelab/events?type=LOGIN_ERROR&max=5"
 ```
+
+Типы событий: `LOGIN`, `LOGIN_ERROR`, `CODE_TO_TOKEN`, `LOGOUT`
+(`eventsEnabled: true` в `realm-homelab.json`, хранение 7 дней —
+`eventsExpiration`).
 
 Факт 15.12.2026 (5.1): в событиях есть `LOGIN` для `alice` (client
 `kubernetes`, `details.username=alice`) и `LOGIN_ERROR` для `alice`
@@ -356,6 +430,14 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
 - **Порт 80 не редиректит на 443** (Keycloak 26 без внешнего прокси не умеет
   HTTP→HTTPS) — принято как ограничение: браузер разработчика открывает
   `https://sso.homelab.lan`, порт 80 не используется.
+- **Консоль администратора только из приватных сетей.** `/admin` и
+  `/admin/...` на `https://sso.homelab.lan` доступны с `10.0.0.0/8`,
+  `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7`, `fe80::/10`,
+  `::1/128`; остальным источникам — `403` (change
+  `idp-admin-console-private-ips`). Если WAN-трафик на MikroTik SNAT-ится в
+  приватный адрес, он будет выглядеть приватным — это ограничение IP-allowlist;
+  политика глобальна для `reserved:ingress` и разрешает порты
+  `80`/`443`/`10000-20000` (диапазон proxy-портов Cilium).
 
 ## Удаление
 
@@ -366,6 +448,7 @@ helm uninstall keycloak -n keycloak   # если релиз ещё сущест�
 kubectl delete -f k8s/keycloak/deployment.yaml
 kubectl delete -f k8s/keycloak/db-cluster.yaml
 kubectl -n keycloak delete pvc -l cnpg.io/cluster=keycloak-db
+kubectl delete ciliumclusterwidenetworkpolicy keycloak-admin-private-only --ignore-not-found
 kubectl delete namespace keycloak --ignore-not-found
 ```
 

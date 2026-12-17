@@ -67,6 +67,9 @@ httpRoute:
   hostnames:
     - "sso.homelab.lan"
   rules:
+    # /admin не блокируем здесь: ограничение по source IP делает Cilium L7-
+    # политика k8s/keycloak/ciliumnetworkpolicy-admin-private.yaml (HTTPRoute
+    # не умеет матчить source IP). Правило / обслуживает все пути Keycloak.
     - matches:
         - path:
             type: PathPrefix
