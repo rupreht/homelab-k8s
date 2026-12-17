@@ -1,4 +1,4 @@
-# Spec Delta
+# network/public-ingress Specification
 
 ## Purpose
 
@@ -7,7 +7,7 @@
 который терминирует TLS Let's Encrypt и маршрутизирует запросы по hostname до
 сервисов кластера.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Публичный вход через выделенный LB-IP шлюза
 
@@ -53,7 +53,7 @@ Gateway не обрабатываются.
 #### Scenario: Discovery-документ доступен по публичному hostname
 
 - **WHEN** с внешнего хоста выполняют `curl -fsS https://sso.homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration`
-- **THEN** возвращается `200` с JSON, содержащим `"issuer"` с публичным hostname
+- **THEN** возвращается `200` с JSON realm `homelab` (поле `issuer` — LAN-hostname Keycloak `https://sso.homelab.lan/realms/homelab`: Keycloak настроен на LAN-hostname, публичный issuer — отдельный change)
 
 #### Scenario: Чужой Host отклоняется
 
