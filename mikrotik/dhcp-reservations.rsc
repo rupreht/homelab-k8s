@@ -1,5 +1,5 @@
 # ============================================================
-#  homelab / MikroTik RouterOS 7.21.1
+#  homelab / MikroTik RouterOS 7.25.3
 #  DHCP IP reservations for the Kubernetes lab (Intel NUC: nuc1/nuc2/nuc3)
 # ------------------------------------------------------------
 #  Apply:  Winbox -> New Terminal ->  /import file=dhcp-reservations.rsc

@@ -1,5 +1,5 @@
 # ============================================================
-#  homelab / MikroTik RouterOS 7.21.1
+#  homelab / MikroTik RouterOS 7.25.3
 #  Public ingress: WAN dst-nat -> public Gateway LB-IP
 # ------------------------------------------------------------
 #  Apply:  Winbox -> New Terminal -> /import file=public-ingress.rsc

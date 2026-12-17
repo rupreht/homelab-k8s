@@ -1,4 +1,4 @@
-# MikroTik RouterOS 7.21.1 — конфигурация для k8s-лаборатории
+# MikroTik RouterOS 7.25.3 — конфигурация для k8s-лаборатории
 
 Здесь лежат готовые import-скрипты для MikroTik, обслуживающие лабораторию на Intel NUC
 с Cilium (BGP + LB IPAM). Все три ноды (`nuc1`–`nuc3`) в кластере, поэтому ветки под
@@ -28,10 +28,15 @@
   (`server 192.168.88.1`); по умолчанию на RouterOS выключен.
 - `dns-static.rsc` — статическая A-запись `sso.homelab.lan` → `192.168.88.211`
   (LB-IP IdP Keycloak из пула `.200–240`).
+- `public-ingress.rsc` — публичный вход: dst-nat `WAN:443 → 192.168.88.220:443`
+  (Cilium Gateway `public-gateway`, `sso.homelab.rupreht.ru`) + forward accept.
+- `kube-api-public-ingress.rsc` — публичный Kubernetes API: dst-nat
+  `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip) + forward accept
+  (`kube.homelab.rupreht.ru:6443`).
 
 ## Предварительные требования
 
-1. RouterOS **7.21.1** (проверить: `/system/resource/print`).
+1. RouterOS **7.25.3** (проверить: `/system/resource/print`).
 2. Известны MAC-адреса нод (на ноде: `ip -br link` и `cat /sys/class/net/<iface>/address`).
    MAC `nuc3` уже известен и вписан в `n3mac` (в git коммитим заглушку, рабочая копия —
    реальный MAC).
@@ -149,6 +154,32 @@ Keycloak (IdP для OIDC-входа разработчиков) опублик�
 создаёт запись (create-if-missing) и печатает её состояние. Повторный импорт
 ничего не дублирует; если запись уже есть — она не меняется.
 
+## Применение `public-ingress.rsc`
+
+Публичный вход HTTP/HTTPS (порт 443) — dst-nat `WAN:443 → 192.168.88.220:443`
+(Cilium Gateway `public-gateway`, `sso.homelab.rupreht.ru`) + forward accept.
+Порядок применения и проверка — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md).
+
+## Применение `kube-api-public-ingress.rsc`
+
+Публикация Kubernetes API: dst-nat `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip)
++ forward accept только на этот адрес и порт. NAT указывает на VIP, поэтому
+failover kube-vip продолжает работать без правки правил. Запускать **после**
+перевыпуска сертификата apiserver с SAN `kube.homelab.rupreht.ru` и создания
+DNS-записи (порядок — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md)).
+
+1. В **локальной копии** вне git заполните `SETTINGS`: `wanIp` — фактический
+   WAN-адрес `ether1` (`/ip/address/print`; в git — пустая строка/placeholder),
+   при необходимости `wanInterface`, `vipIp`, `apiPort`.
+2. Скопируйте файл на роутер и импортируйте:
+
+```text
+/import file=kube-api-public-ingress.rsc
+```
+
+Скрипт падает, если `wanIp` пуст или не настроен на роутере; создаёт два правила
+(create-if-missing, повторный импорт → `already present`) и печатает их.
+
 ## Проверка
 
 ```text
@@ -163,6 +194,10 @@ Keycloak (IdP для OIDC-входа разработчиков) опублик�
 
 # полученные от Cilium /32 маршруты LB-адресов
 /ip/route/print where dst-address~"192.168.88"
+
+# публичный вход (443 → Gateway .220) и публичный API (6443 → VIP .2)
+/ip/firewall/nat/print detail where comment~"public ingress|kube api"
+/ip/firewall/filter/print where comment~"public ingress|kube api"
 ```
 
 Ожидаемо: 3× `ESTABLISHED` в `/routing/bgp/session` (по одной сессии на ноду), и
