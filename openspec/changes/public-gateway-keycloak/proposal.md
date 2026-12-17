@@ -49,7 +49,7 @@
   (новый `.rsc` с dst-nat/forward), `docs/plan.md` (публичный вход, IP-план),
   `docs/versions.md` (пины cert-manager), `images/common/images.list`
   (образы cert-manager, если поставляются офлайн).
-- внешние эффекты: публичный DNS A-запись `homelab.rupreht.ru` → WAN-IP и
+- внешние эффекты: публичный DNS A-запись `sso.homelab.rupreht.ru` → WAN-IP и
   TXT-записи `_acme-challenge` (создаёт cert-manager через Cloudflare API);
   WAN 443 открывается на один LB-IP `.220`; исходящий HTTPS нод на
   acme-v02.api.letsencrypt.org и api.cloudflare.com (egress подтверждён).

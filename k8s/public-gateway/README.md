@@ -4,7 +4,7 @@
 и dst-nat'ит на выделенный LB-IP `192.168.88.220` Cilium Gateway
 `public-gateway`; Gateway терминирует TLS сертификатом Let's Encrypt (DNS-01
 через Cloudflare, cert-manager) и HTTPRoute'ом маршрутизирует hostname
-`homelab.rupreht.ru` до `keycloak-http` (IdP Keycloak). LAN-доступ
+`sso.homelab.rupreht.ru` до `keycloak-http` (IdP Keycloak). LAN-доступ
 `https://sso.homelab.lan` не меняется.
 
 ## Файлы
@@ -12,10 +12,10 @@
 | Файл | Назначение |
 | --- | --- |
 | `namespace.yaml` | Namespace `public-gateway` — граница публичного входа (Gateway, HTTPRoute, Certificate) |
-| `gateway.yaml` | Gateway `public-gateway` (Cilium, `spec.addresses: 192.168.88.220`, listener HTTPS/443 `homelab.rupreht.ru`, `infrastructure.labels: bgp: advertise`) |
-| `httproute-keycloak.yaml` | HTTPRoute `keycloak-public` — hostname `homelab.rupreht.ru` → Service `keycloak-http:80` (ns `keycloak`) |
+| `gateway.yaml` | Gateway `public-gateway` (Cilium, `spec.addresses: 192.168.88.220`, listener HTTPS/443 `sso.homelab.rupreht.ru`, `infrastructure.labels: bgp: advertise`) |
+| `httproute-keycloak.yaml` | HTTPRoute `keycloak-public` — hostname `sso.homelab.rupreht.ru` → Service `keycloak-http:80` (ns `keycloak`) |
 | `referencegrant-keycloak.yaml` | ReferenceGrant в ns `keycloak` — разрешает HTTPRoute из ns `public-gateway` ссылаться на Service `keycloak-http` (без него Envoy отвечает 500, `ResolvedRefs=False/RefNotPermitted`) |
-| `cert-issuer.yaml` | ClusterIssuer'ы `letsencrypt-staging` и `letsencrypt-prod` (ACME DNS-01, solver `cloudflare`, Secret `cloudflare-api-token`) + Certificate `homelab-rupreht-ru` (Secret `homelab-rupreht-ru`, issuerRef `letsencrypt-prod`) |
+| `cert-issuer.yaml` | ClusterIssuer'ы `letsencrypt-staging` и `letsencrypt-prod` (ACME DNS-01, solver `cloudflare`, Secret `cloudflare-api-token`) + Certificate `sso-homelab-rupreht-ru` (Secret `sso-homelab-rupreht-ru`, issuerRef `letsencrypt-prod`) |
 | `README.md` | Этот runbook |
 
 Смежные файлы: `images/onprem/build.sh` (чарт cert-manager в offline-наборе),
@@ -31,8 +31,8 @@ WAN-клиент ──▶ MikroTik WAN:443 (92.54.127.201)
                  │ forward accept только .220:443 (mikrotik/public-ingress.rsc)
                  ▼
            Cilium Gateway public-gateway (ns public-gateway, LB-IP .220)
-                 │ TLS terminate: Let's Encrypt (Secret homelab-rupreht-ru)
-                 │ Host homelab.rupreht.ru → 404 для чужого Host
+                 │ TLS terminate: Let's Encrypt (Secret sso-homelab-rupreht-ru)
+                 │ Host sso.homelab.rupreht.ru → 404 для чужого Host
                  ▼
            HTTPRoute keycloak-public → keycloak-http:80 (ns keycloak)
                  │ ReferenceGrant keycloak-http-public-gateway
@@ -40,7 +40,7 @@ WAN-клиент ──▶ MikroTik WAN:443 (92.54.127.201)
            Keycloak (IdP, realm homelab)
 ```
 
-ACME: cert-manager создаёт TXT `_acme-challenge.homelab.rupreht.ru` через
+ACME: cert-manager создаёт TXT `_acme-challenge.sso.homelab.rupreht.ru` через
 Cloudflare API (scoped Token), входящий порт 80 не нужен.
 
 ## Предварительные требования
@@ -51,8 +51,8 @@ Cloudflare API (scoped Token), входящий порт 80 не нужен.
    `curl -sS -o /dev/null -w '%{http_code}' https://acme-v02.api.letsencrypt.org/`
    → `200`; `curl -sS -o /dev/null -w '%{http_code}' https://api.cloudflare.com/`
    → `301`.
-3. Публичный домен: A-запись `homelab.rupreht.ru` в Cloudflare DNS → WAN-IP
-   MikroTik (`dig +short homelab.rupreht.ru` → `92.54.127.201`); запись вне git.
+3. Публичный домен: A-запись `sso.homelab.rupreht.ru` в Cloudflare DNS → WAN-IP
+   MikroTik (`dig +short sso.homelab.rupreht.ru` → `92.54.127.201`); запись вне git.
 4. Scoped Cloudflare API Token (My Profile → API Tokens → Create Token →
    шаблон «Edit zone DNS», зона `rupreht.ru`; НЕ global API key). В git не
    коммитится — только команда создания Secret ниже.
@@ -136,7 +136,7 @@ ssh rupreht@192.168.88.1 '/import file=public-ingress.rsc'
 
 ```bash
 kubectl apply -f k8s/public-gateway/cert-issuer.yaml
-kubectl -n public-gateway delete secret homelab-rupreht-ru
+kubectl -n public-gateway delete secret sso-homelab-rupreht-ru
 ```
 
 ## Проверка
@@ -161,14 +161,14 @@ kubectl -n public-gateway get httproute keycloak-public \
 # -> Accepted=True ResolvedRefs=True
 
 # Сертификат: выпущен, issuer Let's Encrypt (не staging)
-kubectl -n public-gateway get certificate homelab-rupreht-ru \
+kubectl -n public-gateway get certificate sso-homelab-rupreht-ru \
   -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'  # -> True
-kubectl -n public-gateway get secret homelab-rupreht-ru \
+kubectl -n public-gateway get secret sso-homelab-rupreht-ru \
   -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -issuer -dates
-# -> issuer=... Let's Encrypt, CN=YR2; notAfter в пределах 90 дней
+# -> issuer=... Let's Encrypt, CN=YR1; notAfter в пределах 90 дней
 
 # Автопродление: renewalTime ≤ 30 дней до notAfter
-kubectl -n public-gateway get certificate homelab-rupreht-ru \
+kubectl -n public-gateway get certificate sso-homelab-rupreht-ru \
   -o jsonpath='notAfter={.status.notAfter} renewalTime={.status.renewalTime}'
 kubectl -n cert-manager get certificaterequest -A
 
@@ -179,25 +179,25 @@ curl -sk --resolve sso.homelab.lan:443:192.168.88.211 \
 # -> 200
 
 # Из LAN через public Gateway (.220)
-curl -sk --resolve homelab.rupreht.ru:443:192.168.88.220 \
+curl -sk --resolve sso.homelab.rupreht.ru:443:192.168.88.220 \
   -o /dev/null -w '%{http_code}\n' \
-  https://homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration
+  https://sso.homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration
 # -> 200
 
 # С внешнего хоста (не LAN): доверие TLS без -k, issuer Let's Encrypt
 curl -fsS -o /dev/null -w '%{http_code}\n' \
-  https://homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration
+  https://sso.homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration
 # -> 200
-echo | openssl s_client -connect homelab.rupreht.ru:443 \
-  -servername homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer
-# -> issuer=C=US, O=Let's Encrypt, CN=YR2
+echo | openssl s_client -connect sso.homelab.rupreht.ru:443 \
+  -servername sso.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer
+# -> issuer=C=US, O=Let's Encrypt, CN=YR1
 
 # Чужой Host отклоняется (404), /admin публично закрыт (403)
 curl -sk -o /dev/null -w '%{http_code}\n' \
-  --resolve homelab.rupreht.ru:443:192.168.88.220 -H 'Host: alien.example' \
-  https://homelab.rupreht.ru/                     # -> 404
+  --resolve sso.homelab.rupreht.ru:443:192.168.88.220 -H 'Host: alien.example' \
+  https://sso.homelab.rupreht.ru/                     # -> 404
 curl -sk -o /dev/null -w '%{http_code}\n' \
-  https://homelab.rupreht.ru/admin/               # -> 403
+  https://sso.homelab.rupreht.ru/admin/               # -> 403
 
 # Остальной LB-пул из WAN закрыт (с внешнего хоста)
 curl -m 5 -o /dev/null https://192.168.88.211/    # -> timeout (000)
@@ -215,10 +215,15 @@ hostname отдаёт `200` с доверенным TLS, `sso.homelab.lan` из 
 >   см. Risks в `openspec/changes/public-gateway-keycloak/design.md`) — полный
 >   OIDC-флоу по публичному домену потребует отдельного change.
 > - Прямое `https://92.54.127.201/` из WAN попадает в dst-nat на Gateway: TLS
->   не проходит проверку (сертификат выписан на `homelab.rupreht.ru`), а с `-k`
+>   не проходит проверку (сертификат выписан на `sso.homelab.rupreht.ru`), а с `-k`
 >   чужой Host получает `404` — по Hostname Gateway обслуживает только
->   `homelab.rupreht.ru`. LB-IP `.211` из WAN действительно недоступен
+>   `sso.homelab.rupreht.ru`. LB-IP `.211` из WAN действительно недоступен
 >   (timeout).
+> - Запрос к старому hostname `homelab.rupreht.ru` / по IP без SNI
+>   `sso.homelab.rupreht.ru` не проходит TLS-handshake (listener привязан к
+>   hostname; после смены имени старые Certificate/Secret `homelab-rupreht-ru`
+>   удалены). A-запись `homelab.rupreht.ru` в Cloudflare оставлена — Gateway её
+>   не обслуживает.
 
 ## Диагностика
 
@@ -228,9 +233,9 @@ hostname отдаёт `200` с доверенным TLS, `sso.homelab.lan` из 
   `invalidContact: Domain name does not end with a valid public suffix` → email
   ACME на `.local`; замените на валидный публичный TLD.
 - `Challenge` `pending` «Waiting for DNS-01 challenge propagation» → проверьте
-  `dig +short TXT _acme-challenge.homelab.rupreht.ru` и права токена Cloudflare
+  `dig +short TXT _acme-challenge.sso.homelab.rupreht.ru` и права токена Cloudflare
   (`Zone → DNS → Edit` зоны `rupreht.ru`).
-- Gateway `InvalidCertificateRef: Secret homelab-rupreht-ru not found` →
+- Gateway `InvalidCertificateRef: Secret sso-homelab-rupreht-ru not found` →
   сертификат ещё не выпущен (или удалён Secret); дождитесь `Certificate Ready=True`
   или пересоздайте (`kubectl apply -f cert-issuer.yaml`).
 - `kubectl -n cert-manager get certificaterequest -A` и

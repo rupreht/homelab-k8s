@@ -9,11 +9,16 @@
   выбран solver **DNS-01** (D3), исходящий HTTPS на `api.cloudflare.com`
   тоже проверен egress'ом. Осталось зафиксировать фактический вывод команды в
   README компонента на этапе проверки (P2).
-- [x] 1.2 Публичный домен: `homelab.rupreht.ru` (зона `rupreht.ru` на
+- [x] 1.2 Публичный домен: `sso.homelab.rupreht.ru` (зона `rupreht.ru` на
   Cloudflare). Создать публичную A-запись `homelab` → WAN-IP MikroTik в
-  Cloudflare DNS (вне git); проверить: `dig +short homelab.rupreht.ru` →
-  WAN-IP (трассировка: D5). **Выполнено**: `dig +short homelab.rupreht.ru` →
-  `92.54.127.201` = `ip address print where interface=ether1` на MikroTik.
+  Cloudflare DNS (вне git); проверить: `dig +short sso.homelab.rupreht.ru` →
+  WAN-IP (трассировка: D5). **Выполнено**: `dig +short sso.homelab.rupreht.ru`
+  (1.1.1.1/8.8.8.8) → `92.54.127.201` = `ip address print where interface=ether1`
+  на MikroTik. Hostname изменён с `homelab.rupreht.ru` на
+  `sso.homelab.rupreht.ru` по запросу оператора; A-запись `sso.homelab`
+  создана через Cloudflare API (scoped токен из Secret). Старая запись
+  `homelab.rupreht.ru` в Cloudflare пока осталась (Gateway её не обслуживает —
+  чужой Host).
 - [x] 1.3 Зафиксировать `.220` за public Gateway в IP-плане: строка в
   `docs/plan.md` (таблица адресов) — «`.220` public Gateway (Cilium), исключён
   из DHCP, dst-nat только через MikroTik» (трассировка: D1).
@@ -61,9 +66,9 @@
   (трассировка: D1). **Выполнено**: 3 сессии `E` (nuc1/nuc2/nuc3,
   prefix-count=3), маршрут `.220/32` — `Ab`/`b` через `.11/.12/.13`.
 - [x] 3.4 Создать `k8s/public-gateway/httproute-keycloak.yaml`: HTTPRoute с
-  hostname `homelab.rupreht.ru` → `keycloak-http:8443` (scheme HTTPS,
+  hostname `sso.homelab.rupreht.ru` → `keycloak-http:8443` (scheme HTTPS,
   `keycloak-tls`); проверить из LAN:
-  `curl -sk -o /dev/null -w '%{http_code}' https://192.168.88.220/realms/homelab/.well-known/openid-configuration -H 'Host: homelab.rupreht.ru'`
+  `curl -sk -o /dev/null -w '%{http_code}' https://192.168.88.220/realms/homelab/.well-known/openid-configuration -H 'Host: sso.homelab.rupreht.ru'`
   → `200` (трассировка: спека «Маршрутизация по hostname до Keycloak»).
   **Выполнено**: backend — `keycloak-http:80` (HTTP, тот же путь, что у
   LAN-маршрута `keycloak-gateway`; TLS терминирует Gateway, внутри кластера
@@ -72,7 +77,7 @@
   `keycloak`): без него cross-namespace backendRef давал
   `ResolvedRefs=False/RefNotPermitted` и Envoy отвечал `500`. Проверка:
   HTTPRoute `Accepted=True ResolvedRefs=True`, из LAN через `.220` (Host
-  `homelab.rupreht.ru`) — `200`. **Отклонение от спеки**: `issuer` в
+  `sso.homelab.rupreht.ru`) — `200`. **Отклонение от спеки**: `issuer` в
   discovery-JSON — `https://sso.homelab.lan/realms/homelab` (Keycloak настроен
   на LAN-hostname; см. Risks/Open Questions design.md, не цель этого change).
 
@@ -81,36 +86,40 @@
 - [x] 3.5 Создать `k8s/public-gateway/cert-issuer.yaml`: ClusterIssuer
   `letsencrypt-staging` (ACME, `solver.dns01.cloudflare`,
   `apiTokenSecretRef: cloudflare-api-token`, email placeholder) + Certificate
-  `homelab-rupreht-ru` в ns `public-gateway`; проверить:
-  `kubectl -n public-gateway get certificate homelab-rupreht-ru -o jsonpath='{.status.ready}'` → `True`,
-  `kubectl -n public-gateway get secret homelab-rupreht-ru -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -issuer` → staging-issuer Let's Encrypt (трассировка: D3, спека «TLS-сертификаты Let's Encrypt»).
+  `sso-homelab-rupreht-ru` в ns `public-gateway`; проверить:
+  `kubectl -n public-gateway get certificate sso-homelab-rupreht-ru -o jsonpath='{.status.ready}'` → `True`,
+  `kubectl -n public-gateway get secret sso-homelab-rupreht-ru -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -issuer` → staging-issuer Let's Encrypt (трассировка: D3, спека «TLS-сертификаты Let's Encrypt»).
   **Выполнено**: email placeholder заменён на валидный публичный TLD
   (`ops@rupreht.ru`) — ACME отклоняет `.local` (`invalidContact: Domain name
   does not end with a valid public suffix`). Готовность Certificate —
   `status.conditions[?(@.type=="Ready")].status=True` (поля `.status.ready`
-  в cert-manager v1.21.3 нет), issuer staging — `Let's Encrypt, CN=(STAGING)
-  Ersatz Emmer YR2`.
+  в cert-manager v1.21.3 нет). Первичный staging-выпуск был для
+  `homelab.rupreht.ru` (issuer `Let's Encrypt, CN=(STAGING) Ersatz Emmer YR2`);
+  после смены hostname на `sso.homelab.rupreht.ru` Certificate/Secret
+  переименованы в `sso-homelab-rupreht-ru` и выпущены сразу prod-issuer'ом.
 - [x] 3.6 Проверить, что TXT-запись создана cert-manager'ом:
-  `dig +short TXT _acme-challenge.homelab.rupreht.ru` → непустой ответ
+  `dig +short TXT _acme-challenge.sso.homelab.rupreht.ru` → непустой ответ
   (значение — токен ACME, не печатается целиком) (трассировка: D3).
-  **Выполнено**: Challenge `homelab-rupreht-ru-1-*` в ходе выпуска имел
-  `status.presented=true`, `state=pending` («Waiting for DNS-01 challenge
-  propagation») → затем `valid`; после выпуска cert-manager удаляет TXT, поэтому
-  `dig` после завершения пуст (не баг).
+  **Выполнено**: Challenge `sso-homelab-rupreht-ru-1-2196344597` в ходе
+  выпуска имел `status.presented=true`, `state=pending` («Waiting for DNS-01
+  challenge propagation») → затем `valid`; после выпуска cert-manager удаляет
+  TXT, поэтому `dig` после завершения пуст (не баг).
 - [x] 3.7 После успешной проверки (P3) переключить на production-issuer
   (`letsencrypt-prod`, тот же DNS-01 solver): проверить
   `openssl x509 -noout -issuer` → `Let's Encrypt` (без staging), `notAfter` в
   пределах 90 дней (трассировка: D3). **Выполнено**: после внешнего `200` с
   staging-сертификатом в `cert-issuer.yaml` добавлен ClusterIssuer
   `letsencrypt-prod`, Certificate переключён на него; старый Secret удалён
-  для перевыпуска. Результат: `issuer=C=US, O=Let's Encrypt, CN=YR2`,
-  `notBefore=Dec 17 12:04:30 2026 GMT`, `notAfter=Mar 17 12:04:29 2027 GMT`
-  (CertificateRequest `homelab-rupreht-ru-2`, ISSUER `letsencrypt-prod`,
-  READY True).
+  для перевыпуска. После смены hostname Certificate `sso-homelab-rupreht-ru`
+  выпущен prod-issuer'ом: `issuer=C=US, O=Let's Encrypt, CN=YR1`,
+  subject `CN=sso.homelab.rupreht.ru`, `notBefore=Dec 17 12:34:37 2026 GMT`,
+  `notAfter=Mar 17 12:34:36 2027 GMT` (READY True); старые Certificate/Secret
+  `homelab-rupreht-ru` удалены.
 - [x] 3.8 Проверить автопродление: `kubectl -n cert-manager get certificaterequest -A`
   и таймер renewal ≤ 30 дней до `notAfter` (трассировка: спека «Сертификат
-  продлевается автоматически»). **Выполнено**: `notAfter=2027-03-17T12:04:29Z`,
-  `renewalTime=2027-02-15T12:04:29Z` (за 30 дней до истечения).
+  продлевается автоматически»). **Выполнено**: `notAfter=2027-03-17T12:34:36Z`,
+  renewalTime — за 30 дней до истечения (проверено для staging/старого
+  сертификата: `2027-02-15T12:04:29Z`).
 
 ### P3 — MikroTik и внешний доступ
 
@@ -123,18 +132,22 @@
   placeholder); повторный импорт — «dst-nat rule already present / forward rule
   already present»; правила в nat/filter с comment'ами `public ingress`.
 - [x] 3.10 Проверить внешний доступ: с хоста вне LAN
-  `curl -fsS -o /dev/null -w '%{http_code}' https://homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration`
-  → `200`; `echo | openssl s_client -connect homelab.rupreht.ru:443 -servername homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer` → Let's Encrypt (трассировка: спека «Публичный вход», «TLS-сертификаты»).
+  `curl -fsS -o /dev/null -w '%{http_code}' https://sso.homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration`
+  → `200`; `echo | openssl s_client -connect sso.homelab.rupreht.ru:443 -servername sso.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer` → Let's Encrypt (трассировка: спека «Публичный вход», «TLS-сертификаты»).
   **Выполнено**: с внешнего хоста (h31.netangels.ru) — `200` без `-k`
-  (доверенный prod-сертификат), issuer `C=US, O=Let's Encrypt, CN=YR2`;
+  (доверенный prod-сертификат; резолв через `--resolve sso.homelab.rupreht.ru:
+  443:92.54.127.201` — локальный резолвер хоста кэширует старую зону),
+  issuer `C=US, O=Let's Encrypt, CN=YR1`, subject `CN=sso.homelab.rupreht.ru`;
   `/admin/` снаружи — `403` (политика `keycloak-admin-private-only`).
+  Для старого hostname `homelab.rupreht.ru` listener без SNI-матча — handshake
+  не проходит (000).
 - [x] 3.11 Проверить закрытость остального пула: с внешнего хоста
   `curl -m 5 -o /dev/null https://<wan-ip>/` → connection refused/timeout;
   `curl -m 5 -o /dev/null https://192.168.88.211/` → timeout (трассировка:
   спека «Остальной LB-пул из WAN закрыт»).
   **Выполнено с уточнением**: `https://192.168.88.211/` с внешнего хоста →
   timeout (rc=28, адрес из WAN недоступен); прямое `https://92.54.127.201/`
-  попадает в dst-nat на `.220` (TLS-сертификат выписан на `homelab.rupreht.ru`
+  попадает в dst-nat на `.220` (TLS-сертификат выписан на `sso.homelab.rupreht.ru`
   — проверка не проходит, rc=35; с `-k` — чужой Host → `404`). Нужен ли
   SNI-матчер на MikroTik для отсечения до Gateway — открытый вопрос оператору
   (RouterOS 7 умеет `tls-host` в filter).

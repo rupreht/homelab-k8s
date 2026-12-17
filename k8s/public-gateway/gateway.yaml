@@ -1,7 +1,7 @@
 # Публичный Cilium Gateway — единственный вход из интернета в кластер.
 #
 # Назначение: терминирует TLS (сертификат Let's Encrypt из Secret
-# homelab-rupreht-ru) и маршрутизирует запросы по hostname до сервисов
+# sso-homelab-rupreht-ru) и маршрутизирует запросы по hostname до сервисов
 # кластера (HTTPRoute'ы в этом же namespace).
 #
 # Предусловия (порядок важен):
@@ -10,7 +10,7 @@
 #      из этого пула;
 #   3) Cilium с bgpControlPlane.enabled=true и gatewayAPI.enabled=true
 #      (k8s/cilium/values.yaml) — Gateway API CRD v1.6.3 установлен;
-#   4) Secret homelab-rupreht-ru с сертификатом (cert-issuer.yaml, P2) —
+#   4) Secret sso-homelab-rupreht-ru с сертификатом (cert-issuer.yaml, P2) —
 #      без него listener HTTPS не поднимется (сертификат появится позже).
 #
 # Применение:
@@ -29,7 +29,7 @@
 #   * один listener HTTPS/443 — порт 80 НЕ открывается: выпуск и продление
 #     сертификата идут через DNS-01 (Cloudflare), входящий 80 не нужен
 #     (design.md D3/D4);
-#   * hostname listener'а homelab.rupreht.ru — HTTPRoute матчит его; чужой
+#   * hostname listener'а sso.homelab.rupreht.ru — HTTPRoute матчит его; чужой
 #     Host получает 404 от Envoy (спека «Чужой Host отклоняется»).
 #
 # Проверка (после применения):
@@ -55,13 +55,13 @@ spec:
     - name: https
       protocol: HTTPS
       port: 443
-      hostname: homelab.rupreht.ru
+      hostname: sso.homelab.rupreht.ru
       tls:
         mode: Terminate
         certificateRefs:
           - group: ""
             kind: Secret
-            name: homelab-rupreht-ru
+            name: sso-homelab-rupreht-ru
       allowedRoutes:
         namespaces:
           from: All

@@ -73,11 +73,11 @@ realm/issuer и rotation; Gateway-вариант изолирован и отк�
   ACME-контакта — валидный публичный TLD (`ops@rupreht.ru`): `.local` Let's
   Encrypt отклоняет (`invalidContact`).
 - Solver: **DNS-01** через Cloudflare (DNS у лаборатории на Cloudflare):
-  cert-manager создаёт TXT-записи `_acme-challenge.homelab.rupreht.ru` через
+  cert-manager создаёт TXT-записи `_acme-challenge.sso.homelab.rupreht.ru` через
   Cloudflare API (`solver.dns01.cloudflare`). Альтернатива HTTP-01 отклонена:
   требовал бы открыть WAN 80 и держать challenge-маршрут; DNS-01 не открывает
   ни одного входящего порта, практически не упирается в rate-limit и позволяет
-  позже добавить wildcard `*.homelab.rupreht.ru`.
+  позже добавить wildcard `*.sso.homelab.rupreht.ru`.
 - Требуется scoped **Cloudflare API Token** (права `Zone → DNS → Edit` для зоны
   `rupreht.ru`, не global API key) — хранится в Secret кластера
   `cloudflare-api-token` (ns `cert-manager`), в git только placeholder и
@@ -98,7 +98,7 @@ WAN-адрес и WAN-интерфейс (`ether1`) — SETTINGS-перемен�
 
 ### D5. Публичный hostname и DNS
 
-Hostname `homelab.rupreht.ru`; публичная A-запись → WAN-IP создаётся у
+Hostname `sso.homelab.rupreht.ru`; публичная A-запись → WAN-IP создаётся у
 провайдера домена (вне git, фиксируется в README компонента). В кластере
 HTTPRoute матчит этот hostname. LAN DNS
 (`mikrotik/dns-static.rsc`, `sso.homelab.lan → .211`) не меняется.
@@ -128,7 +128,7 @@ HTTPRoute матчит этот hostname. LAN DNS
 
 Порядок применения (все шаги идемпотентны):
 
-1. Подготовка: egress подтверждён (1.1), публичный домен `homelab.rupreht.ru`,
+1. Подготовка: egress подтверждён (1.1), публичный домен `sso.homelab.rupreht.ru`,
    DNS A-запись, резерв `.220` в IP-плане (`docs/plan.md`).
 2. Офлайн-поставка: чарт/образы cert-manager в `images/common/images.list`,
    `/opt/offline`, пин в `docs/versions.md`.

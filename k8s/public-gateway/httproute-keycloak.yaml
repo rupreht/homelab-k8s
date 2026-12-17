@@ -1,6 +1,6 @@
 # HTTPRoute: публичный hostname -> Keycloak.
 #
-# Назначение: маршрутизация запросов к homelab.rupreht.ru до кластера
+# Назначение: маршрутизация запросов к sso.homelab.rupreht.ru до кластера
 # Keycloak (IdP) через публичный Gateway public-gateway.
 #
 # Предусловия:
@@ -18,7 +18,7 @@
 #     keycloak терминирует TLS сам на 8443 (keycloak-tls, homelab-ca), а
 #     порт 80 Service'а идёт на plaintext 8080 пода — внутри кластера это
 #     доверенный сегмент, внешний TLS терминирует public-gateway;
-#   * hostname homelab.rupreht.ru — только этот Host проходит; чужой Host
+#   * hostname sso.homelab.rupreht.ru — только этот Host проходит; чужой Host
 #     получает 404 от Envoy (спека «Чужой Host отклоняется»);
 #   * namespace: All на listener'е Gateway — этот route в том же namespace,
 #     что и Gateway, но allowedRoutes: All не мешает и даёт freedom для
@@ -38,7 +38,7 @@ spec:
       namespace: public-gateway
       sectionName: https
   hostnames:
-    - homelab.rupreht.ru
+    - sso.homelab.rupreht.ru
   rules:
     - backendRefs:
         - group: ""

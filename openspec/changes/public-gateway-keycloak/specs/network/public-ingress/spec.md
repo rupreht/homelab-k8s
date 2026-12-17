@@ -19,7 +19,7 @@ MikroTik SHALL выполнять dst-nat `<WAN-IP>:443 → <gateway-lb-ip>:443`
 
 #### Scenario: Внешний клиент достигает Gateway
 
-- **WHEN** с внешнего хоста (не LAN) выполняют `curl -sko /dev/null -w '%{http_code}' https://homelab.rupreht.ru/`
+- **WHEN** с внешнего хоста (не LAN) выполняют `curl -sko /dev/null -w '%{http_code}' https://sso.homelab.rupreht.ru/`
 - **THEN** возвращается `200` (или код ответа backend'а для `/`), соединение не висит до таймаута
 
 #### Scenario: Остальной LB-пул из WAN закрыт
@@ -30,13 +30,13 @@ MikroTik SHALL выполнять dst-nat `<WAN-IP>:443 → <gateway-lb-ip>:443`
 ### Requirement: TLS-сертификаты Let's Encrypt на публичном Gateway
 
 Публичный Gateway SHALL терминировать TLS сертификатом от Let's Encrypt для
-публичного hostname Keycloak (placeholder `homelab.rupreht.ru`), выданным и
+публичного hostname Keycloak (placeholder `sso.homelab.rupreht.ru`), выданным и
 продлеваемым автоматически; браузер и OIDC-клиенты SHALL доверять сертификату
 без установки дополнительного CA.
 
 #### Scenario: Сертификат выдан публичным CA
 
-- **WHEN** выполняют `echo | openssl s_client -connect homelab.rupreht.ru:443 -servername homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer -dates`
+- **WHEN** выполняют `echo | openssl s_client -connect sso.homelab.rupreht.ru:443 -servername sso.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer -dates`
 - **THEN** issuer содержит Let's Encrypt, а `notAfter` — в пределах срока действия сертификата (не просрочен)
 
 #### Scenario: Сертификат продлевается автоматически
@@ -52,7 +52,7 @@ Gateway не обрабатываются.
 
 #### Scenario: Discovery-документ доступен по публичному hostname
 
-- **WHEN** с внешнего хоста выполняют `curl -fsS https://homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration`
+- **WHEN** с внешнего хоста выполняют `curl -fsS https://sso.homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration`
 - **THEN** возвращается `200` с JSON, содержащим `"issuer"` с публичным hostname
 
 #### Scenario: Чужой Host отклоняется
