@@ -192,4 +192,26 @@ EOF
 systemctl daemon-reload
 systemctl enable nuc-firstboot.service
 
+# Автоактивация VG nuc-vg при загрузке: в lvm2 2.03.31-2 (Debian 13) нет
+# lvm2-activation-generator, поэтому thin-pool TopoLVM и его LV не
+# активируются автоматически (fstab поднимает только root/containerd/logs).
+echo "==> [06] systemd unit topolvm-vg-activate.service"
+cat > /etc/systemd/system/topolvm-vg-activate.service <<'EOF'
+[Unit]
+Description=Activate nuc-vg (TopoLVM thin pool) at boot
+DefaultDependencies=no
+After=dm-event.socket lvm2-monitor.service
+Before=kubelet.service local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/vgchange -ay nuc-vg
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable topolvm-vg-activate.service
+
 echo "==> [06] Готово (unit запустится на ноде при первом старте)"

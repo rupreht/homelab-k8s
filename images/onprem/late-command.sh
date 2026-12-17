@@ -261,6 +261,28 @@ EOF
   ln -sf /etc/systemd/system/nuc-firstboot.service \
          /etc/systemd/system/multi-user.target.wants/nuc-firstboot.service
 
+  # Автоактивация VG nuc-vg при загрузке. В lvm2 2.03.31-2 (Debian 13) нет
+  # lvm2-activation-generator, поэтому thin-pool TopoLVM и его LV не
+  # активируются автоматически: fstab-юнимы поднимают только root/logs/containerd,
+  # а kubelet получает "open /dev/nuc-vg/<uuid>: no such file or directory".
+  cat > /etc/systemd/system/topolvm-vg-activate.service <<'EOF'
+[Unit]
+Description=Activate nuc-vg (TopoLVM thin pool) at boot
+DefaultDependencies=no
+After=dm-event.socket lvm2-monitor.service
+Before=kubelet.service local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/vgchange -ay nuc-vg
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  ln -sf /etc/systemd/system/topolvm-vg-activate.service \
+         /etc/systemd/system/multi-user.target.wants/topolvm-vg-activate.service
+
   install -m 0755 /tmp/nuc-scripts/firstboot-import.sh /usr/local/sbin/nuc-import-images
   cat > /etc/systemd/system/nuc-import-images.service <<'EOF'
 # Импорт образов из images/common/images.list в containerd при первом старте ноды.
