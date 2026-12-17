@@ -5,7 +5,7 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **15.12.2026**.
+Дата последней проверки: **17.12.2026** (добавлен cert-manager v1.21.3).
 
 ## 1. Пины
 
@@ -25,6 +25,7 @@
 | CloudNativePG (оператор БД IdP) | чарт **0.30.0** / app **1.31.0** | [`../k8s/databases/README.md`](../k8s/databases/README.md), `images/common/images.list` | `helm search repo cnpg/cloudnative-pg --versions` |
 | PostgreSQL (образ CNPG для IdP) | `18.7-system-trixie` (`sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5`) | [`../k8s/keycloak/db-cluster.yaml`](../k8s/keycloak/db-cluster.yaml), `images/common/images.list` | тег `18.7-system-trixie` образа `ghcr.io/cloudnative-pg/postgresql`; digest сверен `crane digest` 15.12.2026. Патч внутри ветки 18 — каталог данных совместим, живой кластер переводится rolling-апгрейдом; см. журнал 15.12.2026 |
 | Keycloak (IdP, OIDC-вход разработчиков) | чарт **keycloakx 7.4.0** / app **26.8.1**, образ `quay.io/keycloak/keycloak:26.8.1` (`sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332`) | [`../k8s/keycloak/values.yaml`](../k8s/keycloak/values.yaml), `images/common/images.list` | `helm search repo codecentric/keycloakx --versions` (чарт `codecentric/keycloak` 18.10.0 — legacy Keycloak 17, не используем) |
+| cert-manager (TLS Let's Encrypt, DNS-01 через Cloudflare) | чарт **v1.21.3** / app **v1.21.3**, образы `quay.io/jetstack/cert-manager-{controller,cainjector,webhook,startupapicheck}:v1.21.3` (дайджесты в [`../images/common/images.list`](../images/common/images.list)) | [`../k8s/public-gateway/`](../k8s/public-gateway/), `images/common/images.list` | `helm search repo jetstack/cert-manager --versions` (charts.jetstack.io); digest'и сверены `crane digest` 17.12.2026 |
 | kubelogin (клиент разработчика, на ноды не ставится) | **v1.36.5** | [`../k8s/access/README.md`](../k8s/access/README.md) | releases `int128/kubelogin` |
 | helm | `v3.22.1` (linux-amd64) | `images/onprem/build.sh` (`HELM_TGZ`), `images/cloud/build.sh` | `get.helm.sh` |
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |

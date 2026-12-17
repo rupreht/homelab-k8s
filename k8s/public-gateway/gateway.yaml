@@ -1,0 +1,67 @@
+# Публичный Cilium Gateway — единственный вход из интернета в кластер.
+#
+# Назначение: терминирует TLS (сертификат Let's Encrypt из Secret
+# sso-homelab-rupreht-ru) и маршрутизирует запросы по hostname до сервисов
+# кластера (HTTPRoute'ы в этом же namespace).
+#
+# Предусловия (порядок важен):
+#   1) namespace public-gateway (namespace.yaml);
+#   2) LB-пул 192.168.88.200–240 (k8s/cilium/lb-ipam-pool.yaml) — адрес .220
+#      из этого пула;
+#   3) Cilium с bgpControlPlane.enabled=true и gatewayAPI.enabled=true
+#      (k8s/cilium/values.yaml) — Gateway API CRD v1.6.3 установлен;
+#   4) Secret sso-homelab-rupreht-ru с сертификатом (cert-issuer.yaml, P2) —
+#      без него listener HTTPS не поднимется (сертификат появится позже).
+#
+# Применение:
+#   kubectl apply -f k8s/public-gateway/gateway.yaml
+#
+# Почему так:
+#   * spec.addresses: 192.168.88.220 — фиксирует LB-IP под публичный вход
+#     (проверено на Cilium 1.20.5: статус получает этот адрес, а не свободный
+#     из пула). Альтернатива — аннотация lbipam.cilium.io/ips на Gateway
+#     (как у keycloak-gateway) — отклонена: spec.addresses штатный путь
+#     Gateway API и виден в статусе ресурса;
+#   * infrastructure.labels bgp: advertise — переносится Cilium на
+#     сгенерированный Service cilium-gateway-public-gateway, по нему
+#     CiliumBGPAdvertisement (k8s/cilium/bgp-advertisement.yaml) анонсирует
+#     /32 в MikroTik; без метки адрес был бы доступен только L2-анонсами;
+#   * один listener HTTPS/443 — порт 80 НЕ открывается: выпуск и продление
+#     сертификата идут через DNS-01 (Cloudflare), входящий 80 не нужен
+#     (design.md D3/D4);
+#   * hostname listener'а sso.homelab.rupreht.ru — HTTPRoute матчит его; чужой
+#     Host получает 404 от Envoy (спека «Чужой Host отклоняется»).
+#
+# Проверка (после применения):
+#   kubectl -n public-gateway get gateway public-gateway \
+#     -o jsonpath='{.status.addresses[0].value}'   # -> 192.168.88.220
+#   kubectl -n public-gateway get svc -l bgp=advertise   # сервис виден
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public-gateway
+  namespace: public-gateway
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  gatewayClassName: cilium
+  addresses:
+    - type: IPAddress
+      value: 192.168.88.220
+  infrastructure:
+    labels:
+      bgp: advertise
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: sso.homelab.rupreht.ru
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: sso-homelab-rupreht-ru
+      allowedRoutes:
+        namespaces:
+          from: All
