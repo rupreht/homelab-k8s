@@ -309,12 +309,17 @@ LB-IP IdP SHALL выдаваться и анонсироваться сущес�
 
 ### Requirement: Консоль администратора IdP недоступна с публичного адреса
 
-Публичный адрес IdP `https://sso.homelab.lan` SHALL не обслуживать консоль администратора и Admin REST API по пути `/admin`: запросы к `/admin` и `/admin/...` SHALL завершаться кодом `404`, при этом OIDC-пути `/realms/...` SHALL продолжать отвечать, а администратор SHALL сохранять доступ к Admin REST API через port-forward в namespace `keycloak`.
+Публичный адрес IdP `https://sso.homelab.lan` SHALL обслуживать консоль администратора и Admin REST API по пути `/admin` только для источников из приватных диапазонов (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7`, `fe80::/10`, `::1/128`); запросы к `/admin` и `/admin/...` с остальных адресов SHALL получать `403`, а OIDC-пути `/realms/...` SHALL оставаться доступными всем источникам.
 
 #### Scenario: Консоль и Admin REST API закрыты с публичного адреса
 
-- **WHEN** с ноутбука в LAN выполняют `curl -sk -o /dev/null -w '%{http_code}' https://sso.homelab.lan/admin/` и `curl -sk -o /dev/null -w '%{http_code}' https://sso.homelab.lan/admin/realms/homelab/events`
-- **THEN** обе команды печатают `404` (не `200` и не `302`)
+- **WHEN** запрос к `https://sso.homelab.lan/admin/` или `https://sso.homelab.lan/admin/realms/homelab/events` выполняют с IP-адреса вне приватных диапазонов (например, публичный адрес клиента)
+- **THEN** Gateway отвечает `403` (не `200` и не `302`)
+
+#### Scenario: Доступ к консоли и Admin REST API из приватной сети сохранён
+
+- **WHEN** с ноутбука в LAN (`192.168.88.0/24`) выполняют `curl -sk -o /dev/null -w '%{http_code}' https://sso.homelab.lan/admin/` и `curl -sk -o /dev/null -w '%{http_code}' https://sso.homelab.lan/admin/realms/homelab/events`
+- **THEN** первая команда печатает `302` (редирект Keycloak на вход в консоль), вторая — `401` (Admin REST API доступен без токена только как `401`), а не `403` и не `404`
 
 #### Scenario: OIDC-вход и discovery не затронуты
 
@@ -324,4 +329,4 @@ LB-IP IdP SHALL выдаваться и анонсироваться сущес�
 #### Scenario: Администратор сохраняет внутренний доступ к Admin REST API
 
 - **WHEN** администратор выполняет `kubectl -n keycloak port-forward svc/keycloak-http 18080:80` и затем `curl -sS -H 'Host: sso.homelab.lan' -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/admin/realms/homelab/events`
-- **THEN** команда печатает `401` (Admin REST API доступен, требуется токен), а не `404`
+- **THEN** команда печатает `401` (Admin REST API доступен, требуется токен), а не `403` и не `404`

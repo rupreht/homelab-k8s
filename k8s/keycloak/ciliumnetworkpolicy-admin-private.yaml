@@ -1,0 +1,105 @@
+# CiliumClusterwideNetworkPolicy — доступ к /admin Keycloak только из приватных сетей.
+#
+# Назначение: публичный адрес IdP https://sso.homelab.lan обслуживает консоль
+# администратора и Admin REST API (/admin, /admin/...) только для источников из
+# приватных диапазонов: IPv4 RFC1918 + loopback, IPv6 ULA/link-local/loopback.
+# Для остальных источников путь /admin закрыт (Envoy отвечает 403), а OIDC-пути
+# (/realms/..., /resources/..., /) остаются доступны.
+#
+# Почему так:
+#   * Gateway API HTTPRoute не умеет матчить source IP, а фильтра deny в нём нет;
+#   * Cilium Ingress/Gateway API присваивает входящему трафику identity
+#     reserved:ingress и применяет L7-политику по исходному IP клиента
+#     (Source IP Visibility в документации Cilium), поэтому fromCIDRSet +
+#     rules.http дают allowlist по source CIDR и пути без нового прокси;
+#   * регекс во втором правиле исключает только пути /admin и /admin/...
+#     (тот же pathSeparatedPrefix, что у Envoy-маршрута), не трогая /realms/...,
+#     /resources/... и остальные хосты/пути Gateway.
+#
+# Применение:
+#   kubectl apply -f k8s/keycloak/ciliumnetworkpolicy-admin-private.yaml
+#
+# Важно: политика глобальна для reserved:ingress (все Cilium Gateway/Ingress);
+# она разрешает порты 80/443 — новые порты Gateway потребуют явного разрешения.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: keycloak-admin-private-only
+spec:
+  description: "Keycloak /admin только из приватных сетей (RFC1918, IPv6 ULA/link-local/loopback)"
+  endpointSelector:
+    matchExpressions:
+      - key: reserved:ingress
+        operator: Exists
+  # Политика на reserved:ingress включает default-deny и на egress, поэтому
+  # явно разрешаем Envoy ходить к бэкендам в кластере/на нодах и в loopback
+  # (локальные запросы с нод идут через 127.0.0.1).
+  egress:
+    - toEntities:
+        - cluster
+        - host
+    - toCIDRSet:
+        - cidr: 127.0.0.0/8
+        - cidr: ::1/128
+  ingress:
+    # Приватные источники из RFC1918 / loopback / IPv6 private: все пути,
+    # включая /admin.
+    - fromCIDRSet:
+        - cidr: 10.0.0.0/8
+        - cidr: 172.16.0.0/12
+        - cidr: 192.168.0.0/16
+        - cidr: 127.0.0.0/8
+        - cidr: fc00::/7
+        - cidr: fe80::/10
+        - cidr: ::1/128
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+            # Cilium TPROXY redirects входящий трафик в cilium-envoy на
+            # локальный порт из диапазона 10000-20000 (проверено:
+            # cilium-dbg status: 10000 redirects active on ports 10000-20000);
+            # локальные запросы с нод приходят на 127.0.0.1:11915.
+            - port: "10000"
+              endPort: 20000
+              protocol: TCP
+          rules:
+            http:
+              - path: ".*"
+    # Поды и ноды кластера и собственный ingress identity Envoy (локальные
+    # запросы с нод идут через loopback 127.0.0.1 с identity ingress): все
+    # пути, включая /admin. Смешивать fromCIDRSet и fromEntities в одном
+    # правиле Cilium 1.20.5 не умеет (policy станет Invalid).
+    - fromEntities:
+        - cluster
+        - host
+        - ingress
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+            - port: "10000"
+              endPort: 20000
+              protocol: TCP
+          rules:
+            http:
+              - path: ".*"
+    # Все остальные источники и хосты: любые пути, кроме /admin и /admin/...
+    - fromEntities:
+        - all
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+            - port: "10000"
+              endPort: 20000
+              protocol: TCP
+          rules:
+            http:
+              - path: "^/($|[^a].*|a($|[^d].*)|ad($|[^m].*)|adm($|[^i].*)|admi($|[^n].*)|admin[^/].*)$"

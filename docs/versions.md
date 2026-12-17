@@ -172,6 +172,29 @@ ssh 192.168.88.11 'for p in /admin/ /admin/realms/homelab/events /realms/homelab
 port-forward svc/keycloak-http 18080:80` сохранён (`401` без токена); поды не
 перезапускались.
 
+### 2026-12-17 — `/admin` только из приватных сетей (`idp-admin-console-private-ips`)
+
+Пины не менялись (Keycloak 26.8.1 / чарт keycloakx 7.4.0, Cilium 1.20.5,
+Gateway API v1.6.3; новых образов нет). Правило `/admin` с `URLRewrite` убрано из
+HTTPRoute `keycloak`; добавлена `CiliumClusterwideNetworkPolicy
+keycloak-admin-private-only` на `reserved:ingress`: `/admin` разрешён только из
+`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7`,
+`fe80::/10`, `::1/128` (и `cluster`/`host`/`ingress` по identity), остальным —
+только пути вне `/admin`.
+
+```bash
+kubectl apply -f k8s/keycloak/ciliumnetworkpolicy-admin-private.yaml   # Valid: True
+kubectl -n keycloak get httproute keycloak -o jsonpath='{.spec.rules[*].matches[*].path.value}{"\n"}'  # /
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/admin/            # 302 (LAN)
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/admin/realms/homelab/events  # 401
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration  # 200
+# временно исключить LAN-CIDR из политики: /admin → 403, discovery → 200; затем вернуть финальный манифест
+```
+
+Вердикт: из LAN (ноутбук, `nuc1`, `nuc3`) `/admin/` → `302`, Admin REST API →
+`401`, discovery/account → `200`; при исключении LAN-CIDR `/admin` → `403`,
+discovery → `200`; policy `Valid: True`; поды Keycloak/БД не перезапускались.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
