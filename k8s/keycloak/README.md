@@ -164,6 +164,41 @@ Gateway, HTTPRoute, ServiceAccount), но его StatefulSet удалён — п
 как удалённый: `helm -n keycloak uninstall keycloak` после удаления
 StatefulSet (Deployment и остальные ресурсы — в git, не в релизе).
 
+### 4. Закрытие консоли администратора (`/admin`)
+
+Публичный адрес IdP `https://sso.homelab.lan` не должен отдавать консоль
+администратора и Admin REST API Keycloak (`/admin`, `/admin/...`). В
+`k8s/keycloak/values.yaml` в `httpRoute.rules` добавлено правило для префикса
+`/admin` с фильтром `URLRewrite` → `/__admin_disabled__`: Gateway API не имеет
+фильтра `deny`, поэтому запрос попадает в Keycloak по несуществующему пути и
+получает `404`. Правило `/admin` длиннее `/`, поэтому имеет приоритет;
+OIDC-пути (`/realms/...`, форма входа) идут по правилу `/` и работают как
+раньше.
+
+Применяется только HTTPRoute (без `helm upgrade`, иначе чарт вернёт удалённый
+StatefulSet):
+
+```bash
+helm template keycloak codecentric/keycloakx --version 7.4.0 \
+  --namespace keycloak -f k8s/keycloak/values.yaml \
+  --show-only templates/httproute.yaml | kubectl apply -f -
+```
+
+Администратор сохраняет доступ к Admin REST API через port-forward (с
+заголовком `Host: sso.homelab.lan`):
+
+```bash
+kubectl -n keycloak port-forward svc/keycloak-http 18080:80
+# в другом терминале:
+curl -sS -H 'Host: sso.homelab.lan' \
+  http://127.0.0.1:18080/admin/realms/homelab/events
+```
+
+Ожидаемо: без токена `401` (API доступен), а с токеном — `200` и список событий.
+Публичная браузерная консоль по `https://sso.homelab.lan/admin/` закрыта
+(`404`); для административных операций используйте port-forward/Admin REST API
+или внутренний проброс в namespace `keycloak`.
+
 ## Проверка
 
 ```bash
@@ -179,6 +214,10 @@ kubectl -n keycloak get svc keycloak-http
 curl -fsS -o /dev/null -w '%{http_code}\n' \
   https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration
 
+# консоль администратора и Admin REST API с публичного адреса закрыты (404)
+curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/admin/
+curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/admin/realms/homelab/events
+
 # TLS: сертификат от homelab-ca
 openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
   </dev/null 2>/dev/null | openssl x509 -noout -issuer -subject -dates
@@ -191,6 +230,8 @@ openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
 - IdP: `keycloak-0` `1/1 Running`; `keycloak-http` — `EXTERNAL-IP
   192.168.88.211`, порты `9000`, `80`, `443`;
 - discovery отвечает `200` с каждой ноды и из LAN;
+- `https://sso.homelab.lan/admin/` и `/admin/realms/homelab/events` отвечают
+  `404` (консоль и Admin REST API с публичного адреса закрыты);
 - сертификат: `issuer=CN=homelab-ca`, `subject=CN=sso.homelab.lan`, SAN
   `DNS:sso.homelab.lan`, срок 365 дней.
 
@@ -206,6 +247,13 @@ openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
   клиент `kubernetes` — public, standard flow, PKCE `S256`, redirect
   `http://localhost:8000/*`, password grant → `unauthorized_client`; группы:
   `k8s-admins`, `k8s-dev-alice`, `k8s-dev-bob`.
+
+Факт 17.12.2026 (change `restrict-idp-admin-console`): HTTPRoute `keycloak`
+обновлён правилом `/admin` с `URLRewrite` → `/__admin_disabled__`; с `nuc1`
+`/admin/`, `/admin` и `/admin/realms/homelab/events` → `404`, discovery и
+`/realms/homelab/account/` → `200`; через port-forward
+`/admin/realms/homelab/events` без токена → `401`; поды Keycloak и БД не
+перезапускались (`RESTARTS 0`).
 
 > **Принятое ограничение (расхождение с design.md):** порт 80 отдаёт тот же контент
 > по HTTP (200), а не редиректит на 443: Keycloak 26 (Quarkus) не умеет
@@ -316,16 +364,21 @@ kubectl -n keycloak exec keycloak-db-1 -- psql -U postgres -d keycloak \
 ### Журнал событий входа IdP
 
 Входы (успешные и неуспешные) видны администратору в консоли IdP: realm
-`homelab` → Events (или `https://sso.homelab.lan/admin/master/console/#/homelab/events`),
-типы `LOGIN`, `LOGIN_ERROR`, `CODE_TO_TOKEN`, `LOGOUT` (`eventsEnabled: true`
-в `realm-homelab.json`, хранение 7 дней — `eventsExpiration`).
-
-Проверка по Admin REST API (аналог экрана Events):
+`homelab` → Events. Публичный адрес `https://sso.homelab.lan/admin/` закрыт
+(change `restrict-idp-admin-console`, ответ `404`), поэтому консоль и
+Admin REST API доступны администратору через port-forward в namespace
+`keycloak`:
 
 ```bash
-curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "https://sso.homelab.lan/admin/realms/homelab/events?type=LOGIN_ERROR&max=5"
+kubectl -n keycloak port-forward svc/keycloak-http 18080:80
+# в другом терминале — проверка событий по Admin REST API:
+curl -fsS -H 'Host: sso.homelab.lan' -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "http://127.0.0.1:18080/admin/realms/homelab/events?type=LOGIN_ERROR&max=5"
 ```
+
+Типы событий: `LOGIN`, `LOGIN_ERROR`, `CODE_TO_TOKEN`, `LOGOUT`
+(`eventsEnabled: true` в `realm-homelab.json`, хранение 7 дней —
+`eventsExpiration`).
 
 Факт 15.12.2026 (5.1): в событиях есть `LOGIN` для `alice` (client
 `kubernetes`, `details.username=alice`) и `LOGIN_ERROR` для `alice`
@@ -356,6 +409,11 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
 - **Порт 80 не редиректит на 443** (Keycloak 26 без внешнего прокси не умеет
   HTTP→HTTPS) — принято как ограничение: браузер разработчика открывает
   `https://sso.homelab.lan`, порт 80 не используется.
+- **Консоль администратора закрыта с публичного адреса.** `/admin` и
+  `/admin/...` на `https://sso.homelab.lan` отдают `404` (change
+  `restrict-idp-admin-console`); администратор использует port-forward и
+  Admin REST API. Root `/` Keycloak редиректит на закрытый `/admin/`, это
+  ожидаемо; OIDC-вход идёт через `/realms/...`.
 
 ## Удаление
 

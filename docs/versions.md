@@ -153,6 +153,25 @@ kubectl apply -f k8s/keycloak/db-cluster.yaml   # configured, без warning
 kubectl -n keycloak exec keycloak-db-1 -- psql -U postgres -d keycloak -tAc "SHOW synchronous_standby_names"  # ANY 2 ("keycloak-db-2","keycloak-db-3")
 ```
 
+### 2026-12-17 — Закрытие публичного доступа к `/admin` IdP (`restrict-idp-admin-console`)
+
+Пины не менялись: Keycloak 26.8.1 (чарт keycloakx 7.4.0), Cilium 1.20.5,
+Gateway API v1.6.3, новые образы/чарты не добавлялись. В `k8s/keycloak/values.yaml`
+в HTTPRoute `keycloak` добавлено правило `/admin` с фильтром `URLRewrite` →
+`/__admin_disabled__` (Keycloak отвечает `404`), OIDC-пути идут по правилу `/`.
+
+```bash
+kubectl -n keycloak get httproute keycloak -o jsonpath='{.spec.rules[*].matches[*].path.value}{"\n"}'
+# /admin и /
+ssh 192.168.88.11 'for p in /admin/ /admin/realms/homelab/events /realms/homelab/.well-known/openid-configuration; do curl -sk -o /dev/null -w "%{http_code}\n" --resolve sso.homelab.lan:443:192.168.88.211 "https://sso.homelab.lan$p"; done'
+# 404, 404, 200
+```
+
+Вердикт: `/admin` и Admin REST API с публичного адреса отдают `404`, discovery
+— `200`; внутренний доступ администратора через `kubectl -n keycloak
+port-forward svc/keycloak-http 18080:80` сохранён (`401` без токена); поды не
+перезапускались.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

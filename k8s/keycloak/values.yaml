@@ -67,6 +67,21 @@ httpRoute:
   hostnames:
     - "sso.homelab.lan"
   rules:
+    # Консоль администратора и Admin REST API Keycloak (/admin, /admin/...)
+    # закрыты с публичного адреса: переписываем путь в несуществующий, чтобы
+    # Keycloak ответил 404 (в Gateway API нет фильтра deny). Правило с более
+    # длинным префиксом /admin имеет приоритет над правилом /. Администратор
+    # ходит в Admin REST API через kubectl port-forward (см. README).
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /admin
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /__admin_disabled__
     - matches:
         - path:
             type: PathPrefix

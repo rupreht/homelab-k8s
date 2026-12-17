@@ -53,7 +53,10 @@
 > (`k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>`);
 > тенант заводится `k8s/access/tenant.sh <логин>`; аудит API-сервера — `Metadata`
 > в `/var/log/kubernetes/audit/audit.log` на каждой ноде; сертификатная админская
-> учётка остаётся как break-glass. Runbook — [`../k8s/access/README.md`](../k8s/access/README.md),
+> учётка остаётся как break-glass. Консоль администратора IdP и Admin REST API
+> с публичного адреса `https://sso.homelab.lan/admin/` закрыты (ответ `404`,
+> change `restrict-idp-admin-console`), администратор работает через
+> `kubectl -n keycloak port-forward`. Runbook — [`../k8s/access/README.md`](../k8s/access/README.md),
 > IdP — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
 
 ### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026)
@@ -66,7 +69,7 @@
 | kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3`, лидер `nuc1`). **Дефект:** на `nuc3` в `vip_interface` осталось `wlp0s20f3` вместо `wlo1` ⇒ failover на `nuc3` не сработает — поправить манифест и `systemctl restart kubelet` (шаг 6 в [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md)). Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip |
 | TopoLVM | 0.43.0: `lvmd` и `node` — 3/3 (по одной на ноду); контроллер пока 2 пода — в `values.yaml` уже `replicaCount: 3`, нужен `helm upgrade` (команда в [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)) |
 | Metrics Server | установлен — `kubectl top nodes` работает (values и README — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md), Helm chart 3.14.0 / app 0.9.0) |
-| IdP Keycloak (OIDC) | `keycloak-0` (`codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
+| IdP Keycloak (OIDC) | `keycloak` (Deployment, `codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json); `/admin` с публичного адреса закрыт (`404`, change `restrict-idp-admin-console`), администрирование — через `kubectl port-forward` — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
 | БД IdP (CNPG) | оператор `cnpg/cloudnative-pg` 0.30.0 (app 1.31.0) в `cnpg-system`; `Cluster keycloak-db` — 3 инстанса PostgreSQL 18.7-system-trixie на `nuc1`/`nuc2`/`nuc3` (PVC 1Gi `topolvm-thin`, анти-аффинити, автоматический primary) — [`../k8s/databases/README.md`](../k8s/databases/README.md) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 | ingress-nginx, kube-prometheus-stack | не установлены |
