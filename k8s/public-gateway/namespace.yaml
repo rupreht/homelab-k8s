@@ -1,0 +1,21 @@
+# Namespace для публичного входа (public ingress).
+#
+# Назначение: изолированный namespace для публичного Cilium Gateway и
+# сертификата Let's Encrypt (openspec/changes/public-gateway-keycloak).
+#
+# Предусловия: нет — namespace создаётся первым, до всех остальных ресурсов.
+#
+# Почему так:
+#   * отдельный namespace, а не default/gateway-system — чёткая граница
+#     публичного входа и его ресурсов (Gateway, Certificate, HTTPRoute);
+#   * метка part-of — единая метка компонентов лаборатории (как в других
+#     манифестах репозитория).
+#
+# Применение:
+#   kubectl apply -f k8s/public-gateway/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: public-gateway
+  labels:
+    app.kubernetes.io/part-of: homelab

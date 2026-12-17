@@ -1,0 +1,87 @@
+# ClusterIssuer Let's Encrypt (staging + production) + Certificate для
+# публичного hostname.
+#
+# Назначение: автоматический выпуск и продление TLS-сертификата
+# homelab.rupreht.ru от Let's Encrypt через DNS-01 (Cloudflare).
+#
+# Предусловия:
+#   1) cert-manager установлен (helm, чарт v1.21.3 — docs/versions.md);
+#   2) Secret cloudflare-api-token в namespace cert-manager с scoped API
+#      token (Zone -> DNS -> Edit, зона rupreht.ru) — создаётся командой
+#      оператора (README, раздел «Cloudflare API token»);
+#   3) egress нод на acme-v02.api.letsencrypt.org и api.cloudflare.com
+#      (подтверждён, задача 1.1 tasks.md).
+#
+# Применение:
+#   kubectl apply -f k8s/public-gateway/cert-issuer.yaml
+#
+# Почему так:
+#   * solver dns01.cloudflare — DNS-01: cert-manager сам создаёт TXT-записи
+#     _acme-challenge.homelab.rupreht.ru через Cloudflare API; ни один
+#     входящий порт, кроме 443 на .220, не открывается (design.md D3);
+#   * сервер staging (acme-staging-v02.api.letsencrypt.org) — для primera
+#     запуска, чтобы не сжечь production rate-limit до проверки; после
+#     успешной проверки (задача 3.7 tasks.md) Certificate переключён на
+#     production-issuer letsencrypt-prod (тот же DNS-01 solver); staging
+#     оставлен в манифесте для будущих проверок;
+#   * privateKeySecretName — ключ ACME-аккаунта хранится в Secret
+#     кластера (в git не попадает);
+#   * Certificate в ns public-gateway — Secret homelab-rupreht-ru
+#     используется listener'ом Gateway public-gateway.
+#
+# Проверка (после применения):
+#   kubectl -n public-gateway get certificate homelab-rupreht-ru \
+#     -o jsonpath='{.status.ready}'            # -> True
+#   dig +short TXT _acme-challenge.homelab.rupreht.ru   # непустой ответ
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: ops@rupreht.ru   # placeholder: замените на реальный email (валидный публичный TLD; ACME отклоняет .local)
+    privateKeySecretRef:
+      name: letsencrypt-staging-account-key
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: ops@rupreht.ru   # placeholder: замените на реальный email (валидный публичный TLD; ACME отклоняет .local)
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: homelab-rupreht-ru
+  namespace: public-gateway
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  secretName: homelab-rupreht-ru
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-prod
+  dnsNames:
+    - homelab.rupreht.ru

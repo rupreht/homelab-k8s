@@ -104,6 +104,9 @@ CHART_TOPOLVM="https://github.com/topolvm/topolvm/releases/download/topolvm-char
 # IdP Keycloak. Версии — из docs/versions.md (чарт + app), не latest.
 CHART_CNPG="https://github.com/cloudnative-pg/charts/releases/download/cloudnative-pg-v0.30.0/cloudnative-pg-0.30.0.tgz"
 CHART_KEYCLOAKX="https://github.com/codecentric/helm-charts/releases/download/keycloakx-7.4.0/keycloakx-7.4.0.tgz"
+# TLS Let's Encrypt (DNS-01 через Cloudflare) для публичного входа
+# (openspec/changes/public-gateway-keycloak). Версия — из docs/versions.md.
+CHART_CERT_MANAGER="https://charts.jetstack.io/charts/cert-manager-v1.21.3.tgz"
 
 # Gateway API CRD для Cilium Gateway API (k8s/gateway-api, k8s/cilium).
 # Cilium 1.20.5 поддерживает Gateway API v1.6.3 — версию не поднимать без
@@ -241,7 +244,7 @@ else
   [ -f "${ASSETS}/helm/${HELM_TGZ}" ] || \
     curl -fL -o "${ASSETS}/helm/${HELM_TGZ}" "https://get.helm.sh/${HELM_TGZ}"
 
-  say "чарты Cilium/TopoLVM/CNPG/Keycloak"
+  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager"
   [ -f "${ASSETS}/charts/cilium-1.20.5.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/cilium-1.20.5.tgz" "${CHART_CILIUM}"
   [ -f "${ASSETS}/charts/topolvm-17.4.0.tgz" ] || \
@@ -250,6 +253,8 @@ else
     curl -fL -o "${ASSETS}/charts/cloudnative-pg-0.30.0.tgz" "${CHART_CNPG}"
   [ -f "${ASSETS}/charts/keycloakx-7.4.0.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/keycloakx-7.4.0.tgz" "${CHART_KEYCLOAKX}"
+  [ -f "${ASSETS}/charts/cert-manager-v1.21.3.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/cert-manager-v1.21.3.tgz" "${CHART_CERT_MANAGER}"
 
   say "Gateway API CRD v${GATEWAY_API_VERSION} (${GWAPI_FILE})"
   [ -f "${ASSETS}/gateway-api/${GWAPI_FILE}" ] || \

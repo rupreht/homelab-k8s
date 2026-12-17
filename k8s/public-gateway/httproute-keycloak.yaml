@@ -1,0 +1,53 @@
+# HTTPRoute: публичный hostname -> Keycloak.
+#
+# Назначение: маршрутизация запросов к homelab.rupreht.ru до кластера
+# Keycloak (IdP) через публичный Gateway public-gateway.
+#
+# Предусловия:
+#   1) Gateway public-gateway (gateway.yaml) — parentRef;
+#   2) Service keycloak-http в namespace keycloak (существует, ClusterIP,
+#      порты 80/8443) — backendRef.
+#
+# Применение:
+#   kubectl apply -f k8s/public-gateway/httproute-keycloak.yaml
+#
+# Почему так:
+#   * backend keycloak-http:80 (scheme HTTP) — тот же путь, что и LAN-вход:
+#     keycloak-gateway (ns keycloak) уже маршрутизирует sso.homelab.lan на
+#     keycloak-http:80 (см. k8s/keycloak/values.yaml httpRoute). Pod
+#     keycloak терминирует TLS сам на 8443 (keycloak-tls, homelab-ca), а
+#     порт 80 Service'а идёт на plaintext 8080 пода — внутри кластера это
+#     доверенный сегмент, внешний TLS терминирует public-gateway;
+#   * hostname homelab.rupreht.ru — только этот Host проходит; чужой Host
+#     получает 404 от Envoy (спека «Чужой Host отклоняется»);
+#   * namespace: All на listener'е Gateway — этот route в том же namespace,
+#     что и Gateway, но allowedRoutes: All не мешает и даёт freedom для
+#     будущих публичных сервисов из других namespace.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak-public
+  namespace: public-gateway
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public-gateway
+      namespace: public-gateway
+      sectionName: https
+  hostnames:
+    - homelab.rupreht.ru
+  rules:
+    - backendRefs:
+        - group: ""
+          kind: Service
+          name: keycloak-http
+          namespace: keycloak
+          port: 80
+          weight: 1
+      matches:
+        - path:
+            type: PathPrefix
+            value: /

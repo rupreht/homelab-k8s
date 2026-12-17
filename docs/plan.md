@@ -72,6 +72,7 @@
 | Metrics Server | установлен — `kubectl top nodes` работает (values и README — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md), Helm chart 3.14.0 / app 0.9.0) |
 | IdP Keycloak (OIDC) | `keycloak` (Deployment, `codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json); `/admin` только из приватных сетей (`CiliumClusterwideNetworkPolicy keycloak-admin-private-only`, публичным — `403`, change `idp-admin-console-private-ips`) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
 | БД IdP (CNPG) | оператор `cnpg/cloudnative-pg` 0.30.0 (app 1.31.0) в `cnpg-system`; `Cluster keycloak-db` — 3 инстанса PostgreSQL 18.7-system-trixie на `nuc1`/`nuc2`/`nuc3` (PVC 1Gi `topolvm-thin`, анти-аффинити, автоматический primary) — [`../k8s/databases/README.md`](../k8s/databases/README.md) |
+| Публичный вход (public-gateway) | cert-manager v1.21.3 (ns `cert-manager`, `crds.enabled=true`); Cilium Gateway `public-gateway` (ns `public-gateway`, LB-IP `192.168.88.220`, `bgp: advertise`, listener HTTPS/443 `homelab.rupreht.ru`); HTTPRoute `keycloak-public` → `keycloak-http:80` + ReferenceGrant `keycloak-http-public-gateway` (ns `keycloak`); TLS Let's Encrypt prod (DNS-01 Cloudflare, автопродление); MikroTik dst-nat WAN:443 → `.220:443` — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 | ingress-nginx, kube-prometheus-stack | не установлены |
 
@@ -109,7 +110,37 @@
 | Service CIDR | `10.96.0.0/12` |
 | LB-пул Cilium | `192.168.88.200–240` |
 | IdP Keycloak (`sso.homelab.lan`) | `192.168.88.211` (Service LB `keycloak-http`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static.rsc`) |
+| Public Gateway (`homelab.rupreht.ru`) | `192.168.88.220` (Cilium Gateway `public-gateway`, `bgp: advertise`, исключён из DHCP; dst-nat WAN:443 → `.220:443` только через MikroTik — `mikrotik/public-ingress.rsc`) |
 | Динамический DHCP | `192.168.88.100–199` |
+
+## Публичный вход (public-gateway)
+
+Единственный вход из интернета — через публичный Cilium Gateway с фиксированным
+LB-IP `.220`; остальные адреса пула `.200–240` из WAN недоступны.
+
+```
+WAN-клиент ──▶ MikroTik WAN (92.54.127.201):443
+                 │ dst-nat WAN:443 → 192.168.88.220:443
+                 │ forward accept только .220:443 (mikrotik/public-ingress.rsc)
+                 ▼
+           Cilium Gateway public-gateway (ns public-gateway, LB-IP .220)
+                 │ TLS terminate: Let's Encrypt для homelab.rupreht.ru
+                 │ Host homelab.rupreht.ru → 404 для чужого Host
+                 ▼
+           HTTPRoute keycloak-public → Service keycloak-http:80 (ns keycloak)
+                 │ (ReferenceGrant keycloak-http-public-gateway в ns keycloak)
+                 ▼
+           Keycloak (IdP, realm homelab)
+```
+
+- Сертификат выпускает и продлевает **cert-manager v1.21.3** (DNS-01 через
+  Cloudflare: scoped API Token в Secret `cloudflare-api-token` ns
+  `cert-manager`, ClusterIssuer `letsencrypt-prod`; staging-issuer оставлен для
+  проверок). Входящий порт 80 не открывается.
+- LAN-доступ `https://sso.homelab.lan` (LB-IP `.211`, сертификат `homelab-ca`) не
+  меняется.
+- Публичный hostname `homelab.rupreht.ru` (A-запись в Cloudflare → WAN-IP).
+- Манифесты и runbook — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md).
 
 ## Этапы
 
