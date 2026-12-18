@@ -59,3 +59,24 @@ quay.io/jetstack/cert-manager-controller:v1.21.3@sha256:9f4f96a33c7774cef24466fc
 quay.io/jetstack/cert-manager-cainjector:v1.21.3@sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
 quay.io/jetstack/cert-manager-webhook:v1.21.3@sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3@sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1
+
+# --- Централизованная наблюдаемость (openspec/changes/centralized-observability) ---
+# kube-prometheus-stack 96.8.1 (app v0.96.0), OpenTelemetry Operator 0.132.0
+# (app 0.165.0), Loki 7.7.0 (app 3.6.20), Tempo 1.24.4 (app 2.9.0).
+# Образы получены из `helm template` чартов с values k8s/monitoring/;
+# digest'ы сверены `crane digest` 18.12.2026, пины — docs/versions.md.
+quay.io/prometheus/prometheus:v3.17.0-distroless@sha256:733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
+quay.io/prometheus/alertmanager:v0.35.1-distroless@sha256:5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983
+quay.io/prometheus/node-exporter:v1.13.1-distroless@sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
+registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+quay.io/prometheus-operator/prometheus-operator:v0.96.0@sha256:a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
+quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0@sha256:02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d
+docker.io/grafana/grafana:13.4.0-distroless@sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
+docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+quay.io/kiwigrid/k8s-sidecar:2.18.0@sha256:50fd64ea92f7b1091c221f5185db7566ef27e39e63277ff14cec5c1bed3b41c9
+docker.io/kiwigrid/k8s-sidecar:2.5.0@sha256:a6b3f707f883108376514489a94d6629109a327b2978e1d826cd104c4ca436df
+ghcr.io/jkroepke/kube-webhook-certgen:1.11.2@sha256:37829ee2ea964422ab07eaac6b33d81245918173e69f0db9396724f48895672d
+docker.io/grafana/loki:3.6.20@sha256:be040ec94865dabe4821ce1c0f109452bd4b5acb566ae376672696eb43caedb7
+docker.io/grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+ghcr.io/open-telemetry/opentelemetry-operator/opentelemetry-operator:0.165.0@sha256:9e842bba0132797da1b75d1baafd00ac14a1047155ce0d4fab02ab4ed8db59f6
+ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea

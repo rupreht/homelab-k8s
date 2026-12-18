@@ -5,8 +5,9 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **17.12.2026** (добавлен cert-manager v1.21.3; уточнён
-пин RouterOS — 7.25.3).
+Дата последней проверки: **18.12.2026** (добавлены пины observability:
+kube-prometheus-stack 96.8.1, opentelemetry-operator 0.132.0, loki 7.7.0,
+tempo 1.24.4).
 
 ## 1. Пины
 
@@ -21,6 +22,10 @@
 | Gateway API (CRD) | **v1.6.3** | `images/onprem/build.sh` (`GATEWAY_API_VERSION`), [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md) | `github.com/kubernetes-sigs/gateway-api` |
 | TopoLVM | чарт **17.4.0** / app **0.43.0** | [`../k8s/storage/topolvm/values.yaml`](../k8s/storage/topolvm/values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh` | `github.com/topolvm/topolvm` |
 | metrics-server | чарт **3.14.0** / app **0.9.0** | [`../k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | `metrics-server/metrics-server` |
+| kube-prometheus-stack (метрики, алерты, Grafana) | чарт **96.8.1** / app **v0.96.0** | [`../k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo prometheus-community/kube-prometheus-stack --versions` (18.12.2026) |
+| OpenTelemetry Operator (CRD/Collector) | чарт **0.132.0** / app **0.165.0** | [`../k8s/monitoring/`](../k8s/monitoring/), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo open-telemetry/opentelemetry-operator --versions` (18.12.2026) |
+| Loki (логи, single-binary) | чарт **7.7.0** / app **3.6.20** | [`../k8s/monitoring/loki-values.yaml`](../k8s/monitoring/loki-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/loki --versions` (18.12.2026) |
+| Tempo (трейсы, single-binary) | чарт **1.24.4** / app **2.9.0** | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/tempo --versions` (18.12.2026); чарт помечен `deprecated: true` (миграция в `grafana-community/helm-charts`), берём последнюю стабильную версию из `grafana/tempo` по design.md |
 | kube-vip | **v1.3.2** | [`../k8s/kube-vip/kube-vip.yaml`](../k8s/kube-vip/kube-vip.yaml) | `ghcr.io/kube-vip` |
 | registry (приватный) | `registry:2.8.3` | [`../k8s/registry/registry.yaml`](../k8s/registry/registry.yaml), `images/common/images.list` | `docker.io/library` |
 | CloudNativePG (оператор БД IdP) | чарт **0.30.0** / app **1.31.0** | [`../k8s/databases/README.md`](../k8s/databases/README.md), `images/common/images.list` | `helm search repo cnpg/cloudnative-pg --versions` |
@@ -196,6 +201,51 @@ curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.
 Вердикт: из LAN (ноутбук, `nuc1`, `nuc3`) `/admin/` → `302`, Admin REST API →
 `401`, discovery/account → `200`; при исключении LAN-CIDR `/admin` → `403`,
 discovery → `200`; policy `Valid: True`; поды Keycloak/БД не перезапускались.
+
+### 2026-12-18 — Централизованная наблюдаемость (`centralized-observability`)
+
+Пины фичи зафиксированы командами (шаг 1.1 `tasks.md`):
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+helm repo add grafana https://grafana.github.io/helm-charts
+helm repo update
+helm search repo prometheus-community/kube-prometheus-stack --versions | head -3   # 96.8.1 / app v0.96.0
+helm search repo open-telemetry/opentelemetry-operator --versions | head -3      # 0.132.0 / app 0.165.0
+helm search repo grafana/loki --versions | head -3                              # 7.7.0 / app 3.6.20
+helm search repo grafana/tempo --versions | head -3                             # 1.24.4 / app 2.9.0 (deprecated: true)
+helm show chart prometheus-community/kube-prometheus-stack --version 96.8.1 | rg kubeVersion   # >=1.25.0-0
+```
+
+Вердикт: выбраны последние стабильные версии чартов (pre-release не берутся),
+совместимые с Kubernetes 1.36.x: **kube-prometheus-stack 96.8.1**,
+**opentelemetry-operator 0.132.0**, **loki 7.7.0**, **tempo 1.24.4**.
+Чарт `grafana/tempo` помечен upstream как `deprecated: true` (миграция в
+`grafana-community/helm-charts`), но остаётся последним стабильным в
+закреплённом design.md репозитории `grafana`; версия `tempo 2.9.0`
+используется. Образы — с дайджестами в `images/common/images.list` (шаг 1.5),
+чарты — в офлайн-наборе (`images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`).
+`latest` не используется.
+
+Проверено в кластере 18.12.2026: установлены именно эти пины — релизы
+`monitoring` (kube-prometheus-stack 96.8.1: Prometheus
+`quay.io/prometheus/prometheus:v3.17.0-distroless`,
+Alertmanager `v0.35.1-distroless`, Grafana `13.4.0-distroless`, node-exporter
+`v1.13.1-distroless`, kube-state-metrics `v2.21.0`, operator `v0.96.0`),
+`loki` (7.7.0, `grafana/loki:3.6.20`), `tempo` (1.24.4,
+`grafana/tempo:2.9.0`), `opentelemetry-operator` (0.132.0,
+оператор `0.165.0`, коллекторы contrib `0.165.0`). Все 15 образов
+скопированы в приватный registry `192.168.88.210:5000` с теми же дайджестами.
+Проверки: Prometheus `/-/ready` → `Prometheus Server is Ready.`, в `up` есть
+job'ы `node-exporter`, `kube-state-metrics`, `metrics-server`, `otel-agent`,
+`otel-gateway`; Loki `/ready` → `ready`, логи
+`{namespace="monitoring",container="prometheus"}` в Loki есть; Tempo `/ready` →
+`ready`, тестовый трейс → `200`; Grafana `https://grafana.homelab.lan/login`
+(LB-IP `.212`, сертификат `homelab-ca`) → `200`, datasources
+`prometheus`/`loki`/`tempo` — `status: OK`; тестовый `PrometheusRule` доходит
+до Alertmanager; плавающих тегов (`:latest`) в `k8s/monitoring/` и
+`images/common/images.list` нет.
 
 ## 5. Как проверить самому
 

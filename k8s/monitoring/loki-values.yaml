@@ -1,0 +1,138 @@
+# Loki — централизованные логи (single-binary, filesystem storage).
+#
+# Чарт: grafana/loki 7.7.0 (app 3.6.20), релиз `loki` в namespace `monitoring`.
+# Пины — docs/versions.md (18.12.2026).
+#
+# Установка (идемпотентно):
+#   helm repo add grafana https://grafana.github.io/helm-charts
+#   helm repo update
+#   helm upgrade --install loki grafana/loki --version 7.7.0 \
+#     --namespace monitoring -f k8s/monitoring/loki-values.yaml
+#
+# В закрытом контуре:
+#   helm upgrade --install loki /opt/offline/charts/loki-7.7.0.tgz \
+#     --version 7.7.0 --namespace monitoring -f k8s/monitoring/loki-values.yaml
+#
+# Почему так (design.md, решение 4):
+#   * deploymentMode SingleBinary, 1 реплика, auth_enabled false — минимум
+#     подов и образов для лаборатории, без object storage;
+#   * PVC 10Gi topolvm-thin-retain на nuc2 (persistence.whenDeleted=Retain —
+#     PVC переживает helm uninstall, PV остаётся);
+#   * retention 168h (7 дней) через compactor (retention_enabled: true,
+#     delete_request_store: filesystem);
+#   * лимиты ingestion_rate_mb 10 / burst 20 / max_streams_per_user 5000
+#     защищают от crash-loop источников;
+#   * gateway, canary, кэши (chunksCache/resultsCache), minio, rollout-operator
+#     и self-monitoring отключены — лишние образы и поды не нужны;
+#   * OTLP-приём: /otlp/v1/logs; в otlp_config индексируются только labels
+#     namespace/pod/container/node (их проставляет transform-процессор
+#     otel-gateway из k8s.* resource attributes), остальное — structured
+#     metadata; это даёт запросы вида {namespace="monitoring",container="prometheus"}.
+
+deploymentMode: SingleBinary
+fullnameOverride: loki
+
+loki:
+  auth_enabled: false
+
+  # Образ: тег = appVersion чарта (3.6.20); дайджест — в images/common/images.list.
+  image:
+    tag: 3.6.20
+
+  commonConfig:
+    path_prefix: /var/loki
+    replication_factor: 1
+
+  storage:
+    type: filesystem
+    filesystem:
+      chunks_directory: /var/loki/chunks
+      rules_directory: /var/loki/rules
+
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+
+  limits_config:
+    retention_period: 168h
+    ingestion_rate_mb: 10
+    ingestion_burst_size_mb: 20
+    max_streams_per_user: 5000
+    reject_old_samples: true
+    reject_old_samples_max_age: 168h
+    # OTLP-логи: labels только namespace/pod/container/node (exact names),
+    # остальные resource/scope/log attributes — structured metadata.
+    otlp_config:
+      resource_attributes:
+        ignore_defaults: true
+        attributes_config:
+          - action: index_label
+            attributes:
+              - namespace
+              - pod
+              - container
+              - node
+
+  compactor:
+    working_directory: /var/loki/compactor
+    compaction_interval: 10m
+    retention_enabled: true
+    retention_delete_delay: 2h
+    retention_delete_worker_count: 150
+    delete_request_store: filesystem
+
+singleBinary:
+  replicas: 1
+  nodeSelector:
+    kubernetes.io/hostname: nuc2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+  persistence:
+    enabled: true
+    storageClass: topolvm-thin-retain
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+    whenDeleted: Retain
+    whenScaled: Retain
+  service:
+    type: ClusterIP
+
+# В режиме SingleBinary отдельные targets не разворачиваются.
+write:
+  replicas: 0
+read:
+  replicas: 0
+backend:
+  replicas: 0
+
+# Отключаем необязательные компоненты (меньше образов и подов).
+gateway:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+minio:
+  enabled: false
+rollout_operator:
+  enabled: false
+monitoring:
+  selfMonitoring:
+    enabled: false
+    grafanaAgent:
+      installOperator: false
+  serviceMonitor:
+    enabled: false

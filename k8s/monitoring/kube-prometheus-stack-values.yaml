@@ -1,0 +1,165 @@
+# kube-prometheus-stack — метрики, алерты, дашборды и Grafana.
+#
+# Чарт: prometheus-community/kube-prometheus-stack 96.8.1 (app v0.96.0;
+# kubeVersion >=1.25.0-0 — совместим с кластером v1.36.x), релиз `monitoring`
+# в namespace `monitoring`. Пины — docs/versions.md (18.12.2026).
+#
+# Установка (идемпотентно):
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm repo update
+#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+#     --version 96.8.1 --namespace monitoring \
+#     -f k8s/monitoring/kube-prometheus-stack-values.yaml
+#
+# В закрытом контуре — локальный tgz без repo add:
+#   helm upgrade --install monitoring \
+#     /opt/offline/charts/kube-prometheus-stack-96.8.1.tgz \
+#     --version 96.8.1 --namespace monitoring \
+#     -f k8s/monitoring/kube-prometheus-stack-values.yaml
+#
+# Почему так (design.md, «Целевая среда» и «Хранилище»):
+#   * Prometheus: PVC 15Gi topolvm-thin-retain на nuc1, retention 15d и жёсткий
+#     предел 12GiB (не дать забить тонкий пул), scrapeInterval 30s,
+#     enableRemoteWriteReceiver — приём метрик от OTel Collector через
+#     remote_write; requests 500m/1Gi (фактический RSS ~712MiB при 107k серий);
+#   * Alertmanager: PVC 1Gi на nuc1, requests 50m/128Mi;
+#   * Grafana: PVC 1Gi на nuc2, существующий Secret grafana-admin (создаётся
+#     вручную, в git только placeholder), datasources Loki/Tempo добавляются
+#     декларативно (Prometheus и Alertmanager создаёт сам чарт); ingress
+#     выключен — LAN-вход через Cilium Gateway (grafana-gateway.yaml);
+#   * PVC распределены по разным нодам (Prometheus/Alertmanager — nuc1,
+#     Loki/Grafana — nuc2, Tempo — nuc3): потеря одной ноды не уносит все три
+#     сигнала; на nuc3 из stateful-компонентов только Tempo (limit 512Mi);
+#   * node-exporter остаётся DaemonSet'ом на всех нодах; kube-state-metrics и
+#     prometheus-operator без PVC; prometheus-adapter и ingress-nginx не нужны
+#     (HPA работает через metrics-server, ingress-контроллера нет);
+#   * Prometheus/Alertmanager/PrometheusRule/ServiceMonitor выбираются по
+#     метке release=monitoring (дефолт чарта) — ServiceMonitor'ы из
+#     k8s/monitoring/ и metrics-server должны иметь эту метку.
+
+# Grafana обязателен; полное имя релиза оставляем дефолтным (Prometheus CR и
+# headless-сервисы prometheus-operated/alertmanager-operated создаёт оператор).
+grafana:
+  enabled: true
+  fullnameOverride: grafana
+
+  # Учётные данные администратора — из Secret, созданного вручную
+  # (kubectl -n monitoring create secret generic grafana-admin ...).
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+
+  # Персистентность Grafana (БД, дашборды): 1Gi на nuc2.
+  persistence:
+    enabled: true
+    type: sts
+    storageClassName: topolvm-thin-retain
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+
+  nodeSelector:
+    kubernetes.io/hostname: nuc2
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+  # Ingress не используем: вход из LAN — Cilium Gateway grafana-gateway
+  # (k8s/monitoring/grafana-gateway.yaml, LB-IP 192.168.88.212).
+  ingress:
+    enabled: false
+
+  # Datasources Loki и Tempo (Prometheus и Alertmanager создаёт чарт сам).
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      access: proxy
+      url: http://loki.monitoring.svc.cluster.local:3100
+      editable: false
+    - name: Tempo
+      type: tempo
+      uid: tempo
+      access: proxy
+      url: http://tempo.monitoring.svc.cluster.local:3200
+      editable: false
+
+  # Штатные дашборды kube-prometheus-stack и sidecar'ы остаются включены
+  # (дефолт чарта); плавающих тегов в values нет — образы фиксирует
+  # images/common/images.list дайджестами.
+
+# Prometheus: 15Gi на nuc1, retention 15d/12GiB, приём remote_write.
+prometheus:
+  prometheusSpec:
+    replicas: 1
+    retention: 15d
+    retentionSize: 12GiB
+    scrapeInterval: 30s
+    enableRemoteWriteReceiver: true
+    nodeSelector:
+      kubernetes.io/hostname: nuc1
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: topolvm-thin-retain
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 15Gi
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+
+# Alertmanager: 1Gi на nuc1.
+alertmanager:
+  alertmanagerSpec:
+    replicas: 1
+    nodeSelector:
+      kubernetes.io/hostname: nuc1
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: topolvm-thin-retain
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 1Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+
+# prometheus-operator: без PVC.
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+
+# node-exporter: DaemonSet на всех нодах.
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 30m
+      memory: 64Mi
+
+# kube-state-metrics: без PVC.
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+# Необязательные компоненты выключены.
+windowsMonitoring:
+  enabled: false
+prometheus-adapter:
+  enabled: false
+ingress-nginx:
+  enabled: false

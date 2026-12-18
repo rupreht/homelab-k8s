@@ -66,9 +66,12 @@ apiService:
 tls:
   type: metrics-server
 
-# Prometheus ServiceMonitor появится вместе с kube-prometheus-stack
-# (k8s/monitoring). Тогда включить оба флага.
+# ServiceMonitor для Prometheus (kube-prometheus-stack в k8s/monitoring):
+# чарт 3.14.0 рендерит ServiceMonitor в kube-system с меткой release=monitoring
+# (Prometheus выбирает ServiceMonitor'ы по этой метке).
 metrics:
-  enabled: false
+  enabled: true
 serviceMonitor:
-  enabled: false
+  enabled: true
+  additionalLabels:
+    release: monitoring

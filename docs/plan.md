@@ -47,6 +47,14 @@
 > работает. Апгрейд — по [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md); полная
 > таблица версий и матрица совместимости — [`versions.md`](versions.md).
 >
+> **Наблюдаемость (18.12.2026):** развёрнут централизованный контур
+> (OpenTelemetry + Grafana-стек: kube-prometheus-stack, Loki, Tempo, OTel
+> Collector) в namespace `monitoring`; Grafana — `https://grafana.homelab.lan`
+> на LB-IP `192.168.88.212` (только LAN). Дублирующий стек Lens (`lens-metrics`,
+> Prometheus 20Gi на `nuc2`) удалён перед установкой. Runbook —
+> [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), change
+> `centralized-observability`.
+>
 > **Доступ разработчиков (15.12.2026):** кластер аутентифицирует разработчиков
 > по OIDC-токену IdP лаборатории (`https://sso.homelab.lan`, realm `homelab`,
 > клиент `kubernetes` — public + PKCE); RBAC — только по группам IdP
@@ -75,7 +83,8 @@
 | Публичный вход (public-gateway) | cert-manager v1.21.3 (ns `cert-manager`, `crds.enabled=true`); Cilium Gateway `public-gateway` (ns `public-gateway`, LB-IP `192.168.88.220`, `bgp: advertise`, listener HTTPS/443 `sso.homelab.rupreht.ru`); HTTPRoute `keycloak-public` → `keycloak-http:80` + ReferenceGrant `keycloak-http-public-gateway` (ns `keycloak`); TLS Let's Encrypt prod (DNS-01 Cloudflare, автопродление); MikroTik dst-nat WAN:443 → `.220:443` — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md) |
 | Публичный Kubernetes API (`kube.homelab.rupreht.ru:6443`) | MikroTik dst-nat `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip) + forward accept (`mikrotik/kube-api-public-ingress.rsc`); `apiServer.certSANs` в `kube-system/kubeadm-config` + перевыпуск сертификата apiserver на всех трёх нодах (`kubeadm init phase certs apiserver`, SAN `DNS:kube.homelab.rupreht.ru`); DNS A-запись Cloudflare → WAN-IP (DNS only); аутентификация/аудит без изменений — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
-| ingress-nginx, kube-prometheus-stack | не установлены |
+| Наблюдаемость (Observability) | `monitoring`: `kube-prometheus-stack` 96.8.1 / app v0.96.0 (Prometheus v3.17.0 — PVC 15Gi/15d/12GiB на `nuc1`, Alertmanager v0.35.1 — 1Gi `nuc1`, Grafana 13.4.0 — 1Gi `nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 1.24.4 / 2.9.0 (single-binary, 10Gi `nuc3`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318); Grafana — `https://grafana.homelab.lan` на LB-IP `.212` (Cilium Gateway `grafana-gateway`, TLS `homelab-ca`, только LAN); metrics-server подключён ServiceMonitor'ом; дублирующий `lens-metrics` удалён — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) |
+| ingress-nginx | не установлен |
 
 ## Ключевые решения
 
@@ -95,7 +104,7 @@
 | CSI | TopoLVM 0.43.0 (Storage на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
 | LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
-| Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; kube-prometheus-stack + Hubble |
+| Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; kube-prometheus-stack 96.8.1 (метрики/алерты/Grafana), Loki 7.7.0 (логи), Tempo 1.24.4 (трейсы), OpenTelemetry Collector (OTLP 4317/4318, filelog); Grafana — LAN `https://grafana.homelab.lan` (LB-IP `.212`), WAN не публикуется — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) |
 | Доступ разработчиков | OIDC-вход через IdP Keycloak (`https://sso.homelab.lan`, realm `homelab`), аудит API-сервера `Metadata`, RBAC по группам IdP, тенант — `k8s/access/tenant.sh` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 
 ## IP-план
@@ -112,6 +121,7 @@
 | LB-пул Cilium | `192.168.88.200–240` |
 | IdP Keycloak (`sso.homelab.lan`) | `192.168.88.211` (Service LB `keycloak-http`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static.rsc`) |
 | Public Gateway (`sso.homelab.rupreht.ru`) | `192.168.88.220` (Cilium Gateway `public-gateway`, `bgp: advertise`, исключён из DHCP; dst-nat WAN:443 → `.220:443` только через MikroTik — `mikrotik/public-ingress.rsc`) |
+| Grafana (`grafana.homelab.lan`) | `192.168.88.212` (Cilium Gateway `grafana-gateway`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static-grafana.rsc`; только LAN, в WAN не публикуется) |
 | Публичный Kubernetes API (`kube.homelab.rupreht.ru`) | WAN-IP `92.54.127.201`, TCP/6443 (dst-nat WAN:6443 → VIP `192.168.88.2:6443` — `mikrotik/kube-api-public-ingress.rsc`); A-запись Cloudflare (DNS only); новых LB-IP нет |
 | Динамический DHCP | `192.168.88.100–199` |
 
@@ -307,7 +317,11 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
   `nuc-vg/topolvm_thinpool`; в закрытом контуре чарт —
   `/opt/offline/charts/topolvm-17.4.0.tgz`), Metrics Server (метрики для HPA и
   `kubectl top`; Helm chart 3.14.0 — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md)),
-  kube-prometheus-stack, Hubble.
+  наблюдаемость: `kube-prometheus-stack` 96.8.1 + Loki 7.7.0 + Tempo 1.24.4 +
+  OpenTelemetry Operator 0.132.0/Collector в `monitoring` (Grafana — LAN
+  `https://grafana.homelab.lan`, LB-IP `.212`; чарты в офлайн-наборе:
+  `/opt/offline/charts/{kube-prometheus-stack-96.8.1,opentelemetry-operator-0.132.0,loki-7.7.0,tempo-1.24.4}.tgz`
+  — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md)), Hubble.
 
 ### Фаза 8 — Приёмка
 
@@ -324,7 +338,7 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
 homelab/
 ├── docs/                  # этот план, топология, runbook, процесс SDD (docs/sdd.md)
 ├── openspec/              # OpenSpec: config.yaml, specs/<capability> (канон), changes/<name> (планы)
-├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp, dns-static (+ README)
+├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp, dns-static, dns-static-grafana (+ README)
 ├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
 ├── images/                # сборка образов ноды:
 │   ├── cloud/             #   Packer + cloud-образ Debian → образ диска для облака/VM
@@ -342,6 +356,6 @@ homelab/
 │   ├── keycloak/          # IdP Keycloak: values, realm, db-cluster (CNPG), TLS от homelab-ca
 │   ├── databases/         # оператор БД CloudNativePG (Helm values + README)
 │   ├── access/            # OIDC-аутентификация, аудит, RBAC/тенанты, шаблон kubeconfig
-│   └── monitoring/        # kube-prometheus-stack, hubble (план)
+│   └── monitoring/        # kube-prometheus-stack, Loki, Tempo, OTel Collector, Grafana Gateway (LAN .212)
 └── apps/                  # пример приложения для приёмки
 ```

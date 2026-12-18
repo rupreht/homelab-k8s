@@ -1,0 +1,130 @@
+# Spec Delta
+
+## Purpose
+
+Единый контур наблюдаемости лаборатории: сбор и хранение метрик, логов и
+трейсов кластера и приложений, дашборды и алерты, доступ к ним из LAN без
+публикации в интернет.
+
+## ADDED Requirements
+
+### Requirement: Централизованный сбор метрик
+
+Метрики кластера и приложений SHALL храниться в Prometheus в namespace
+`monitoring` с ограниченным retention (не менее 15 дней): метрики Kubernetes и
+компонентов собираются через ServiceMonitor/PodMonitor, а метрики приложений
+принимаются по OTLP через OpenTelemetry Collector и записываются в Prometheus
+через `remote_write`.
+
+#### Scenario: Метрики кластера собраны
+- **WHEN** выполняют `kubectl -n monitoring port-forward svc/prometheus-operated 9090:9090` и затем `curl -s 'localhost:9090/api/v1/query?query=up' | jq -r '.data.result[].metric.job' | sort -u`
+- **THEN** в списке есть задачи `node-exporter`, `kube-state-metrics` и метрики
+  OpenTelemetry Collector, а `curl -s localhost:9090/-/ready` возвращает
+  `Prometheus Server is Ready.`
+
+#### Scenario: OTLP-метрика приложения доходит до Prometheus
+- **WHEN** приложение или тестовый job из README отправляет метрику на OTLP-эндпоинт
+  Collector'а `otel-gateway.monitoring.svc:4317` и выполняют `curl -s 'localhost:9090/api/v1/query?query=<имя_метрики>'`
+- **THEN** запрос возвращает непустой результат `status: success` в течение 60 с
+
+#### Scenario: Метрики переживают перезапуск пода
+- **WHEN** удаляют под Prometheus (`kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus`) и дожидаются готовности нового
+- **THEN** ранее записанная метрика по-прежнему доступна через API Prometheus, а PVC остаётся смонтированным
+
+### Requirement: Централизованный сбор логов подов
+
+Логи контейнеров всех namespace SHALL собираться агентом OpenTelemetry
+Collector на каждой ноде и храниться в Loki с сохранением метаданных
+namespace, pod, container и node; логи доступны для поиска в Grafana не менее
+7 дней.
+
+#### Scenario: Логи пода видны в Loki
+- **WHEN** в namespace `monitoring` перезапускается под Prometheus и выполняют запрос к Loki `curl -sG 'http://localhost:3100/loki/api/v1/query_range' --data-urlencode 'query={namespace="monitoring",container="prometheus"}' --data-urlencode 'limit=5'`
+- **THEN** ответ `status: success` содержит записи с метками `namespace`,
+  `pod`, `container` и `node` за последние минуты
+
+#### Scenario: Сбор логов не требует изменений приложения
+- **WHEN** в кластере запускается обычный под, пишущий строки в stdout
+- **THEN** его строки появляются в Loki с меткой его namespace в течение 60 с без
+  настройки приложения
+
+### Requirement: Централизованный приём трейсов
+
+Сервисы SHALL иметь возможность отправлять OTLP-трейсы на внутренний эндпоинт
+OpenTelemetry Collector (`otel-gateway.monitoring.svc:4317` gRPC и `:4318` HTTP);
+трейсы сохраняются в Tempo не менее 7 дней и доступны для просмотра в Grafana.
+
+#### Scenario: Тестовый трейс найден в Tempo
+- **WHEN** тестовый job из README отправляет трейс через OTLP-эндпоинт Collector'а и известен его `trace_id`
+- **THEN** `curl -s -o /dev/null -w '%{http_code}' localhost:3200/api/traces/<trace_id>` возвращает `200`, а API Tempo отдаёт спаны этого трейса
+
+#### Scenario: OTLP-эндпоинт доступен только внутри кластера
+- **WHEN** проверяют тип Service приёмника OTLP в namespace `monitoring` (`kubectl -n monitoring get svc otel-gateway`)
+- **THEN** тип `ClusterIP`, а снаружи кластера порты `4317`/`4318` не опубликованы
+
+### Requirement: Grafana с datasources и доступом из LAN
+
+Grafana SHALL быть доступна из LAN по адресу `https://grafana.homelab.lan` на
+LB-IP `192.168.88.212` с сертификатом `homelab-ca` и требовать аутентификацию;
+datasources Prometheus, Loki и Tempo SHALL быть настроены декларативно и
+здоровы, а в WAN Grafana не публикуется.
+
+#### Scenario: Вход в Grafana из LAN
+- **WHEN** из LAN выполняют `curl -sk -o /dev/null -w '%{http_code}' --resolve grafana.homelab.lan:443:192.168.88.212 https://grafana.homelab.lan/login`
+- **THEN** возвращается `200`, а `getent hosts grafana.homelab.lan` на ноде
+  указывает на `192.168.88.212`; сертификат подписан `homelab-ca`
+
+#### Scenario: Datasources настроены и здоровы
+- **WHEN** с учётными данными администратора из Secret выполняют `curl -sk -u admin:<пароль> https://grafana.homelab.lan/api/datasources`
+- **THEN** в ответе есть datasources типов `prometheus`, `loki`, `tempo`, и
+  проверка `.../api/datasources/uid/<uid>/health` возвращает `status: OK`
+
+#### Scenario: Grafana недоступна из WAN
+- **WHEN** проверяют правила MikroTik (`/ip/firewall/nat/print`) и обращаются к
+  `192.168.88.212:443` с внешнего адреса
+- **THEN** dst-nat на `.212` отсутствует, соединение из WAN не устанавливается
+
+### Requirement: Алерты и их маршрутизация в Alertmanager
+
+Prometheus SHALL загружать правила алертов из `PrometheusRule`, а Alertmanager
+SHALL принимать сработавшие алерты и быть готовым к маршрутизации; стандартные
+правила kube-prometheus-stack для нод и control-plane активны.
+
+#### Scenario: Правила алертов загружены
+- **WHEN** выполняют `curl -s localhost:9090/api/v1/rules | jq -r '.status'`
+- **THEN** ответ `success`, а в `.data.groups[].name` есть группы правил
+  `kubernetes-system`/`node` (или иные группы kube-prometheus-stack)
+
+#### Scenario: Тестовый алерт доходит до Alertmanager
+- **WHEN** применяют тестовое правило из README, гарантированно переводящее алерт
+  в `firing`, и запрашивают `curl -s localhost:9093/api/v2/alerts`
+- **THEN** в списке есть алерт с ожидаемым `alertname` и меткой `namespace`,
+  после проверки тестовое правило удаляют
+
+### Requirement: Учётные данные Grafana не хранятся в git
+
+Пароль администратора Grafana и любые ключи SHALL храниться только в Kubernetes
+Secret, создаваемом оператором вручную; в репозитории допускаются только
+placeholders и инструкция по созданию секрета.
+
+#### Scenario: Секрет создаётся по инструкции, в git его нет
+- **WHEN** оператор выполняет команду из README и проверяют `kubectl -n monitoring get secret grafana-admin` и `git grep -n 'grafana-admin.*=' -- k8s/monitoring`
+- **THEN** Secret существует, а в репозитории нет реального пароля (только
+  placeholder/команда)
+
+### Requirement: Поставка в закрытом контуре и пины версий
+
+Все компоненты наблюдаемости SHALL иметь пины версий (Helm-чарт + `--version`,
+образ + digest) без `latest` и путь поставки без интернета: чарты в офлайн-наборе
+(`images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`), образы в
+`images/common/images.list`, пины в `docs/versions.md`.
+
+#### Scenario: Плавающих тегов нет
+- **WHEN** выполняют `rg -n ':(latest)\\b|image:.*:latest' k8s/monitoring images/common/images.list`
+- **THEN** совпадений нет, а `docs/versions.md` содержит строки всех чартов и
+  образов компонента с источником пина
+
+#### Scenario: Чарты доступны офлайн
+- **WHEN** проверяют список чартов в `images/onprem/build.sh` и `images/cloud/scripts/05-assets.sh`
+- **THEN** в них присутствуют tgz-файлы kube-prometheus-stack, opentelemetry-operator,
+  loki и tempo с закреплёнными версиями

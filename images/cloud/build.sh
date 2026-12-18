@@ -373,6 +373,12 @@ fetch_chart "https://github.com/topolvm/topolvm/releases/download/topolvm-chart-
 # IdP Keycloak (чарт + app — docs/versions.md, не latest).
 fetch_chart "https://github.com/cloudnative-pg/charts/releases/download/cloudnative-pg-v0.30.0/cloudnative-pg-0.30.0.tgz"
 fetch_chart "https://github.com/codecentric/helm-charts/releases/download/keycloakx-7.4.0/keycloakx-7.4.0.tgz"
+# Фича централизованной наблюдаемости (openspec/changes/centralized-observability):
+# kube-prometheus-stack, OTel Operator, Loki и Tempo (чарт + app — docs/versions.md).
+fetch_chart "https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-96.8.1/kube-prometheus-stack-96.8.1.tgz"
+fetch_chart "https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-operator-0.132.0/opentelemetry-operator-0.132.0.tgz"
+fetch_chart "https://github.com/grafana/helm-charts/releases/download/helm-loki-7.7.0/loki-7.7.0.tgz"
+fetch_chart "https://github.com/grafana/helm-charts/releases/download/tempo-1.24.4/tempo-1.24.4.tgz"
 
 # --- 4. Образы контейнеров (amd64) --------------------------------------
 # Имя тарбола — санитизированная ссылка; scripts/04-images.sh считает его так же.

@@ -107,6 +107,13 @@ CHART_KEYCLOAKX="https://github.com/codecentric/helm-charts/releases/download/ke
 # TLS Let's Encrypt (DNS-01 через Cloudflare) для публичного входа
 # (openspec/changes/public-gateway-keycloak). Версия — из docs/versions.md.
 CHART_CERT_MANAGER="https://charts.jetstack.io/charts/cert-manager-v1.21.3.tgz"
+# Фича централизованной наблюдаемости (openspec/changes/centralized-observability):
+# метрики/алерты/Grafana, OTel Operator, логи Loki и трейсы Tempo. Версии — из
+# docs/versions.md (чарт + app), не latest.
+CHART_KUBE_PROMETHEUS_STACK="https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-96.8.1/kube-prometheus-stack-96.8.1.tgz"
+CHART_OTEL_OPERATOR="https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-operator-0.132.0/opentelemetry-operator-0.132.0.tgz"
+CHART_LOKI="https://github.com/grafana/helm-charts/releases/download/helm-loki-7.7.0/loki-7.7.0.tgz"
+CHART_TEMPO="https://github.com/grafana/helm-charts/releases/download/tempo-1.24.4/tempo-1.24.4.tgz"
 
 # Gateway API CRD для Cilium Gateway API (k8s/gateway-api, k8s/cilium).
 # Cilium 1.20.5 поддерживает Gateway API v1.6.3 — версию не поднимать без
@@ -244,7 +251,7 @@ else
   [ -f "${ASSETS}/helm/${HELM_TGZ}" ] || \
     curl -fL -o "${ASSETS}/helm/${HELM_TGZ}" "https://get.helm.sh/${HELM_TGZ}"
 
-  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager"
+  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager/observability"
   [ -f "${ASSETS}/charts/cilium-1.20.5.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/cilium-1.20.5.tgz" "${CHART_CILIUM}"
   [ -f "${ASSETS}/charts/topolvm-17.4.0.tgz" ] || \
@@ -255,6 +262,14 @@ else
     curl -fL -o "${ASSETS}/charts/keycloakx-7.4.0.tgz" "${CHART_KEYCLOAKX}"
   [ -f "${ASSETS}/charts/cert-manager-v1.21.3.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/cert-manager-v1.21.3.tgz" "${CHART_CERT_MANAGER}"
+  [ -f "${ASSETS}/charts/kube-prometheus-stack-96.8.1.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/kube-prometheus-stack-96.8.1.tgz" "${CHART_KUBE_PROMETHEUS_STACK}"
+  [ -f "${ASSETS}/charts/opentelemetry-operator-0.132.0.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/opentelemetry-operator-0.132.0.tgz" "${CHART_OTEL_OPERATOR}"
+  [ -f "${ASSETS}/charts/loki-7.7.0.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/loki-7.7.0.tgz" "${CHART_LOKI}"
+  [ -f "${ASSETS}/charts/tempo-1.24.4.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/tempo-1.24.4.tgz" "${CHART_TEMPO}"
 
   say "Gateway API CRD v${GATEWAY_API_VERSION} (${GWAPI_FILE})"
   [ -f "${ASSETS}/gateway-api/${GWAPI_FILE}" ] || \

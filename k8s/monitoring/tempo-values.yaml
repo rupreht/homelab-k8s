@@ -1,0 +1,69 @@
+# Tempo — централизованные трейсы (single-binary, local storage).
+#
+# Чарт: grafana/tempo 1.24.4 (app 2.9.0), релиз `tempo` в namespace
+# `monitoring`. Пины — docs/versions.md (18.12.2026). Чарт помечен upstream
+# `deprecated: true` (миграция в grafana-community/helm-charts), но остаётся
+# последним стабильным в закреплённом design.md репозитории grafana.
+#
+# Установка (идемпотентно):
+#   helm repo add grafana https://grafana.github.io/helm-charts
+#   helm repo update
+#   helm upgrade --install tempo grafana/tempo --version 1.24.4 \
+#     --namespace monitoring -f k8s/monitoring/tempo-values.yaml
+#
+# В закрытом контуре:
+#   helm upgrade --install tempo /opt/offline/charts/tempo-1.24.4.tgz \
+#     --version 1.24.4 --namespace monitoring -f k8s/monitoring/tempo-values.yaml
+#
+# Почему так (design.md, решения 3–4):
+#   * single-binary, storage.trace.backend local + PVC 10Gi
+#     topolvm-thin-retain на nuc3 (самый лёгкий stateful-компонент: на nuc3
+#     свободно ~1.8GiB RAM, Prometheus/Loki/Grafana туда не помещаем);
+#   * retention 168h (7 дней) через compactor.block_retention;
+#   * memBallastSizeMbs 0 — дефолтный балласт 1024MiB не влезает в limit
+#     512Mi и привёл бы к OOM на nuc3; reporting выключен;
+#   * metrics-generator, tempo-query, memcached не разворачиваются (дефолт
+#     чарта), gateway отсутствует в этом чарте;
+#   * приём OTLP от otel-gateway: Service tempo.monitoring.svc:4317 (gRPC),
+#     query API :3200; наружу не публикуется (ClusterIP).
+
+fullnameOverride: tempo
+
+tempo:
+  retention: 168h
+  memBallastSizeMbs: 0
+  reportingEnabled: false
+  storage:
+    trace:
+      backend: local
+      local:
+        path: /var/tempo/traces
+      wal:
+        path: /var/tempo/wal
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  metricsGenerator:
+    enabled: false
+
+persistence:
+  enabled: true
+  storageClassName: topolvm-thin-retain
+  accessModes:
+    - ReadWriteOnce
+  size: 10Gi
+
+nodeSelector:
+  kubernetes.io/hostname: nuc3
+
+service:
+  type: ClusterIP
+
+serviceMonitor:
+  enabled: false
+
+tempoQuery:
+  enabled: false

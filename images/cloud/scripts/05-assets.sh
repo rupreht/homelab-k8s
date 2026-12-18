@@ -18,7 +18,7 @@ export DEBIAN_FRONTEND=noninteractive
 HTTP_BASE="${HTTP_BASE:-http://10.0.2.2:8321}"
 DEST="/opt/offline"
 HELM_TGZ="helm-v3.22.1-linux-amd64.tar.gz"
-CHARTS="cilium-1.20.5.tgz topolvm-17.4.0.tgz"
+CHARTS="cilium-1.20.5.tgz topolvm-17.4.0.tgz kube-prometheus-stack-96.8.1.tgz opentelemetry-operator-0.132.0.tgz loki-7.7.0.tgz tempo-1.24.4.tgz"
 
 echo "==> [05] helm из локального HTTP-сервера сборщика"
 tmpdir="$(mktemp -d)"
@@ -45,6 +45,10 @@ cat > "${DEST}/README.md" <<'EOF'
 |---|---|
 | `charts/cilium-1.20.5.tgz` | чарт Cilium 1.20.5 (Фаза 3) |
 | `charts/topolvm-17.4.0.tgz` | чарт TopoLVM 17.4.0 / app 0.43.0 (Фаза 7) |
+| `charts/kube-prometheus-stack-96.8.1.tgz` | чарт kube-prometheus-stack 96.8.1 / app v0.96.0 (observability) |
+| `charts/opentelemetry-operator-0.132.0.tgz` | чарт OpenTelemetry Operator 0.132.0 / app 0.165.0 (observability) |
+| `charts/loki-7.7.0.tgz` | чарт Loki 7.7.0 / app 3.6.20 (observability) |
+| `charts/tempo-1.24.4.tgz` | чарт Tempo 1.24.4 / app 2.9.0 (observability) |
 | `README.md` | эта памятка |
 
 Helm-бинарник — `/usr/local/bin/helm` (v3.22.1).
