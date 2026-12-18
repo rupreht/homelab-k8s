@@ -116,9 +116,24 @@ storageClasses:
     storageClass:
       fsType: xfs
       reclaimPolicy: Delete
-      # Дефолтным НЕ делаем: класс выбирается в манифесте явно, чтобы не было
-      # скрытых зависимостей (единственный класс — `topolvm-thin`).
+      # Дефолтный класс: выбирается в манифесте без явного storageClassName,
+      # но по возможности указывается явно, чтобы не было скрытых зависимостей.
       isDefaultClass: true
+      # WaitForFirstConsumer обязателен: том создаётся на ноде, куда
+      # планируется под (TopoLVM — локальное хранилище).
+      volumeBindingMode: WaitForFirstConsumer
+      allowVolumeExpansion: true
+      additionalParameters:
+        # Ссылка на device-class из lvmd.deviceClasses
+        topolvm.io/device-class: lvm-thin
+
+  # Тот же thin-pool, но с reclaimPolicy: Retain — для данных, которые нельзя
+  # потерять при удалении PVC (PV и LV остаются, удалять их нужно вручную).
+  - name: topolvm-thin-retain
+    storageClass:
+      fsType: xfs
+      reclaimPolicy: Retain
+      isDefaultClass: false
       # WaitForFirstConsumer обязателен: том создаётся на ноде, куда
       # планируется под (TopoLVM — локальное хранилище).
       volumeBindingMode: WaitForFirstConsumer
