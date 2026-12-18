@@ -8,7 +8,7 @@
 # Предусловия:
 #   * кластер поднят (kubeadm init/join), Cilium установлен с bgpControlPlane
 #     и LB IPAM (k8s/cilium/README.md);
-#   * TopoLVM установлен: PVC использует StorageClass topolvm-thin
+#   * TopoLVM установлен: PVC использует StorageClass topolvm-thin-retain
 #     (k8s/storage/topolvm/README.md). Порядок важен: registry ставится после
 #     TopoLVM, иначе PVC останется Pending.
 #   * образ docker.io/library/registry:2.8.3 уже в containerd (см. images.list),
@@ -30,7 +30,8 @@ metadata:
     app.kubernetes.io/part-of: homelab
 ---
 # Данные registry. ReadWriteOnce + одно реплика: registry не умеет шардить
-# файловое хранилище между подами.
+# файловое хранилище между подами. StorageClass topolvm-thin-retain:
+# reclaimPolicy Retain — образы переживают удаление PVC.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -42,7 +43,7 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: topolvm-thin
+  storageClassName: topolvm-thin-retain
   resources:
     requests:
       storage: 20Gi
@@ -70,6 +71,11 @@ spec:
         app.kubernetes.io/name: registry
         app.kubernetes.io/part-of: homelab
     spec:
+      # Жёсткая привязка к nuc3: том RWO локальный (TopoLVM), поэтому под
+      # должен всегда подниматься на той же ноде, что и LV. Привязка по
+      # hostname, а не по произвольной метке — на нодах нет доп. лейблов.
+      nodeSelector:
+        kubernetes.io/hostname: nuc3
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
