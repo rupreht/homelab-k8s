@@ -12,7 +12,7 @@ Bootstrap кластера от реестра **не зависит**: обра
 
 | Файл | Назначение |
 |---|---|
-| `registry.yaml` | Namespace `registry`, PVC (StorageClass `topolvm-thin`), Deployment и Service `LoadBalancer` с LB-IP `192.168.88.210` |
+| `registry.yaml` | Namespace `registry`, PVC (StorageClass `topolvm-thin-retain`), Deployment (nodeSelector `nuc3`) и Service `LoadBalancer` с LB-IP `192.168.88.210` |
 | `README.md` | этот файл |
 
 ## Схема
@@ -30,7 +30,7 @@ Bootstrap кластера от реестра **не зависит**: обра
                         │
                         ▼
               Pod registry + PVC
-              (topolvm-thin, 20 Gi)
+              (topolvm-thin-retain, 20 Gi)
 ```
 
 ## Предварительные требования
@@ -38,7 +38,7 @@ Bootstrap кластера от реестра **не зависит**: обра
 1. Кластер поднят (kubeadm, все ноды `Ready`) — [`../../docs/plan.md`](../../docs/plan.md), Фаза 2.
 2. Cilium 1.20.5 с `bgpControlPlane.enabled=true` и LB IPAM (пул
    `192.168.88.200–240`) — [`../../k8s/cilium/README.md`](../../k8s/cilium/README.md).
-3. TopoLVM 0.43.0 с StorageClass `topolvm-thin` —
+3. TopoLVM 0.43.0 с StorageClass `topolvm-thin-retain` —
    [`../../k8s/storage/topolvm/README.md`](../../k8s/storage/topolvm/README.md).
 4. На нодах containerd знает про HTTP-реестр: `/etc/containerd/certs.d/192.168.88.210:5000/hosts.toml`
    (запекается образом, [`../../images/cloud/scripts/02-containerd.sh`](../../images/cloud/scripts/02-containerd.sh)).
@@ -118,7 +118,7 @@ spec:
 |---|---|---|
 | LB-IP | `192.168.88.210` | из пула `192.168.88.200–240`, закреплён аннотацией `lbipam.cilium.io/ips` |
 | Порт | `5000` | HTTP без TLS (доверенный LAN) |
-| Хранилище | `topolvm-thin`, 20 Gi | PVC `registry-data`; размер меняется в `registry.yaml` |
+| Хранилище | `topolvm-thin-retain`, 20 Gi | PVC `registry-data` (reclaimPolicy Retain); размер меняется в `registry.yaml` |
 | Удаление образов | `REGISTRY_STORAGE_DELETE_ENABLED=true` | `curl -X DELETE .../manifests/<digest>` + garbage-collect |
 
 ## Диагностика
