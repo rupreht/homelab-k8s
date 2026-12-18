@@ -1,0 +1,313 @@
+# OpenTelemetry Collector'ы: агент сбора логов подов (DaemonSet) и шлюз приёма
+# телеметрии (Deployment) + Service/ServiceMonitor для Prometheus.
+#
+# Предусловия:
+#   * namespace monitoring (namespace.yaml);
+#   * установлен OpenTelemetry Operator (opentelemetry-operator-values.yaml);
+#   * Prometheus с включённым remote-write receiver и Loki/Tempo — в monitoring.
+#
+# Применение:
+#   kubectl apply -f k8s/monitoring/otel-collectors.yaml
+#
+# Почему так (design.md, решение 2):
+#   * otel-agent — DaemonSet на каждой ноде: filelog читает /var/log/pods
+#     (hostPath ro), container-оператор разбирает CRI-формат и достаёт
+#     namespace/pod/container из пути файла, k8sattributes обогащает метаданными
+#     (node и др.), transform кладёт короткие resource-атрибуты
+#     namespace/pod/container/node — именно они индексируются как labels в Loki
+#     (loki-values.yaml, otlp_config.attributes_config). Агент шлёт логи OTLP на
+#     otel-gateway (ClusterIP) — единая точка входа;
+#   * otel-gateway — Deployment, 1 реплика: принимает OTLP gRPC 4317 и HTTP 4318
+#     от приложений и агента; метрики → Prometheus (prometheusremotewrite в
+#     /api/v1/write), логи → Loki OTLP (/otlp/v1/logs), трейсы → Tempo OTLP
+#     :4317;
+#   * Service otel-gateway (ClusterIP) с портами 4317/4318/8888: оператор
+#     создаёт сервис <имя>-collector, а контракт имени otel-gateway фиксируем
+#     сами; ServiceMonitor otel-gateway/otel-agent (метка release=monitoring —
+#     её выбирает Prometheus kube-prometheus-stack) даёт job'ы OTel Collector;
+#   * образы закреплены дайджестами (contrib 0.165.0 — нужен
+#     prometheusremotewrite exporter, которого нет в k8s-дистрибутиве);
+#   * метрики самого Collector'а отдаются через service::telemetry::metrics
+#     readers (pull prometheus :8888) — синтаксис collector v0.165.
+
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: otel-agent
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  mode: daemonset
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+  imagePullPolicy: IfNotPresent
+  env:
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations:
+    - operator: Exists
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  volumes:
+    - name: varlogpods
+      hostPath:
+        path: /var/log/pods
+    - name: varlogcontainers
+      hostPath:
+        path: /var/log/containers
+    - name: otel-agent-storage
+      emptyDir: {}
+  volumeMounts:
+    - name: varlogpods
+      mountPath: /var/log/pods
+      readOnly: true
+    - name: varlogcontainers
+      mountPath: /var/log/containers
+      readOnly: true
+    - name: otel-agent-storage
+      mountPath: /var/lib/otel-agent
+  config:
+    extensions:
+      file_storage:
+        directory: /var/lib/otel-agent/storage
+        create_directory: true
+
+    receivers:
+      file_log:
+        include:
+          - /var/log/pods/*/*/*.log
+        exclude:
+          - /var/log/pods/monitoring_otel-agent-*/*/*.log
+        include_file_name: false
+        include_file_path: true
+        start_at: end
+        storage: file_storage
+        operators:
+          - id: container-parser
+            type: container
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 100
+      k8s_attributes:
+        auth_type: serviceAccount
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.pod.name
+            - k8s.node.name
+        pod_association:
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.uid
+          - sources:
+              - from: resource_attribute
+                name: k8s.namespace.name
+              - from: resource_attribute
+                name: k8s.pod.name
+      transform:
+        error_mode: ignore
+        log_statements:
+          - context: resource
+            statements:
+              - set(attributes["namespace"], attributes["k8s.namespace.name"]) where attributes["k8s.namespace.name"] != nil
+              - set(attributes["pod"], attributes["k8s.pod.name"]) where attributes["k8s.pod.name"] != nil
+              - set(attributes["container"], attributes["k8s.container.name"]) where attributes["k8s.container.name"] != nil
+              - set(attributes["node"], "${env:K8S_NODE_NAME}")
+      batch: {}
+
+    exporters:
+      otlp_grpc/gateway:
+        endpoint: otel-gateway.monitoring.svc.cluster.local:4317
+        tls:
+          insecure: true
+
+    service:
+      telemetry:
+        metrics:
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8888
+      extensions: [file_storage]
+      pipelines:
+        logs:
+          receivers: [file_log]
+          processors: [memory_limiter, k8s_attributes, transform, batch]
+          exporters: [otlp_grpc/gateway]
+---
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: otel-gateway
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  mode: deployment
+  replicas: 1
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+  imagePullPolicy: IfNotPresent
+  nodeSelector:
+    kubernetes.io/os: linux
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      memory: 384Mi
+  config:
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 300
+      batch: {}
+
+    exporters:
+      prometheus_remote_write:
+        endpoint: http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090/api/v1/write
+        tls:
+          insecure: true
+      otlp_http/loki:
+        endpoint: http://loki.monitoring.svc.cluster.local:3100/otlp
+        tls:
+          insecure: true
+      otlp_grpc/tempo:
+        endpoint: tempo.monitoring.svc.cluster.local:4317
+        tls:
+          insecure: true
+
+    service:
+      telemetry:
+        metrics:
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8888
+      pipelines:
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [prometheus_remote_write]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlp_http/loki]
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlp_grpc/tempo]
+---
+# Контрактный Service приёмника OTLP внутри кластера:
+# otel-gateway.monitoring.svc:4317 (gRPC), :4318 (HTTP), :8888 (метрики).
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-gateway
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+    app.kubernetes.io/name: otel-gateway
+    release: monitoring
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/managed-by: opentelemetry-operator
+    app.kubernetes.io/instance: monitoring.otel-gateway
+    app.kubernetes.io/component: opentelemetry-collector
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+    - name: metrics
+      port: 8888
+      targetPort: metrics
+      protocol: TCP
+---
+# Service метрик otel-agent (DaemonSet) — только для scrape Prometheus.
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-agent
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+    app.kubernetes.io/name: otel-agent
+    release: monitoring
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/managed-by: opentelemetry-operator
+    app.kubernetes.io/instance: monitoring.otel-agent
+    app.kubernetes.io/component: opentelemetry-collector
+  ports:
+    - name: metrics
+      port: 8888
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: otel-gateway
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-gateway
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: otel-agent
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-agent
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

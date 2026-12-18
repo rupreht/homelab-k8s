@@ -1,0 +1,22 @@
+# Namespace централизованной наблюдаемости (openspec/changes/centralized-observability).
+#
+# Назначение: единый namespace для kube-prometheus-stack (Prometheus,
+# Alertmanager, Grafana, prometheus-operator, node-exporter, kube-state-metrics),
+# Loki, Tempo, OpenTelemetry Operator/Collector и LAN-входа Grafana.
+#
+# Почему так:
+#   * метка priority.homelab.io/allow-high-priority=true — namespace системный
+#     (k8s/priority-classes/README.md), здесь разрешён priorityClassName
+#     high-priority (ResourceQuota deny-high-priority не создаётся);
+#   * отдельный namespace, а не kube-system/default — чёткая граница стека
+#     наблюдаемости и его PVC/сервисов.
+#
+# Применение:
+#   kubectl apply -f k8s/monitoring/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+    priority.homelab.io/allow-high-priority: "true"

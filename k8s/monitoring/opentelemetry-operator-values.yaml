@@ -1,0 +1,58 @@
+# OpenTelemetry Operator — CRD OpenTelemetryCollector и контроллер коллекторов.
+#
+# Чарт: open-telemetry/opentelemetry-operator 0.132.0 (app 0.165.0), релиз
+# `opentelemetry-operator` в namespace `monitoring`. Пины — docs/versions.md
+# (18.12.2026).
+#
+# Установка (идемпотентно):
+#   helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+#   helm repo update
+#   helm upgrade --install opentelemetry-operator \
+#     open-telemetry/opentelemetry-operator --version 0.132.0 \
+#     --namespace monitoring -f k8s/monitoring/opentelemetry-operator-values.yaml
+#
+# В закрытом контуре:
+#   helm upgrade --install opentelemetry-operator \
+#     /opt/offline/charts/opentelemetry-operator-0.132.0.tgz \
+#     --version 0.132.0 --namespace monitoring \
+#     -f k8s/monitoring/opentelemetry-operator-values.yaml
+#
+# Почему так:
+#   * коллектор использует contrib-дистрибутив (opentelemetry-collector-contrib
+#     0.165.0): в k8s-дистрибутиве нет prometheusremotewrite exporter'а, без
+#     которого не записать OTLP-метрики в Prometheus; образ фиксируется
+#     дайджестом в CR (otel-collectors.yaml) и в images/common/images.list;
+#   * webhook TLS — autoGenerateCert (самоподписанный сертификат Helm'ом):
+#     не завязываемся на cert-manager этого кластера;
+#   * CRD ставятся чартом (crds.create=true), RBAC для коллекторов создаёт
+#     оператор (manager.createRbacPermissions=true) — этого хватает
+#     k8s_attributes-процессору (list/watch pods/namespaces);
+#   * requests 100m/128Mi (design.md, ресурсы).
+
+manager:
+  collectorImage:
+    registry: ghcr.io
+    repository: open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
+    tag: 0.165.0
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  # Оператор сам создаёт ClusterRole/ClusterRoleBinding для коллекторов —
+  # нужно k8s_attributes-процессору (list/watch pods, namespaces и т.д.).
+  # В чарте 0.132.0 дефолт false; без флага агент не читает поды.
+  createRbacPermissions: true
+
+admissionWebhooks:
+  certManager:
+    enabled: false
+  autoGenerateCert:
+    enabled: true
+    recreate: false
+
+crds:
+  create: true
+
+# Оператор в namespace monitoring (без nodeSelector — маленький Deployment).
+nodeSelector:
+  kubernetes.io/os: linux
