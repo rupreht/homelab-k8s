@@ -11,7 +11,7 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
 | --- | --- |
 | `values.yaml` | values Helm-чарта Keycloak: внешняя БД, TLS, Service LB `.211`, ресурсы (шаг 2.5) |
 | `deployment.yaml` | `Deployment` IdP (одна реплика): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды |
-| `db-cluster.yaml` | `Cluster` CloudNativePG: 3 инстанса, `topolvm-thin`, анти-аффинити (шаг 2.4) |
+| `db-cluster.yaml` | `Cluster` CloudNativePG: 3 инстанса, `topolvm-thin-retain`, анти-аффинити (шаг 2.4) |
 | `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
 | `realm-homelab.json` | импорт realm `homelab`: клиент `kubernetes`, маппер audience, группы (шаг 2.5) |
 | `tls/homelab-ca.crt` | публичный сертификат лабораторного CA `homelab-ca` (в git) |
@@ -31,8 +31,8 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
    nuc3   Ready    control-plane   7d16h   v1.36.7   192.168.88.13
    ```
 
-2. StorageClass `topolvm-thin` есть: `kubectl get sc topolvm-thin` →
-   `topolvm.io`, `WaitForFirstConsumer`.
+2. StorageClass `topolvm-thin-retain` есть: `kubectl get sc topolvm-thin-retain` →
+   `topolvm.io`, `WaitForFirstConsumer`, `Retain`.
 3. Пул LB IPAM: `kubectl get ciliumloadbalancerippool` → `lab-pool`,
    `IPS AVAILABLE 40`.
 4. Адрес `.211` свободен: `kubectl -n registry get svc` → `No resources found`
@@ -103,7 +103,7 @@ kubectl -n keycloak create secret generic keycloak-db-credentials \
   --from-literal=password="$(openssl rand -base64 24)" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# кластер БД IdP: 3 инстанса, topolvm-thin, анти-аффинити
+# кластер БД IdP: 3 инстанса, topolvm-thin-retain, анти-аффинити
 kubectl apply -f k8s/keycloak/db-cluster.yaml
 
 # env-файл bootstrap-администратора IdP — вне git (~/.homelab-ca/keycloak-admin.env,
