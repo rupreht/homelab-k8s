@@ -112,7 +112,7 @@
       — `Running` на всех трёх нодах для agent и 1 под gateway;
       `kubectl -n monitoring get svc otel-gateway` — тип `ClusterIP`, порты
       4317/4318/8888. [US1]/[US2]/[US3]
-- [ ] 2.7 Выложить LAN-вход Grafana: `k8s/monitoring/grafana-gateway.yaml`
+- [x] 2.7 Выложить LAN-вход Grafana: `k8s/monitoring/grafana-gateway.yaml`
       (Cilium Gateway `grafana-gateway`, аннотация
       `lbipam.cilium.io/ips: "192.168.88.212"`, метка `bgp: advertise`, HTTPS
       443 + HTTP 80 redirect, `certificateRefs: grafana-tls`; HTTPRoute
@@ -188,7 +188,7 @@
       uid — `/api/datasources/uid/<uid>/health`.
       Проверка (ожидаемо): есть datasources типов `prometheus`, `loki`, `tempo`;
       health каждого `status: OK`. [US4]
-- [ ] 5.3 Проверить закрытость Grafana из WAN: `/ip/firewall/nat/print` на
+- [x] 5.3 Проверить закрытость Grafana из WAN: `/ip/firewall/nat/print` на
       MikroTik (нет dst-nat на `.212`) и `curl -m 5 -k https://192.168.88.212/`
       с внешнего адреса/через WAN-IP.
       Проверка (ожидаемо): правила dst-nat на `.212` нет, соединение из WAN не
@@ -246,7 +246,7 @@
       удаляются вручную).
       Проверка (ожидаемо): тестовые объекты удалены, в README есть раздел
       «Откат» с пометкой «полный откат не проверялся» и причиной. [US7]
-- [ ] 6.5 Закрыть чекбоксы `tasks.md`, выполнить `openspec validate
+- [x] 6.5 Закрыть чекбоксы `tasks.md`, выполнить `openspec validate
       centralized-observability --strict` и `openspec validate --all --strict`.
       Проверка (ожидаемо): обе команды завершаются без ошибок и предупреждений;
       все задачи отмечены `[x]`. [US1]-[US7]
