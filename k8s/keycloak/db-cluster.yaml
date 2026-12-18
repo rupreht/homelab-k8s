@@ -12,7 +12,8 @@
 #         --from-literal=username=keycloak \
 #         --from-literal=password="$(openssl rand -base64 24)" \
 #         --dry-run=client -o yaml | kubectl apply -f -
-#   * StorageClass topolvm-thin (TopoLVM 0.43.0).
+#   * StorageClass topolvm-thin-retain (TopoLVM 0.43.0): reclaimPolicy Retain,
+#     чтобы PVC/LV с данными БД не удалялись автоматически при удалении PVC.
 #
 # Применение: kubectl apply -f k8s/keycloak/db-cluster.yaml
 #
@@ -39,7 +40,7 @@ spec:
   imagePullPolicy: IfNotPresent
 
   storage:
-    storageClass: topolvm-thin
+    storageClass: topolvm-thin-retain
     size: 1Gi
 
   # Принудительное анти-размещение: инстансы БД не должны оказаться на одной ноде.
