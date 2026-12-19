@@ -2,55 +2,88 @@
 
 ## Purpose
 
-Отказоустойчивость контура алертов: оценка правил и доставка уведомлений
-сохраняются при потере любой одной ноды кластера, а внешний контроль молчания
-(`Watchdog`) сообщает в Telegram, когда сам контур алертов или связь с ним
-недоступны.
+Отказоустойчивость контура алертов: сбор и хранение метрик, оценка правил и
+доставка уведомлений сохраняются при потере любой одной ноды кластера, а
+внешний контроль молчания (`Watchdog`) сообщает в Telegram, когда сам контур
+алертов или связь с ним недоступны.
 
 ## ADDED Requirements
 
-### Requirement: Оценка правил алертов переживает потерю одной ноды
+### Requirement: Хранилище метрик переживает потерю одной ноды
 
-Prometheus SHALL иметь не менее двух реплик на разных нодах кластера с
-независимыми локальными томами, чтобы при недоступности любой одной ноды (в том
-числе `nuc1`) хотя бы один экземпляр продолжал оценивать правила и отправлять
-сработавшие алерты в Alertmanager.
+VMCluster SHALL иметь три экземпляра `vmstorage` (по одному на ноду) с
+`replicationFactor: 2`, а также не менее двух реплик `vminsert` и `vmselect` на
+разных нодах, чтобы потеря любой одной ноды не приводила к потере данных и
+остановке приёма или чтения метрик.
 
-#### Scenario: Реплики Prometheus работают на разных нодах
+#### Scenario: Компоненты VMCluster распределены по нодам
 
-- **WHEN** выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=prometheus -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`
+- **WHEN** выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmstorage -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`, `kubectl -n monitoring get pods -l app.kubernetes.io/name=vminsert -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase` и `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmselect -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`
+- **THEN** три пода `vmstorage` в статусе `Running` на трёх разных нодах, по два пода `vminsert` и `vmselect` в статусе `Running` на разных нодах
+
+#### Scenario: Репликация метрик настроена
+
+- **WHEN** выполняют `kubectl -n monitoring get vmcluster metrics -o jsonpath='{.spec.replicationFactor}'`
+- **THEN** вывод `2`, а в аргументах `vminsert`/`vmstorage`/`vmselect` присутствует `-replicationFactor=2` (`kubectl -n monitoring get pod -l app.kubernetes.io/name=vmstorage -o jsonpath='{.items[0].spec.containers[0].args}' | rg -o -- '-replicationFactor=2'`)
+
+#### Scenario: Метрики доступны при недоступности одной ноды
+
+- **WHEN** одна нода выведена из строя (остальные в строю), выполняют `kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481` и `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' | jq -r '.status'`
+- **THEN** ответ `success`, а `.data.result` непустой
+
+### Requirement: Сбор метрик переживает потерю одной ноды
+
+VMAgent SHALL иметь не менее двух реплик на разных нодах и собирать метрики
+кластера и приложений по `ServiceMonitor`/`PodMonitor` (через конвертацию в
+`VMServiceScrape`/`VMPodScrape`) с записью в VMCluster, чтобы при недоступности
+любой одной ноды сбор метрик продолжался.
+
+#### Scenario: Реплики VMAgent работают на разных нодах
+
+- **WHEN** выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmagent -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`
 - **THEN** вывод содержит не менее двух подов в статусе `Running`, и их значения `NODE` различаются
 
-#### Scenario: Правила оцениваются при недоступности одной ноды
+#### Scenario: ServiceMonitor и PodMonitor конвертируются и собираются
 
-- **WHEN** одна нода выведена из строя (остальные в строю), выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=prometheus -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`, затем `kubectl -n monitoring port-forward pod/<под на живой ноде> 9090:9090` и `curl -s localhost:9090/api/v1/rules | jq -r '.status'`
-- **THEN** под на оставшейся ноде в статусе `Running`, ответ `success`, а в `.data.groups[].name` присутствуют группы правил (в том числе `node` и `kubernetes-system`)
+- **WHEN** выполняют `kubectl get prometheusrules,servicemonitors -A --no-headers | wc -l` и `kubectl get vmrules,vmservicescrapes -A --no-headers | wc -l`, затем `kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481` и `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' | jq -r '.data.result[].metric.job' | sort -u`
+- **THEN** количество сконвертированных объектов не меньше исходных, а в списке `job` есть `node-exporter`, `kube-state-metrics` и `otel-gateway`
 
-### Requirement: Доставка уведомлений переживает потерю одной ноды
+#### Scenario: Сбор продолжается при недоступности одной ноды
 
-Alertmanager SHALL иметь не менее двух реплик на разных нодах с независимыми
-локальными томами, объединённых в кластер; при недоступности любой одной ноды
-доставка в Telegram SHALL сохраняться, а дубликаты алертов от реплик Prometheus
-MUST доставляться однократно.
+- **WHEN** одна нода выведена из строя (остальные в строю) и повторно запрашивают `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' | jq -r '.status'`
+- **THEN** под VMAgent на оставшейся ноде в статусе `Running`, запрос возвращает `success`, а метрики `up` для целей на живых нодах остаются в `.data.result`
 
-#### Scenario: Реплики Alertmanager и их тома размещены на разных нодах
+### Requirement: Оценка правил и доставка уведомлений переживают потерю одной ноды
 
-- **WHEN** выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=alertmanager -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase` и `kubectl -n monitoring get pvc --no-headers | rg alertmanager | rg -c ' Bound '`
-- **THEN** не менее двух подов в статусе `Running` на разных значениях `NODE`, и не менее двух PVC Alertmanager в статусе `Bound`
+VMAlert SHALL иметь не менее двух реплик на разных нодах и оценивать правила из
+`PrometheusRule` (через конвертацию в `VMRule`), Alertmanager — не менее двух
+реплик на разных нодах с независимыми томами и gossip-кластером; при потере
+любой одной ноды алерты продолжают доставляться в Telegram, дубли от реплик
+VMAlert MUST доставляться однократно.
+
+#### Scenario: Реплики VMAlert и Alertmanager на разных нодах
+
+- **WHEN** выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmalert -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`, то же для `-l app.kubernetes.io/name=alertmanager`, и `kubectl -n monitoring get pvc --no-headers | rg alertmanager | rg -c ' Bound '`
+- **THEN** не менее двух подов `vmalert` и двух подов `alertmanager` в статусе `Running` на разных значениях `NODE`, и не менее двух PVC Alertmanager в статусе `Bound`
 
 #### Scenario: Экземпляры Alertmanager объединены в кластер
 
 - **WHEN** выполняют `kubectl -n monitoring port-forward pod/<под alertmanager> 9093:9093` и `curl -s localhost:9093/api/v2/status | jq -r '.cluster.status, (.cluster.peers | length)'`
 - **THEN** первая строка `settled`, вторая — не менее `1`
 
+#### Scenario: Правила загружены VMAlert и оцениваются при недоступности одной ноды
+
+- **WHEN** одна нода выведена из строя (остальные в строю), выполняют `kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080` и `curl -s localhost:8080/api/v1/rules | jq -r '.status, (.data.groups | length)'`
+- **THEN** ответ `success`, число групп больше `0`, а под VMAlert на живой ноде в статусе `Running`
+
 #### Scenario: Алерт доставлен при недоступности одной ноды
 
 - **WHEN** одна нода с экземпляром Alertmanager выведена из строя (остальные в строю), применяют тестовое правило из README и выполняют `kubectl -n monitoring port-forward pod/<под alertmanager на живой ноде> 9093:9093` и `curl -s localhost:9093/metrics | rg 'alertmanager_notifications_total\{integration="telegram"\}'`
 - **THEN** сообщение с `alertname` тестового правила пришло в чат Telegram, счётчик успешных уведомлений `integration="telegram"` вырос, а `alertmanager_notifications_failed_total{integration="telegram"}` не растёт
 
-#### Scenario: Дубликаты от реплик Prometheus доставляются однократно
+#### Scenario: Дубли от реплик VMAlert доставляются однократно
 
-- **WHEN** применяют тестовое правило с `expr: vector(1)` (алерт видят обе реплики Prometheus) и открывают чат дежурного в Telegram
+- **WHEN** применяют тестовое правило с `expr: vector(1)` (алерт видят обе реплики VMAlert) и открывают чат дежурного в Telegram
 - **THEN** в чат приходит ровно одно сообщение об этом алерте, а суммарный прирост `alertmanager_notifications_total{integration="telegram"}` по репликам равен `1`
 
 ### Requirement: Внешний dead-man switch контролирует живость контура алертов
