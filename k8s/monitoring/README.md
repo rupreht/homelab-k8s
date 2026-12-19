@@ -11,7 +11,9 @@ prometheus-operator; **OpenTelemetry Collector** (агент логов и шл�
 `https://grafana.homelab.lan` на LB-IP `192.168.88.212`; в WAN не публикуется.
 Change: `openspec/changes/centralized-observability/`,
 `openspec/changes/alerting-fault-tolerance/` (замена Prometheus на
-VictoriaMetrics и отказоустойчивость алертов).
+VictoriaMetrics и отказоустойчивость алертов),
+`openspec/changes/tempo-stable-upgrade/` (Tempo переведён на стабильный чарт
+`grafana-community/tempo` 3.2.2 / Tempo 3.1.2).
 
 ## Файлы
 
@@ -22,7 +24,7 @@ VictoriaMetrics и отказоустойчивость алертов).
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
 | `victoriametrics.yaml` | CR `VMCluster` `metrics` (3× vmstorage по 10Gi, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
 | `loki-values.yaml` | Values чарта `grafana/loki` **7.7.0** (single-binary, filesystem, PVC 10Gi, retention 168h, лимиты, OTLP-маппинг labels) |
-| `tempo-values.yaml` | Values чарта `grafana/tempo` **1.24.4** (single-binary, local, PVC 10Gi, retention 168h) |
+| `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
 | `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
 | `grafana-gateway.yaml` | Cilium Gateway `grafana-gateway` (LB-IP `.212`, TLS `grafana-tls`), HTTPRoute `grafana` и редирект 80→443 |
@@ -122,6 +124,7 @@ kubectl -n monitoring create secret tls grafana-tls \
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
 helm repo add grafana https://grafana.github.io/helm-charts
+helm repo add grafana-community https://grafana-community.github.io/helm-charts
 helm repo add vm https://victoriametrics.github.io/helm-charts
 helm repo update
 
@@ -143,8 +146,8 @@ kubectl apply -f k8s/monitoring/victoriametrics.yaml
 helm upgrade --install loki grafana/loki --version 7.7.0 \
   --namespace monitoring -f k8s/monitoring/loki-values.yaml
 
-# 8) Tempo (в закрытом контуре: /opt/offline/charts/tempo-1.24.4.tgz)
-helm upgrade --install tempo grafana/tempo --version 1.24.4 \
+# 8) Tempo 3.1.2 (в закрытом контуре: /opt/offline/charts/tempo-3.2.2.tgz)
+helm upgrade --install tempo grafana-community/tempo --version 3.2.2 \
   --namespace monitoring -f k8s/monitoring/tempo-values.yaml
 
 # 9) OpenTelemetry Operator (в закрытом контуре: /opt/offline/charts/opentelemetry-operator-0.132.0.tgz)
@@ -259,12 +262,23 @@ curl -sG 'http://localhost:3100/loki/api/v1/query_range' \
 `detected_level=info`.
 
 ```bash
-# Tempo
+# Tempo 3.1.2
+helm -n monitoring list | rg tempo                        # tempo-3.2.2 / app 3.1.2 / deployed
+kubectl -n monitoring get sts tempo -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'  # docker.io/grafana/tempo:3.1.2
+kubectl -n monitoring get cm tempo -o jsonpath='{.data.tempo\.yaml}' | rg -n 'block_retention'
 kubectl -n monitoring port-forward svc/tempo 3200:3200 &
 curl -s localhost:3200/ready                    # ready
 # после отправки тестового трейса (ниже, trace_id 0123...cdef):
 curl -s -o /dev/null -w '%{http_code}\n' localhost:3200/api/traces/0123456789abcdef0123456789abcdef  # 200
 ```
+
+Ожидаемо (`19.12.2026`): релиз на чарте `tempo-3.2.2` / app `3.1.2`, образ
+`docker.io/grafana/tempo:3.1.2`, в конфиге две строки
+`block_retention: 168h` (`backend_worker` и `backend_scheduler`), `/ready` →
+`ready`, тестовый трейс `200`; PVC `storage-tempo-0` сохранён, старые блоки
+vParquet4 в `/var/tempo/traces/single-tenant` читаются Tempo 3.1. Образ Tempo
+3.x distroless — `kubectl exec tempo-0 -- sh` недоступен (для осмотра тома —
+`kubectl debug` с `--custom`, `runAsUser: 10001`).
 
 ```bash
 # Grafana из LAN
@@ -440,7 +454,7 @@ kubectl delete pod otel-log-smoke
 
 Чарты (`--version` обязателен): `kube-prometheus-stack-96.8.1.tgz`,
 `victoria-metrics-operator-0.69.0.tgz`,
-`opentelemetry-operator-0.132.0.tgz`, `loki-7.7.0.tgz`, `tempo-1.24.4.tgz`
+`opentelemetry-operator-0.132.0.tgz`, `loki-7.7.0.tgz`, `tempo-3.2.2.tgz`
 (в `images/onprem/build.sh` и `images/cloud/scripts/05-assets.sh`; на ноде —
 `/opt/offline/charts/`).
 
@@ -475,8 +489,8 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Retention логов | `loki-values.yaml` (`loki.limits_config` / `compactor`) | `168h`, compactor `retention_enabled: true`, `delete_request_store: filesystem` |
 | Лимиты Loki | `loki-values.yaml` | `ingestion_rate_mb: 10`, `ingestion_burst_size_mb: 20`, `max_streams_per_user: 5000` |
 | OTLP-маппинг логов | `loki-values.yaml` (`otlp_config.resource_attributes`) | index labels `namespace`, `pod`, `container`, `node`; остальное — structured metadata |
-| Retention трейсов | `tempo-values.yaml` (`tempo.retention`) | `168h` (`compactor.compaction.block_retention`) |
-| `memBallastSizeMbs` | `tempo-values.yaml` | `0` (дефолтный 1024Mi не влезает в limit 512Mi на `nuc3`) |
+| Retention трейсов | `tempo-values.yaml` (`tempo.retention`) | `168h` — чарт 3.2.x рендерит в `backend_worker.compaction.block_retention` и `backend_scheduler.provider.compaction.compaction.block_retention` |
+| Tempo 3.x | `tempo-values.yaml` | чарт `grafana-community/tempo` **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (digest в `images.list`), monolithic (live-store + backend worker/scheduler, без Kafka), PVC 10Gi `nuc3`, лимит 512Mi; `memBallastSizeMbs` удалён в Tempo 3.0, `metricsGenerator`/`tempoQuery` выключены |
 | Grafana | `kube-prometheus-stack-values.yaml` | PVC 1Gi `nuc2`, Secret `grafana-admin`, datasources Loki/Tempo + VMSelect |
 | OTel Collector | `otel-collectors.yaml` | contrib 0.165.0 (digest), агент DaemonSet `otel-agent`, шлюз Deployment `otel-gateway`, `remote_write` → `vminsert-metrics` |
 | LB-IP / DNS | `grafana-gateway.yaml`, `mikrotik/dns-static-grafana.rsc` | `192.168.88.212`, `grafana.homelab.lan` (`homelab-ca`, `grafana-tls`), только LAN |
@@ -509,9 +523,29 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Алерты не приходят в Telegram | см. [`alert-delivery/README.md`](alert-delivery/README.md), «Диагностика»: Secret `alertmanager-telegram`, совпадение `RELAY_SECRET` и `relay-token`, Worker/домен `tg-relay.rupreht.ru` |
 | Alertmanager не поднимается (`CreateContainerConfigError` / `error loading config`) после helm upgrade | не создан Secret `alertmanager-telegram` (values ссылаются на него через `alertmanagerSpec.secrets`) — создать по [`alert-delivery/README.md`](alert-delivery/README.md) |
 | Тонкий пул заполняется / `no space left on device` | `sudo lvs -o lv_name,lv_size,data_percent,metadata_percent nuc-vg` на ноде; расширить PVC (StorageClass `allowVolumeExpansion: true`) или уменьшить retention; запасной вариант — `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool` |
+| В логах Tempo `level=error ... backendworker.go:... "error calling scheduler" err="... no jobs found"` раз в ~15 с | штатный шум monolithic-режима Tempo 3.x при отсутствии заданий компакции (backend worker опрашивает scheduler); на приём/чтение трейсов не влияет |
+| В логах Tempo `level=warn ... wal.go:... "unowned file entry ignored during wal replay" file=blocks` | нормально после миграции 2.9 → 3.1: старый WAL ingester в `/var/tempo/wal` не используется live-store (новый WAL — `/var/tempo/live-store/traces`), файлы остаются на PVC |
+| В логах Tempo `metrics-generator is not configured` | нормально: `tempo.metricsGenerator.enabled: false` (метрики из трейсов не строятся) |
 | `nuc3` под memory pressure / OOM | на `nuc3` только `vmstorage` (limit 768Mi), Tempo (limit 512Mi) и DaemonSet'ы; stateless-компоненты VM/Alertmanager закреплены на `nuc1`/`nuc2`; при давлении — снизить limits Tempo/`vmstorage` |
 
 ## Удаление
+
+### Откат Tempo 3.1.2 на 2.9.0 (чарт grafana/tempo 1.24.4)
+
+Tempo 3.x не поддерживает in-place downgrade: блоки и WAL, записанные 3.1.2
+(`/var/tempo/live-store`, новые блоки vParquet5), Tempo 2.9 не читает; старые
+блоки 2.x на PVC остаются. PVC `storage-tempo-0` и Service `tempo`
+сохраняются.
+
+```bash
+# 1) Вернуть прежний релиз (предыдущая helm-ревизия с чартом grafana/tempo 1.24.4)
+helm -n monitoring history tempo
+helm -n monitoring rollback tempo <ревизия с чартом 1.24.4>
+
+# 2) Вернуть пины/values из git (revert коммита tempo-stable-upgrade)
+#    и при необходимости удалить несовместимые данные live-store на PVC:
+#    /var/tempo/live-store (только после остановки пода tempo-0)
+```
 
 ### Откат миграции на Prometheus (до удаления старого PVC)
 
