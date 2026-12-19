@@ -3,7 +3,7 @@
 ## Context
 
 Мотивация — `proposal.md` (Why), контракт поведения —
-`specs/cluster/k8s-version/spec.md`. Текущее состояние (проверено 20.12.2026):
+`specs/cluster/k8s-version/spec.md`. Текущее состояние (проверено 19.12.2026):
 
 - Живой кластер: 3 ноды `nuc1`/`nuc2`/`nuc3` (192.168.88.11–.13), все
   `Ready control-plane`, Kubernetes **v1.36.7**, containerd 2.4.2; etcd — 3
@@ -24,7 +24,7 @@
 - kube-vip v1.3.2: static-поды `kube-vip-nuc1/2/3` — `Running`,
   `vip_interface` на всех нодах совпадает с интерфейсом default route
   (`nuc1`/`nuc2` — `wlp0s20f3`, `nuc3` — `wlo1`); **лидер lease
-  `plndr-cp-lock` на 20.12.2026 — `nuc2`**; `curl -k
+  `plndr-cp-lock` на 19.12.2026 — `nuc2`**; `curl -k
   https://192.168.88.2:6443/livez` → `ok`.
 - Репозиторий уже закрепляет **1.36.8**: `docs/versions.md`,
   `docs/bootstrap-nodes.md`, `images/onprem/build.sh` (`K8S_VERSION=v1.36.8`,

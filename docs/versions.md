@@ -5,7 +5,8 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **19.12.2026** (Tempo переведён на стабильный чарт
+Дата последней проверки: **19.12.2026** (патч-апгрейд Kubernetes на нодах
+v1.36.7 → v1.36.8 — пины и живой кластер совпадают; Tempo переведён на стабильный чарт
 `grafana-community/tempo` 3.2.2 / Tempo 3.1.2; ранее в тот же день — замена
 Prometheus на VictoriaMetrics и отказоустойчивость алертов:
 чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0,
@@ -44,10 +45,11 @@ tempo 1.24.4).
 | Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | `wrangler@4.176.0`, `compatibility_date = "2026-12-18"`; рантайм — Cloudflare Workers (вне кластера) | [`../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | `npm view wrangler version` → `4.176.0` (19.12.2026); Node `v26.15.0` / npx `11.21.3` на машине оператора |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.3.0** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
 
-> **Пины ≠ фактическое состояние.** Ноды пока работают на **v1.36.7**
-> (см. «Текущее состояние» в [`plan.md`](plan.md)); пины описывают, что
-> поставит `bootstrap-nodes.md` / `build.sh` новой ноде. Апгрейд существующего
-> кластера — по [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md).
+> **Пины совпадают с фактическим состоянием (19.12.2026).** Все три ноды
+> переведены на **v1.36.8** (`1.36.8-1.1`) по
+> [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md); см. «Текущее состояние» в
+> [`plan.md`](plan.md). Новые ноды получают тот же пин из
+> `bootstrap-nodes.md` / `build.sh`.
 
 Офлайн-наборы (`cache/`, `images/*/assets/offline`, ISO и Packer-образ) —
 производные от пинов: `.deb` и `.tar`-образы kube-* обновлены на 1.36.8,
@@ -432,6 +434,62 @@ replay file=blocks` (старый WAL Tempo 2.9 не используется li
 <ревизия с tempo-1.24.4>` + revert коммита; ограничение: in-place downgrade
 3.x → 2.9 не поддерживается для данных live-store (PVC и старые блоки 2.x
 сохраняются) — процедура в `k8s/monitoring/README.md`.
+
+### 2026-12-19 — Патч-апгрейд Kubernetes v1.36.7 → v1.36.8 (`k8s-upgrade-1-36-8`)
+
+Проблема: пины репозитория закрепляли v1.36.8 (ветка 1.36, патч от 09.12.2026),
+а живой кластер работал на v1.36.7; на нодах не был настроен apt-репозиторий
+`pkgs.k8s.io` (`kubernetes.list`/keyring отсутствовали), а в runbook был
+противоречивый порядок нод (шапка `nuc2` → `nuc3` → `nuc1`, процедура — с `nuc1`).
+
+Выполнено: на всех нодах восстановлен apt-репозиторий ветки `v1.36`
+(`apt-cache madison kubeadm` → `1.36.8-1.1`), импортированы офлайн-образы
+control-plane 1.36.8 из `images/onprem/assets/offline/images/`; снят snapshot
+etcd (68 MB, `etcdutl snapshot status`: revision 2000109, 1821 ключ) и дамп
+`kubeadm-config`; апгрейд по одной control-plane в порядке **`nuc1`
+(`kubeadm upgrade apply v1.36.8`) → `nuc3` → `nuc2`** (`kubeadm upgrade node`;
+лидер kube-vip `nuc2` — последним). Runbook
+[`upgrade-k8s-patch.md`](upgrade-k8s-patch.md) исправлен (единый порядок,
+шаги подготовки, проверки OIDC/аудита/certSAN, откат через etcd snapshot; в
+etcd 3.6 `etcdctl snapshot status` удалён — используется `etcdutl snapshot status`).
+
+Проверено 19.12.2026:
+
+```bash
+kubectl get nodes -o wide
+# nuc1/nuc2/nuc3: Ready control-plane, v1.36.8, containerd://2.4.2
+dpkg-query -W -f='${Package} ${Version}\n' kubeadm kubelet kubectl  # 1.36.8-1.1 у всех трёх
+apt-mark showhold  # containerd.io cri-tools kubeadm kubectl kubelet kubernetes-cni
+kubectl get --raw='/readyz?verbose' | tail -3   # readyz check passed
+kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentity}'
+# nuc3 (лидер переизбран после рестарта nuc2; до апгрейда был nuc2)
+curl -sk https://192.168.88.2:6443/livez   # ok
+kubectl -n kube-system exec etcd-nuc1 -- etcdctl ... member list -w table
+# 3 участника (nuc1/nuc2/nuc3) — все started
+kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'
+# kubernetesVersion: v1.36.8; authentication-config, audit-log-path, certSANs:
+# kube.homelab.rupreht.ru — сохранены
+openssl s_client -connect 192.168.88.2:6443 -servername kube.homelab.rupreht.ru ...
+# SAN DNS:kube.homelab.rupreht.ru
+curl -sk -o /dev/null -w '%{http_code}' --resolve sso.homelab.lan:443:192.168.88.211 \
+  https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration  # 200
+sudo tail -5 /var/log/kubernetes/audit/audit.log  # новые записи на нодах
+# Cilium: 3/3 агента Ok (KubeProxyReplacement True), BGP-пир 192.168.88.1:179 established
+kubectl get pvc -A  # все PVC Bound (TopoLVM сохранил данные)
+kubectl -n topolvm-system get pods  # lvmd/node/controller — по 3 пода
+curl -s -o /dev/null -w '%{http_code}' http://192.168.88.210:5000/v2/_catalog  # 200
+curl -sk -o /dev/null -w '%{http_code}' --resolve grafana.homelab.lan:443:192.168.88.212 \
+  https://grafana.homelab.lan/login  # 200
+kubectl top nodes  # метрики есть
+```
+
+Замечания: `gateway-demo` в кластере нет (namespace не развёрнут), поэтому
+LB-IP `192.168.88.200` не выделен — проверены реальные LB-IP `.210` (registry),
+`.211` (Keycloak) и `.212` (Grafana). После drain `keycloak-*` поды
+перезапустились и Keycloak поднялся ~4 мин (init/health) — discovery вернул
+`200`; все PVC TopoLVM остались `Bound`. Идемпотентность: повторный
+`kubeadm upgrade plan` показывает `Target version: v1.36.8`, повторный
+`apt-get install kubeadm=1.36.8-1.1` — `0 newly installed, 0 upgraded`.
 
 ## 5. Как проверить самому
 

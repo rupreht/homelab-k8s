@@ -25,13 +25,13 @@
 > 19.12.2026). kube-vip static pod развёрнут на всех трёх нодах, `vip_interface`
 > на `nuc3` исправлен на `wlo1` (дефект снят 19.12.2026).
 
-## Текущее состояние (на 15.12.2026)
+## Текущее состояние (на 19.12.2026)
 
 | Нода | Адрес | Состояние |
 | --- | --- | --- |
-| `nuc1` | `192.168.88.11` | Debian 13.8, `Ready control-plane`, интерфейс `wlp0s20f3` |
-| `nuc2` | `192.168.88.12` | Debian 13.8, `Ready control-plane`, интерфейс `wlp0s20f3` |
-| `nuc3` | `192.168.88.13` | Debian 13.8, `Ready control-plane`, интерфейс `wlo1` (другой, чем у `nuc1`/`nuc2`) |
+| `nuc1` | `192.168.88.11` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8`, интерфейс `wlp0s20f3` |
+| `nuc2` | `192.168.88.12` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8`, интерфейс `wlp0s20f3` |
+| `nuc3` | `192.168.88.13` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8`, интерфейс `wlo1` (другой, чем у `nuc1`/`nuc2`) |
 
 > Первые две ноды при установке получили адреса `.103`/`.105` из динамического пула;
 > они переведены на статические резервации `.11`/`.12` (порядок смены — в
@@ -41,11 +41,12 @@
 > `kubeadm join --control-plane` на `nuc3` выполнен 02.12.2026 (runbook —
 > [`add-nodes.md`](add-nodes.md)).
 >
-> **Пины репозитория опережают кластер.** В git закреплён Kubernetes v1.36.8
-> (`bootstrap-nodes.md`, `images/*/build.sh`, `images/common/images.list`), на
-> нодах пока v1.36.7. Пины описывают, что получит новая нода, а не что уже
-> работает. Апгрейд — по [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md); полная
-> таблица версий и матрица совместимости — [`versions.md`](versions.md).
+> **Патч-апгрейд выполнен (19.12.2026).** Живой кластер переведён с v1.36.7
+> на **v1.36.8** по [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md) (по одной
+> control-plane: `nuc1` → `nuc3` → `nuc2`); пины репозитория
+> (`bootstrap-nodes.md`, `images/*/build.sh`, `images/common/images.list`) и
+> ноды совпадают — Kubernetes v1.36.8. Полная таблица версий и матрица
+> совместимости — [`versions.md`](versions.md).
 >
 > **Наблюдаемость (18.12.2026):** развёрнут централизованный контур
 > (OpenTelemetry + Grafana-стек: kube-prometheus-stack, Loki, Tempo, OTel
@@ -81,15 +82,15 @@
 > Runbook — [`../k8s/access/README.md`](../k8s/access/README.md),
 > IdP — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
 
-### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026)
+### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026)
 
 | Компонент | Фактическое состояние |
 | --- | --- |
-| Ноды / etcd | 3× `Ready control-plane` (v1.36.7, containerd 2.4.2); etcd — 3 участника, все `started` |
+| Ноды / etcd | 3× `Ready control-plane` (v1.36.8, containerd 2.4.2); etcd — 3 участника, все `started` |
 | Cilium | 1.20.5 (`kubeProxyReplacement=true`), по поду на каждой ноде |
 | BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); пир `192.168.88.1` на `nuc3` — `established`, на MikroTik — 3× `ESTABLISHED`; L2-анонсы (`l2announcements.enabled` + `CiliumL2AnnouncementPolicy lab-l2`) — ARP на LB-IP отвечает лидер (lease `cilium-l2announce-…`) |
-| kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3` `Running`, лидер `nuc2` на 19.12.2026). **Дефект `nuc3` снят (19.12.2026):** `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на `nuc1`/`nuc2` — `wlp0s20f3`. Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip; повторять тест только с одной выключенной нодой |
-| TopoLVM | 0.43.0: `lvmd` и `node` — 3/3 (по одной на ноду); контроллер пока 2 пода — в `values.yaml` уже `replicaCount: 3`, нужен `helm upgrade` (команда в [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)) |
+| kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3` `Running`); после патч-апгрейда 19.12.2026 лидер `nuc3` (был `nuc2`). **Дефект `nuc3` снят (19.12.2026):** `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на `nuc1`/`nuc2` — `wlp0s20f3`. Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip; повторять тест только с одной выключенной нодой |
+| TopoLVM | 0.43.0: `lvmd`, `node` и контроллер — 3/3 (по одному на ноду; проверено 19.12.2026) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | Metrics Server | установлен — `kubectl top nodes` работает (values и README — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md), Helm chart 3.14.0 / app 0.9.0) |
 | IdP Keycloak (OIDC) | `keycloak` (Deployment, `codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json); `/admin` только из приватных сетей (`CiliumClusterwideNetworkPolicy keycloak-admin-private-only`, публичным — `403`, change `idp-admin-console-private-ips`) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
 | БД IdP (CNPG) | оператор `cnpg/cloudnative-pg` 0.30.0 (app 1.31.0) в `cnpg-system`; `Cluster keycloak-db` — 3 инстанса PostgreSQL 18.7-system-trixie на `nuc1`/`nuc2`/`nuc3` (PVC 1Gi `topolvm-thin-retain`, анти-аффинити, автоматический primary) — [`../k8s/databases/README.md`](../k8s/databases/README.md) |
