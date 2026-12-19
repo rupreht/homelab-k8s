@@ -19,6 +19,7 @@ Grafana доступна из LAN по `https://grafana.homelab.lan` на LB-IP
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
 | `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → Prometheus/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
 | `grafana-gateway.yaml` | Cilium Gateway `grafana-gateway` (LB-IP `.212`, TLS `grafana-tls`), HTTPRoute `grafana` и редирект 80→443 |
+| `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker, тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
 | `tls/issue-cert.sh` | Выпуск сертификата `grafana.homelab.lan` от `homelab-ca` (ключи вне git, `~/.homelab-ca/`) |
 | `README.md` | этот файл |
 
@@ -66,6 +67,9 @@ Grafana доступна из LAN по `https://grafana.homelab.lan` на LB-IP
    только команды/placeholder).
 5. `metrics-server` чарт 3.14.0 (обновляется по values из
    `k8s/metrics-server/values.yaml`).
+6. Для доставки алертов в Telegram — Telegram-бот, добавленный в чат дежурного,
+   и аккаунт Cloudflare с зоной `rupreht.ru` (Worker `tg-relay`); порядок —
+   [`alert-delivery/README.md`](alert-delivery/README.md).
 
 ## Установка
 
@@ -85,6 +89,10 @@ k8s/monitoring/tls/issue-cert.sh
 kubectl -n monitoring create secret tls grafana-tls \
   --cert="$HOME/.homelab-ca/grafana/tls.crt" \
   --key="$HOME/.homelab-ca/grafana/tls.key"
+
+# 2.5) Доставка алертов в Telegram: Worker tg-relay и Secret alertmanager-telegram
+#      (обязательно ДО helm upgrade kube-prometheus-stack: values ссылаются на Secret).
+#      Полный порядок — k8s/monitoring/alert-delivery/README.md
 
 # 3) Репозитории Helm (на машине с интернетом; в закрытом контуре — пропустить и
 #    использовать /opt/offline/charts/<чарт>-<V>.tgz из шага 4)
@@ -339,6 +347,10 @@ crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
 Проверено `18.12.2026`: все 15 образов скопированы в
 `192.168.88.210:5000` с теми же дайджестами, что и в `images.list`.
 
+Доставка алертов в Telegram (Cloudflare Worker `tg-relay`) новых образов и
+чартов не добавляет: Worker разворачивается в Cloudflare из исходников
+репозитория (вне контура кластера) — см. [`alert-delivery/README.md`](alert-delivery/README.md).
+
 ## Полезные параметры
 
 | Параметр | Где | Значение |
@@ -370,6 +382,8 @@ crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
 | `getent hosts grafana.homelab.lan` пусто | не импортирован `mikrotik/dns-static-grafana.rsc` на роутере (запись только в LAN DNS) |
 | `helm upgrade` падает `another operation is in progress` | прерванный `helm ... --wait` (например, долгая загрузка образа): `helm -n monitoring uninstall <release>` (PVC `Retain` сохранится) и установить заново |
 | Grafana datasource `alertmanager`: `Plugin unavailable` | плагин alertmanager не входит в образ Grafana 13; на сценарии Prometheus/Loki/Tempo не влияет (Prometheus сам шлёт алерты в Alertmanager) |
+| Алерты не приходят в Telegram | см. [`alert-delivery/README.md`](alert-delivery/README.md), «Диагностика»: Secret `alertmanager-telegram`, совпадение `RELAY_SECRET` и `relay-token`, Worker/домен `tg-relay.rupreht.ru` |
+| Alertmanager не поднимается (`CreateContainerConfigError` / `error loading config`) после helm upgrade | не создан Secret `alertmanager-telegram` (values ссылаются на него через `alertmanagerSpec.secrets`) — создать по [`alert-delivery/README.md`](alert-delivery/README.md) |
 | Тонкий пул заполняется / `no space left on device` | `sudo lvs -o lv_name,lv_size,data_percent,metadata_percent nuc-vg` на ноде; расширить PVC (StorageClass `allowVolumeExpansion: true`) или уменьшить retention; запасной вариант — `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool` |
 | `nuc3` под memory pressure / OOM | на `nuc3` только Tempo (limit 512Mi) и DaemonSet'ы; при давлении — снизить limit Tempo или перенести его на `nuc1`/`nuc2` (поменять `nodeSelector` в `tempo-values.yaml`), уменьшить retention |
 
