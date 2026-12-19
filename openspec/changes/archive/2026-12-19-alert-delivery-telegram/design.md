@@ -46,6 +46,10 @@ Receiver `alerts` содержит одну интеграцию `telegram_confi
 `send_resolved: true`, `api_url: https://tg-relay.rupreht.ru`, `parse_mode:
 HTML`, `bot_token_file` и `chat_id_file` из Secret `alertmanager-telegram`
 (`/etc/alertmanager/secrets/alertmanager-telegram/relay-token` и `.../chat-id`).
+В `http_config` задано `enable_http2: false`: проверено 19.12.2026 — HTTP/2-поток
+ответа Cloudflare на `tg-relay.rupreht.ru` не закрывается (тело приходит,
+клиент висит до таймаута), Alertmanager получает `http2: client connection
+lost`; HTTP/1.1 стабилен (~0,3 с на запрос).
 `bot_token` — relay-токен (совпадает с `RELAY_SECRET` Worker), реальный токен
 бота в кластер не попадает; `chat_id_file` — placeholder `1` (Worker всё равно
 подменяет получателя на `TG_CHAT_ID`).
@@ -71,7 +75,8 @@ Worker на кастомном домене `tg-relay.rupreht.ru` в зоне `r
   для `sendMessage` разбирает JSON, подменяет `chat_id` на `TG_CHAT_ID`
   (число) и отправляет остальные поля (`text`, `parse_mode`,
   `disable_notification` и т. п.) как есть; `getMe` и прочие методы
-  проксируются без изменений;
+  проксируются без изменений; для HTTP/2-клиентов ответ может не завершаться —
+  Alertmanager ходит по HTTP/1.1 (`enable_http2: false`);
 - ответ Telegram возвращается с тем же статусом и телом; ошибка сети до
   Telegram → `502`; токены не логируются.
 
@@ -202,6 +207,9 @@ egress на `api.telegram.org` не нужен. Сетевые политики 
 
 ## Риски / Trade-offs
 
+- [HTTP/2 до Cloudflare не завершает поток ответа] → Alertmanager ходит по
+  HTTP/1.1 (`telegram_configs.http_config.enable_http2: false`); проверено
+  тестовым алертом (firing и RESOLVED без ошибок).
 - [Канал зависит от внешнего Cloudflare Worker] → Worker минимален (проверка
   токена + прокси), код и тесты в git; при сбое CF Alertmanager ретраит по
   notification log.

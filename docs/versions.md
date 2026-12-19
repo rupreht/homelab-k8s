@@ -280,10 +280,23 @@ k8s/monitoring/kube-prometheus-stack-values.yaml` рендерит Secret
 `alertmanager-monitoring-kube-prometheus-alertmanager` с `telegram_configs:`,
 `api_url: https://tg-relay.rupreht.ru`, `inhibit_rules:` и маршрутом `Watchdog`
 в `null`-receiver; Alertmanager CR содержит `spec.secrets:
-[alertmanager-telegram]`. Живая проверка (деплой Worker, Secret, `helm upgrade`,
-тестовый алерт в чате) — после шагов оператора из
-`k8s/monitoring/alert-delivery/README.md` (нужны токен Telegram-бота и доступ к
-Cloudflare).
+[alertmanager-telegram]`.
+
+Живая проверка 19.12.2026: Worker `tg-relay` задеплоен (`tg-relay.rupreht.ru`,
+custom domain; `wrangler@4.176.0`), секреты `RELAY_SECRET`/`TG_BOT_TOKEN`/
+`TG_CHAT_ID` заданы, Secret `monitoring/alertmanager-telegram` создан,
+`helm upgrade` kube-prometheus-stack 96.8.1 применён. Alertmanager (receiver
+`alerts`, `telegram_configs` → `https://tg-relay.rupreht.ru`, `Watchdog` →
+`null`, `receivers: ["null"]`) доставил тестовый `ObservabilitySmokeTestAlert`
+(firing, счётчик `notifications_total` 7→8) и `RESOLVED` через ~280 с (8→9).
+Выявлено и исправлено в процессе: HTTP/2-поток ответа Cloudflare на
+`tg-relay.rupreht.ru` не закрывается (тело приходит, клиент висит до таймаута),
+из-за чего Alertmanager получал `http2: client connection lost`
+(`failed_total{reason="other"}` = 5); в `telegram_configs.http_config` добавлен
+`enable_http2: false` (HTTP/1.1, ~0,3 с на запрос), после чего доставка
+стабильна без новых ошибок. Откат (шаг 1: `route.receiver: null` +
+`helm upgrade`) и возврат доставки проверены; удаление Secret и
+`wrangler delete` на живом контуре не выполнялись (чтобы не ломать канал).
 
 ## 5. Как проверить самому
 

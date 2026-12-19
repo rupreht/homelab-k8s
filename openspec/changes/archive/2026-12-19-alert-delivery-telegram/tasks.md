@@ -7,7 +7,7 @@
 
 ## 1. Подготовка
 
-- [ ] 1.1 Создать Telegram-бота (BotFather), добавить в чат дежурного, получить
+- [x] 1.1 Создать Telegram-бота (BotFather), добавить в чат дежурного, получить
       токен и `chat_id`; сохранить значения вне git (менеджер секретов
       оператора). Проверка: токен и `chat_id` есть в менеджере секретов
       оператора; валидность токена проверяется через релей на шаге 2.2
@@ -27,7 +27,7 @@
       k8s/monitoring/alert-delivery/tg-relay/worker.test.mjs` — все тесты
       проходят (403 на неверный токен, 404 на чужой путь, подмена `chat_id`,
       `getMe` без изменений, 500 при неполном env).
-- [ ] 2.2 Задать секреты Worker и задеплоить его по инструкции D4 `design.md`
+- [x] 2.2 Задать секреты Worker и задеплоить его по инструкции D4 `design.md`
       (вариант A: `npx wrangler@4.176.0 login`; или вариант B:
       `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`): `secret put
       TG_BOT_TOKEN`, `TG_CHAT_ID`, `RELAY_SECRET`; `npx wrangler@4.176.0
@@ -53,7 +53,7 @@
       monitoring -f k8s/monitoring/kube-prometheus-stack-values.yaml` рендерит
       Secret с `telegram_configs:`, `api_url: https://tg-relay.rupreht.ru` и
       маршрутом `Watchdog` в `null`-receiver.
-- [ ] 3.2 Создать Secret `alertmanager-telegram` в `monitoring`
+- [x] 3.2 Создать Secret `alertmanager-telegram` в `monitoring`
       (`relay-token` = `RELAY_SECRET`, `chat-id` = `1`) и применить values:
       `helm upgrade --install monitoring prometheus-community/kube-prometheus-stack
       --version 96.8.1 --namespace monitoring -f
@@ -64,7 +64,7 @@
       `kubectl -n monitoring port-forward
       svc/monitoring-kube-prometheus-alertmanager 9093:9093 &` и `curl -s
       localhost:9093/-/ready` → `OK`; в логах нет `error loading config`.
-- [ ] 3.3 Проверить, что сгенерированный конфиг содержит интеграцию и
+- [x] 3.3 Проверить, что сгенерированный конфиг содержит интеграцию и
       `inhibit_rules`. Проверка: `kubectl -n monitoring get secret
       alertmanager-monitoring-kube-prometheus-alertmanager-generated -o
       jsonpath='{.data.alertmanager\.yaml\.gz}' | base64 -d | gunzip | rg -n
@@ -74,7 +74,7 @@
 
 ## 4. Сценарии проверки [US1][US2][US3]
 
-- [ ] 4.1 [US1] Применить тестовое `PrometheusRule` из README (алерт
+- [x] 4.1 [US1] Применить тестовое `PrometheusRule` из README (алерт
       `ObservabilitySmokeTestAlert`, `firing`), через 2–3 минуты проверить
       доставку, затем удалить правило и дождаться `RESOLVED`. Проверка: `curl
       -s localhost:9093/metrics | rg
@@ -82,14 +82,14 @@
       вырос на ≥1, `alertmanager_notifications_failed_total` не растёт;
       сообщение с `ObservabilitySmokeTestAlert` есть в чате Telegram (и
       `RESOLVED` после удаления правила).
-- [ ] 4.2 [US1] Проверить отказ релея без действительного токена и
+- [x] 4.2 [US1] Проверить отказ релея без действительного токена и
       независимость от блокировки Telegram. Проверка: `curl -s -o /dev/null -w
       '%{http_code}' -X POST https://tg-relay.rupreht.ru/botinvalid/sendMessage
       -d '{}'` → `403`; из пода `kubectl run tg-check --rm -i --restart=Never
       --image=busybox:1.38.0 -- sh -c 'nc -z -w 5 149.154.166.110 443; echo
       rc=$?'` → timeout (`rc=1`), при этом тестовый алерт из 4.1 доставлен в
       Telegram.
-- [ ] 4.3 [US2] Проверить `Watchdog`: `curl -s
+- [x] 4.3 [US2] Проверить `Watchdog`: `curl -s
       'localhost:9093/api/v2/alerts?active=true' | jq -r
       '.[].labels.alertname' | sort -u` и чат Telegram. Проверка: `Watchdog` есть
       в списке Alertmanager, но сообщений `Watchdog` в чате нет.
@@ -112,13 +112,13 @@
       'tg-relay|wrangler@4\.176\.0|compatibility_date' docs/versions.md
       docs/plan.md` находит записи; `openspec validate
       alert-delivery-telegram --strict` проходит без ошибок.
-- [ ] 5.3 Проверить идемпотентность на живом контуре: повторно `helm upgrade
+- [x] 5.3 Проверить идемпотентность на живом контуре: повторно `helm upgrade
       --install monitoring ... -f k8s/monitoring/kube-prometheus-stack-values.yaml`
       и `cd k8s/monitoring/alert-delivery/tg-relay && npx wrangler@4.176.0
       deploy`. Проверка: обе команды завершаются кодом `0`; Alertmanager
       `Running` без рестартов конфига-ошибок; в Cloudflare один Worker `tg-relay`
       и один custom domain `tg-relay.rupreht.ru`.
-- [ ] 5.4 Проверить откат по разделу «Откат» `design.md` (вернуть
+- [x] 5.4 Проверить откат по разделу «Откат» `design.md` (вернуть
       `alertmanager.config` с receiver `null` + `helm upgrade`, удалить Secret,
       удалить Worker `wrangler delete`; затем вернуть доставку по порядку
       применения). Если откат не выполнялся на живом кластере — зафиксировать

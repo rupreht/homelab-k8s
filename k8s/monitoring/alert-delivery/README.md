@@ -156,6 +156,8 @@ node --test k8s/monitoring/alert-delivery/tg-relay/worker.test.mjs
 `fail 0` (403 на неверный токен, 404 на чужой путь, подмена `chat_id`,
 `getMe` без изменений, `502` при сетевой ошибке, `500` при неполном env).
 
+Проверено 19.12.2026: `node --test` — `tests 6`, `pass 6`, `fail 0`.
+
 ### Релей в Cloudflare
 
 ```bash
@@ -169,6 +171,11 @@ curl -s -X POST https://tg-relay.rupreht.ru/bot<RELAY_SECRET>/sendMessage \
 
 Ожидаемо: `403` на неверный токен, `true` на `getMe`, `true` на `sendMessage`
 и сообщение `tg-relay smoke` в чате дежурного.
+
+Проверено 19.12.2026: Worker задеплоен (`tg-relay.rupreht.ru`, custom domain),
+неверный токен → `403`, `getMe` → `{"ok":true,"username":"RuprechtHomeBot",...}`,
+`sendMessage` → `{"ok":true,"message_id":...}`, сообщение пришло в личный чат
+оператора (`chat_id` получен через `getUpdates`).
 
 ### Alertmanager в кластере
 
@@ -185,6 +192,11 @@ curl -s localhost:9093/-/ready
 Ожидаемо: Secret существует; rollout успешен; в конфиге есть `telegram_configs:`,
 `api_url: https://tg-relay.rupreht.ru`, `inhibit_rules:` и маршрут `Watchdog` в
 `null`; `/-/ready` → `OK`; в логах Alertmanager нет `error loading config`.
+
+Проверено 19.12.2026: Secret и rollout в порядке; в конфиге `receiver: alerts`,
+`telegram_configs` с `api_url: https://tg-relay.rupreht.ru`,
+`http_config.enable_http2: false`, `inhibit_rules:`; `Watchdog` имеет
+`receivers: ["null"]`; `/-/ready` → `OK`.
 
 ### Сценарий: тестовый алерт доходит до Telegram
 
@@ -225,6 +237,13 @@ kubectl delete -f test-rule.yaml
 пришло в чат дежурного; после удаления правила приходит `RESOLVED`
 (`resolve_timeout` 5m).
 
+Проверено 19.12.2026: `ObservabilitySmokeTestAlert` появился в Alertmanager через
+~40 с, `alertmanager_notifications_total{integration="telegram"}` вырос (7→8),
+`failed_total` не увеличился, сообщение пришло в Telegram; после удаления
+правила через ~280 с пришёл `RESOLVED` (счётчик 8→9, новых ошибок нет). До
+фикса HTTP/1.1 (`enable_http2: false`) Alertmanager получал `http2: client
+connection lost` (`failed_total{reason="other"}` = 5) — см. «Диагностика».
+
 ### Сценарий: `Watchdog` не шумит в чате
 
 ```bash
@@ -233,6 +252,9 @@ curl -s 'localhost:9093/api/v2/alerts?active=true' | jq -r '.[].labels.alertname
 
 Ожидаемо: `Watchdog` есть в списке Alertmanager, но сообщений `Watchdog` в чате
 Telegram нет.
+
+Проверено 19.12.2026: `Watchdog` активен с `receivers: ["null"]`, сообщений с
+`Watchdog` в чате нет.
 
 ### Сценарий: доставка не зависит от прямого доступа к Telegram
 
@@ -243,6 +265,9 @@ kubectl run tg-check --rm -i --restart=Never --image=busybox:1.38.0 -- \
 
 Ожидаемо: `rc=1` (прямой TCP до Telegram недоступен, timeout), при этом
 тестовый алерт из предыдущего сценария доставляется через релей.
+
+Проверено 19.12.2026: `nc -z -w 5 149.154.166.110 443` → `rc=1`, доставка через
+релей работает.
 
 ## Полезные параметры
 
@@ -256,6 +281,7 @@ kubectl run tg-check --rm -i --restart=Never --image=busybox:1.38.0 -- \
 | Secret кластера | `monitoring/alertmanager-telegram` | `relay-token` (= `RELAY_SECRET`), `chat-id` (= `1`, placeholder) |
 | Маршрут | `alertmanager.config.route` | по умолчанию `alerts`; `Watchdog` → `null` |
 | Формат сообщений | `alertmanager.config.receivers` | `parse_mode: HTML`, `send_resolved: true` |
+| Транспорт до релея | `alertmanager.config.receivers` (`http_config`) | `enable_http2: false` — HTTP/1.1 (HTTP/2 до Cloudflare не завершает поток ответа) |
 
 ## Диагностика
 
@@ -270,11 +296,17 @@ kubectl run tg-check --rm -i --restart=Never --image=busybox:1.38.0 -- \
 | Метрики доставки растут, сообщений в чате нет | неверный `TG_CHAT_ID` или `TG_BOT_TOKEN`; бот не добавлен в чат — проверить `getUpdates`/`getMe` через релей и обновить секреты Worker |
 | `ObservabilitySmokeTestAlert` не появляется | правило без метки `release: monitoring` (её требует `ruleSelector`) или `for` > времени ожидания |
 | В чат приходит `Watchdog` | нарушен маршрут `Watchdog` → `null` в `alertmanager.config.route.routes` |
+| В логах Alertmanager `Post ...: http2: client connection lost`, растёт `failed_total{reason="other"}` | HTTP/2-поток ответа Cloudflare на `tg-relay.rupreht.ru` не закрывается (тело приходит, клиент висит до таймаута); в `telegram_configs.http_config` должен быть `enable_http2: false` (HTTP/1.1 стабилен) — проверить сгенерированный конфиг |
+| Сообщения уходят в личный чат, а не в группу | `TG_CHAT_ID` Worker задан личным chat id; написать сообщение в группу и обновить `TG_CHAT_ID` через `wrangler secret put` |
 
 ## Удаление / откат
 
-Полный откат на живом кластере не проверялся (причина фиксируется в changelog
-компонента/`tasks.md`); порядок:
+Проверено 19.12.2026 (шаг 1): при переводе `route.receiver` на `null` +
+`helm upgrade` конфиг Alertmanager обновляется (`receiver: "null"`, доставка
+отключается), после возврата values доставка возобновляется (тестовый алерт
+доставлен: счётчик `notifications_total` 9→10, `failed_total` не рос). Шаги 2–3
+(удаление Secret и `wrangler delete`) на живом контуре не выполнялись — чтобы не
+ломать рабочий канал; команды ниже идемпотентны. Порядок:
 
 ```bash
 # 1) Вернуть alertmanager.config и alertmanagerSpec.secrets к прежним values
