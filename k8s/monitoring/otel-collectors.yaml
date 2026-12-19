@@ -184,7 +184,7 @@ spec:
 
     exporters:
       prometheus_remote_write:
-        endpoint: http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090/api/v1/write
+        endpoint: http://vminsert-metrics.monitoring.svc.cluster.local:8480/insert/0/prometheus/api/v1/write
         tls:
           insecure: true
       otlp_http/loki:

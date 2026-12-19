@@ -1,0 +1,69 @@
+# victoria-metrics-operator — оператор VictoriaMetrics (CRD VMCluster/VMAgent/VMAlert).
+#
+# Чарт: victoria-metrics-operator 0.69.0 (app/оператор v0.76.0), релиз
+# `victoria-metrics-operator` в namespace `monitoring`. Установка (идемпотентно):
+#   helm repo add vm https://victoriametrics.github.io/helm-charts
+#   helm repo update
+#   helm upgrade --install victoria-metrics-operator vm/victoria-metrics-operator \
+#     --version 0.69.0 --namespace monitoring \
+#     -f k8s/monitoring/victoria-metrics-operator-values.yaml
+#
+# В закрытом контуре — локальный tgz без repo add:
+#   helm upgrade --install victoria-metrics-operator \
+#     /opt/offline/charts/victoria-metrics-operator-0.69.0.tgz \
+#     --version 0.69.0 --namespace monitoring \
+#     -f k8s/monitoring/victoria-metrics-operator-values.yaml
+#
+# Почему так (openspec/changes/alerting-fault-tolerance/design.md):
+#   * CRD VictoriaMetrics (VMCluster/VMAgent/VMAlert/...) ставятся из чарта
+#     (crds.enabled: true, аннотация helm.sh/resource-policy: keep);
+#   * оператор конвертирует существующие Prometheus-CRD (ServiceMonitor,
+#     PodMonitor, PrometheusRule, Probe, ScrapeConfig) в VMServiceScrape/
+#     VMPodScrape/VMRule/VMProbe/VMScrapeConfig; enable_converter_ownership
+#     добавляет ownerReferences, чтобы удалённые исходные объекты не оставляли
+#     «сиротские» VM-объекты;
+#   * версия метрик фиксируется явно (global.versions.metrics: v1.158.0) —
+#     тот же тег для vmagent/vmalert/vmselect/vminsert/vmstorage (пины —
+#     docs/versions.md, образы — images/common/images.list);
+#   * serviceMonitor создаёт VMServiceScrape оператора (метрики оператора) с
+#     меткой release=monitoring, чтобы его собирал VMAgent `scraper`.
+
+crds:
+  enabled: true
+  # plain: true — CRD ставятся из subchart crds/ (Helm применяет их ДО шаблонов,
+  # иначе VMServiceScrape из этого же релиза не мапится: "ensure CRDs are
+  # installed first"). CRD иммутабельны; обновление — вручную kubectl apply.
+  plain: true
+  # CRD cleanup/upgrade jobs выключены (дефолт) — никаких плавающих образов
+  # (busybox) и лишних Job'ов при применении/обновлении.
+  cleanup:
+    enabled: false
+  upgrade:
+    enabled: false
+
+replicaCount: 1
+
+global:
+  versions:
+    metrics: "v1.158.0"
+
+operator:
+  # Конвертация Prometheus-CRD включена (дефолт оператора).
+  disable_prometheus_converter: false
+  # Удалять сконвертированные VM-объекты вместе с исходными Prometheus-CRD.
+  enable_converter_ownership: true
+
+serviceMonitor:
+  enabled: true
+  # VMServiceScrape (нативный CR VictoriaMetrics Operator).
+  vm: true
+  extraLabels:
+    release: monitoring
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi

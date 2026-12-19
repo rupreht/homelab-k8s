@@ -5,10 +5,11 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **19.12.2026** (добавлен пин доставки алертов
-Telegram: Cloudflare Worker `tg-relay`, `wrangler@4.176.0`; observability —
-18.12.2026: kube-prometheus-stack 96.8.1, opentelemetry-operator 0.132.0,
-loki 7.7.0, tempo 1.24.4).
+Дата последней проверки: **19.12.2026** (замена Prometheus на VictoriaMetrics
+и отказоустойчивость алертов: чарт `victoria-metrics-operator` 0.69.0,
+VictoriaMetrics v1.158.0, Alertmanager ×2, heartbeat Worker `tg-relay`;
+ранее 18.12.2026 — kube-prometheus-stack 96.8.1, opentelemetry-operator
+0.132.0, loki 7.7.0, tempo 1.24.4).
 
 ## 1. Пины
 
@@ -23,7 +24,8 @@ loki 7.7.0, tempo 1.24.4).
 | Gateway API (CRD) | **v1.6.3** | `images/onprem/build.sh` (`GATEWAY_API_VERSION`), [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md) | `github.com/kubernetes-sigs/gateway-api` |
 | TopoLVM | чарт **17.4.0** / app **0.43.0** | [`../k8s/storage/topolvm/values.yaml`](../k8s/storage/topolvm/values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh` | `github.com/topolvm/topolvm` |
 | metrics-server | чарт **3.14.0** / app **0.9.0** | [`../k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | `metrics-server/metrics-server` |
-| kube-prometheus-stack (метрики, алерты, Grafana) | чарт **96.8.1** / app **v0.96.0** | [`../k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo prometheus-community/kube-prometheus-stack --versions` (18.12.2026) |
+| kube-prometheus-stack (Grafana, Alertmanager, CRD, экспортёры; Prometheus отключён с 19.12.2026) | чарт **96.8.1** / app **v0.96.0** | [`../k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo prometheus-community/kube-prometheus-stack --versions` (18.12.2026) |
+| VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | чарт **victoria-metrics-operator 0.69.0** / оператор **v0.76.0** / VictoriaMetrics **v1.158.0** (образы `victoriametrics/operator:v0.76.0`, `operator:config-reloader-v0.76.0`, `vmagent`/`vmalert:v1.158.0`, `vmselect`/`vminsert`/`vmstorage:v1.158.0-cluster` — дайджесты в `images/common/images.list`) | [`../k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`../k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo vm/victoria-metrics-operator --versions` → 0.69.0 (19.12.2026); releases `VictoriaMetrics/operator` v0.76.0 (27.11.2026), `VictoriaMetrics/VictoriaMetrics` v1.158.0 (07.12.2026); дайджесты сверены `crane digest` 19.12.2026 |
 | OpenTelemetry Operator (CRD/Collector) | чарт **0.132.0** / app **0.165.0** | [`../k8s/monitoring/`](../k8s/monitoring/), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo open-telemetry/opentelemetry-operator --versions` (18.12.2026) |
 | Loki (логи, single-binary) | чарт **7.7.0** / app **3.6.20** | [`../k8s/monitoring/loki-values.yaml`](../k8s/monitoring/loki-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/loki --versions` (18.12.2026) |
 | Tempo (трейсы, single-binary) | чарт **1.24.4** / app **2.9.0** | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/tempo --versions` (18.12.2026); чарт помечен `deprecated: true` (миграция в `grafana-community/helm-charts`), берём последнюю стабильную версию из `grafana/tempo` по design.md |
@@ -37,7 +39,7 @@ loki 7.7.0, tempo 1.24.4).
 | helm | `v3.22.1` (linux-amd64) | `images/onprem/build.sh` (`HELM_TGZ`), `images/cloud/build.sh` | `get.helm.sh` |
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
 | MikroTik RouterOS | **7.25.3** (фактическая прошивка; было 7.21.1) | [`../mikrotik/README.md`](../mikrotik/README.md) | `/system/resource/print` на роутере, 17.12.2026 |
-| Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram) | `wrangler@4.176.0`, `compatibility_date = "2026-12-18"`; рантайм — Cloudflare Workers (вне кластера) | [`../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | `npm view wrangler version` → `4.176.0` (19.12.2026); Node `v26.15.0` / npx `11.21.3` на машине оператора |
+| Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | `wrangler@4.176.0`, `compatibility_date = "2026-12-18"`; рантайм — Cloudflare Workers (вне кластера) | [`../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | `npm view wrangler version` → `4.176.0` (19.12.2026); Node `v26.15.0` / npx `11.21.3` на машине оператора |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.3.0** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
 
 > **Пины ≠ фактическое состояние.** Ноды пока работают на **v1.36.7**
@@ -322,6 +324,68 @@ Alertmanager разрешил `KubeProxyDown` за `resolve_timeout` 5m (одн�
 (объекты не вернулись). Откат (вернуть `kubeProxy.enabled: true` +
 `helm upgrade`) на живом контуре не выполнялся, чтобы не возвращать ложный
 алерт в Telegram.
+
+### 2026-12-19 — Замена Prometheus на VictoriaMetrics, отказоустойчивость алертов (`alerting-fault-tolerance`)
+
+Проблема: Prometheus и Alertmanager были по одной реплике на `nuc1` с
+локальными PVC — потеря `nuc1` лишала и оценки правил, и доставки; `Watchdog`
+шёл в `null`, о молчании мониторинга никто не сообщал; на `nuc3` в
+`vip_interface` был неверный интерфейс. Решение: Prometheus выведен
+(`prometheus.enabled: false`), метрики переведены на VictoriaMetrics:
+`VMCluster` `metrics` (3× `vmstorage` по 10Gi на `nuc1`/`nuc2`/`nuc3`,
+`replicationFactor: 2`, `retentionPeriod: 15d`; 2× `vminsert`/`vmselect` на
+`nuc1`/`nuc2`, `dedup.minScrapeInterval: 30s`), `VMAgent` `scraper` ×2
+(scrape 30s, `release: monitoring`), `VMAlert` `ruler` ×2 (правила
+`PrometheusRule` → `VMRule`, notifier → Alertmanager). `kube-prometheus-stack`
+остаётся для Grafana, Alertmanager (2 реплики, PVC 1Gi на реплику, gossip),
+CRD/экспортёров/дашбордов/правил; датасорс Grafana и
+`otel-gateway.prometheus_remote_write` переведены на `vmselect`/`vminsert`.
+Control-plane ServiceMonitor'ы авторизуются токеном `victoriametrics-scrape-token`
+(SA/RBAC в `victoriametrics.yaml`). Alertmanager: `Watchdog` → `/heartbeat`
+Cloudflare Worker (Durable Object `Heartbeat`, порог 5 минут: тревога и
+восстановление в Telegram); Telegram-шаблон `telegram.bounded.message` (до 5
+firing + 5 resolved, summary ≤180 символов) — после инцидента с fallback
+«message length exceeds Telegram limits» на группе из 11 алертов; `Watchdog`
+интервалы `group_interval: 20s`/`repeat_interval: 25s` (heartbeat ~60 с).
+
+Пины: `victoria-metrics-operator` 0.69.0 (оператор v0.76.0), VictoriaMetrics
+v1.158.0, 7 образов с дайджестами в `images/common/images.list` (сверены
+`crane digest` 19.12.2026), чарт `victoria-metrics-operator-0.69.0.tgz` в
+офлайн-наборе (`images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`);
+`wrangler@4.176.0` / `compatibility_date = "2026-12-18"` без изменений.
+
+Проверено 19.12.2026: `node --test worker.test.mjs` — `tests 12`, `pass 12`,
+`fail 0`; `helm upgrade --install victoria-metrics-operator ... --version
+0.69.0` и `helm upgrade --install monitoring ... --version 96.8.1` применены;
+VMCluster pods: `vmstorage` ×3 (`nuc1`/`nuc2`/`nuc3`), `vminsert`/`vmselect`/
+`vmagent`/`vmalert` ×2 на `nuc1`/`nuc2`, `alertmanager` ×2 (`nuc1`/`nuc2`);
+PVC `vmstorage` 3×10Gi и Alertmanager 2×1Gi `Bound`; конвертация CRD 54 → 60
+VM-объектов; VMAlert загрузил 34 группы правил; `up` в VMSelect `success`
+(job'ы `node-exporter`, `kube-state-metrics`, `otel-gateway`, `apiserver`,
+`kubelet` — `up=1`); OTLP `otel_smoke_metric` → `vminsert` → запрос
+`success`; перезапуск `vmstorage-metrics-0` (PVC сохранён, метрика доступна);
+Grafana datasource `prometheus` health `OK`; тестовый `ObservabilitySmokeTestAlert`
+— ровно одно сообщение в Telegram (суммарный прирост
+`notifications_total{integration="telegram"}` = 1, `failed_total` = 0);
+длинная группа из 7 алертов доставлена без ошибки длины; heartbeat раз в ~60 с
+(`lastSeen`), silence на `Watchdog` → через ~4.5 мин `stale: true`,
+`alerted: true` (одна тревога), снятие silence → восстановление (`stale:
+false`, `alerted: false`, одно сообщение); отказ `nuc1` (остановка
+`kubelet`+`containerd` на ~2.5 мин): `nuc1` `NotReady`, API через VIP
+доступен, `vmselect`/`vmalert`/`vmagent`/`alertmanager` на `nuc2` работают,
+тестовый алерт доставлен с живого экземпляра Alertmanager (`Notify success`,
+`failed_total=0`), heartbeat оставался свежим; после возврата `nuc1` все ноды
+`Ready`, поды/PVC вернулись. Идемпотентность `helm upgrade`/`wrangler deploy`
+подтверждена; откат маршрута `Watchdog` → `null` и откат Worker на предыдущую
+версию проверены; старый PVC Prometheus 15Gi удалился вместе с Prometheus CR (`prometheus.enabled:
+false`, ownerRef) — подтверждено отсутствие PVC/сервиса.
+Ограничения: откат Worker на версию до миграции Durable Object (`v1`)
+невозможен (Cloudflare code 10210) — откатывается только на предыдущую
+DO-версию; перед деплоем Worker в аккаунте Cloudflare создан workers.dev
+субдомен `rupreht` (code 10063 при `wrangler deploy`); старый PVC Prometheus
+удалён при отключении Prometheus (`prometheus.enabled: false`, ownerRef), поэтому
+откат на Prometheus возможен только с пустой историей метрик; полный откат
+стека на живом контуре не выполнялся (порядок — в README).
 
 ## 5. Как проверить самому
 

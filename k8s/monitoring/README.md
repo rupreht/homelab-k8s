@@ -1,25 +1,32 @@
-# Monitoring — централизованные метрики, логи и трейсы (OpenTelemetry + Grafana-стек)
+# Monitoring — централизованные метрики, логи и трейсы (VictoriaMetrics + OpenTelemetry + Grafana)
 
 Единый контур наблюдаемости лаборатории в namespace `monitoring`:
-**kube-prometheus-stack** (Prometheus, Alertmanager, Grafana, node-exporter,
-kube-state-metrics, prometheus-operator) + **OpenTelemetry Operator/Collector**
-(агент логов и шлюз приёма OTLP) + **Loki** (логи) + **Tempo** (трейсы).
-Grafana доступна из LAN по `https://grafana.homelab.lan` на LB-IP
-`192.168.88.212`; в WAN не публикуется. Change:
-`openspec/changes/centralized-observability/`.
+**VictoriaMetrics** (`VMCluster` `metrics`, `VMAgent` `scraper`, `VMAlert`
+`ruler` через оператор `victoria-metrics-operator` 0.69.0 / v0.76.0) —
+хранение, сбор и оценка правил алертов; **kube-prometheus-stack** 96.8.1 без
+Prometheus (`prometheus.enabled: false`) — Grafana, Alertmanager (2 реплики),
+CRD `ServiceMonitor`/`PrometheusRule`, node-exporter, kube-state-metrics,
+prometheus-operator; **OpenTelemetry Collector** (агент логов и шлюз OTLP) +
+**Loki** (логи) + **Tempo** (трейсы). Grafana доступна из LAN по
+`https://grafana.homelab.lan` на LB-IP `192.168.88.212`; в WAN не публикуется.
+Change: `openspec/changes/centralized-observability/`,
+`openspec/changes/alerting-fault-tolerance/` (замена Prometheus на
+VictoriaMetrics и отказоустойчивость алертов).
 
 ## Файлы
 
 | Файл | Назначение |
 |---|---|
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
-| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1** (Prometheus 15Gi/15d/12GiB, Alertmanager 1Gi, Grafana 1Gi + datasources Loki/Tempo, Secret `grafana-admin`) |
+| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false` |
+| `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
+| `victoriametrics.yaml` | CR `VMCluster` `metrics` (3× vmstorage по 10Gi, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
 | `loki-values.yaml` | Values чарта `grafana/loki` **7.7.0** (single-binary, filesystem, PVC 10Gi, retention 168h, лимиты, OTLP-маппинг labels) |
 | `tempo-values.yaml` | Values чарта `grafana/tempo` **1.24.4** (single-binary, local, PVC 10Gi, retention 168h) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
-| `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → Prometheus/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
+| `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
 | `grafana-gateway.yaml` | Cilium Gateway `grafana-gateway` (LB-IP `.212`, TLS `grafana-tls`), HTTPRoute `grafana` и редирект 80→443 |
-| `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker, тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
+| `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
 | `tls/issue-cert.sh` | Выпуск сертификата `grafana.homelab.lan` от `homelab-ca` (ключи вне git, `~/.homelab-ca/`) |
 | `README.md` | этот файл |
 
@@ -34,37 +41,51 @@ Grafana доступна из LAN по `https://grafana.homelab.lan` на LB-IP
 
 ```
  приложения (OTLP 4317/4318) ─┐
-                               ▼
- /var/log/pods ── otel-agent (DaemonSet, filelog+k8s_attributes+transform)
-                               │ OTLP
+ /var/log/pods ─ otel-agent ──┤
                                ▼
                    otel-gateway.monitoring.svc:4317/4318
-                    ├── metrics → Prometheus :9090 /api/v1/write (remote_write)
+                    ├── metrics → vminsert-metrics:8480 /insert/0/prometheus/api/v1/write
                     ├── logs    → Loki :3100 /otlp/v1/logs
                     └── traces  → Tempo :4317
- Prometheus ← ServiceMonitor'ы (node-exporter, kube-state-metrics, metrics-server,
-              operator, OTel Collector, kubelet/apiserver/etcd/...)
+
+ VMAgent scraper (×2) ── scrape ServiceMonitor/PodMonitor (release=monitoring)
+        │  remote_write (dedup.minScrapeInterval=30s)
+        ▼
+ VMCluster metrics: vmstorage ×3 (nuc1/nuc2/nuc3, RF=2, PVC 10Gi)
+        │  vmselect (×2) — Grafana datasource, запросы
+        ▼
+ VMAlert ruler (×2) ── правила PrometheusRule → VMRule (конвертация оператором)
+        │  notifiers → monitoring-kube-prometheus-alertmanager:9093 (2 реплики)
+        ▼
+ Alertmanager (×2) ── Telegram → tg-relay (Cloudflare) → чат дежурного
+                   └─ Watchdog → /heartbeat tg-relay (dead-man switch, Durable Object)
+
  Grafana (LAN https://grafana.homelab.lan → Cilium Gateway .212) → datasources
-              Prometheus / Loki / Tempo (declarative)
+              Prometheus (VMSelect) / Loki / Tempo (declarative)
 ```
 
 Хранилище (TopoLVM, StorageClass `topolvm-thin-retain`, локальные LV без
-репликации): Prometheus 15Gi и Alertmanager 1Gi — `nuc1`; Loki 10Gi и Grafana
-1Gi — `nuc2`; Tempo 10Gi — `nuc3`.
+репликации): `vmstorage` 10Gi ×3 — по одному на `nuc1`/`nuc2`/`nuc3`
+(`replicationFactor: 2` переживает потерю одной ноды); Alertmanager 1Gi ×2 —
+`nuc1` + `nuc2`; Loki 10Gi и Grafana 1Gi — `nuc2`; Tempo 10Gi — `nuc3`.
+Stateless-компоненты VictoriaMetrics (`vminsert`, `vmselect`, `vmagent`,
+`vmalert`) — по 2 реплики на `nuc1`/`nuc2` (на `nuc3` только `vmstorage` —
+ёмкость RAM 3.9GiB).
 
 ## Предварительные требования
 
 1. Кластер v1.36.x, Cilium 1.20.5 с Gateway API и LB IPAM (пул
    `192.168.88.200–240`), TopoLVM с StorageClass `topolvm-thin-retain`,
    `homelab-ca` доверен нодам — см. `docs/plan.md`.
-2. Свободное место в thin-pool: ≥26Gi `nuc1`, ≥21Gi `nuc2`, ≥20Gi `nuc3`
-   (с учётом `spare-gb: 10GiB`) и ≥1.5Gi свободной RAM на `nuc3`.
-   Дублирующий стек `lens-metrics` удалён (освобождает 20Gi на `nuc2`).
+2. Свободное место в thin-pool: ≥11Gi на `nuc2`/`nuc3` (10Gi `vmstorage` +
+   1Gi Alertmanager) и ≥10Gi на `nuc1` с учётом существующих томов; при
+   нехватке — уменьшить PVC `vmstorage` (например до 8Gi) в
+   `k8s/monitoring/victoriametrics.yaml`.
 3. Для установки из интернета — `helm repo add` (см. «Установка»); в закрытом
    контуре — чарты `/opt/offline/charts/<чарт>-<версия>.tgz` и образы из
    `images/common/images.list` (или приватный registry `192.168.88.210:5000`).
-4. Созданы Secret'ы `grafana-admin` и `grafana-tls` (создаются вручную, в git
-   только команды/placeholder).
+4. Созданы Secret'ы `grafana-admin`, `grafana-tls` и `alertmanager-telegram`
+   (создаются вручную, в git только команды/placeholder).
 5. `metrics-server` чарт 3.14.0 (обновляется по values из
    `k8s/metrics-server/values.yaml`).
 6. Для доставки алертов в Telegram — Telegram-бот, добавленный в чат дежурного,
@@ -73,8 +94,10 @@ Grafana доступна из LAN по `https://grafana.homelab.lan` на LB-IP
 
 ## Установка
 
-Порядок важен: namespace → секреты → kube-prometheus-stack → Loki → Tempo →
-оператор OTel → коллекторы → Gateway → metrics-server → DNS.
+Порядок важен: namespace → секреты → kube-prometheus-stack (CRD/Grafana/
+Alertmanager, без Prometheus) → оператор VictoriaMetrics → VMCluster/VMAgent/
+VMAlert → Loki → Tempo → оператор OTel → коллекторы → Gateway → metrics-server →
+DNS.
 
 ```bash
 # 1) Namespace
@@ -99,6 +122,7 @@ kubectl -n monitoring create secret tls grafana-tls \
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
 helm repo add grafana https://grafana.github.io/helm-charts
+helm repo add vm https://victoriametrics.github.io/helm-charts
 helm repo update
 
 # 4) kube-prometheus-stack (в закрытом контуре: /opt/offline/charts/kube-prometheus-stack-96.8.1.tgz)
@@ -106,28 +130,37 @@ helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
   --version 96.8.1 --namespace monitoring \
   -f k8s/monitoring/kube-prometheus-stack-values.yaml
 
-# 5) Loki (в закрытом контуре: /opt/offline/charts/loki-7.7.0.tgz)
+# 5) Оператор VictoriaMetrics (CRD ставятся из subchart crds/ до шаблонов;
+#    в закрытом контуре: /opt/offline/charts/victoria-metrics-operator-0.69.0.tgz)
+helm upgrade --install victoria-metrics-operator vm/victoria-metrics-operator \
+  --version 0.69.0 --namespace monitoring \
+  -f k8s/monitoring/victoria-metrics-operator-values.yaml
+
+# 6) VMCluster/VMAgent/VMAlert, ServiceMonitor'ы самоконтроля и RBAC скрейпа
+kubectl apply -f k8s/monitoring/victoriametrics.yaml
+
+# 7) Loki (в закрытом контуре: /opt/offline/charts/loki-7.7.0.tgz)
 helm upgrade --install loki grafana/loki --version 7.7.0 \
   --namespace monitoring -f k8s/monitoring/loki-values.yaml
 
-# 6) Tempo (в закрытом контуре: /opt/offline/charts/tempo-1.24.4.tgz)
+# 8) Tempo (в закрытом контуре: /opt/offline/charts/tempo-1.24.4.tgz)
 helm upgrade --install tempo grafana/tempo --version 1.24.4 \
   --namespace monitoring -f k8s/monitoring/tempo-values.yaml
 
-# 7) OpenTelemetry Operator (в закрытом контуре: /opt/offline/charts/opentelemetry-operator-0.132.0.tgz)
+# 9) OpenTelemetry Operator (в закрытом контуре: /opt/offline/charts/opentelemetry-operator-0.132.0.tgz)
 helm upgrade --install opentelemetry-operator open-telemetry/opentelemetry-operator \
   --version 0.132.0 --namespace monitoring \
   -f k8s/monitoring/opentelemetry-operator-values.yaml
 
-# 8) Коллекторы, Service и ServiceMonitor'ы
+# 10) Коллекторы, Service и ServiceMonitor'ы (метрики → vminsert-metrics)
 kubectl apply -f k8s/monitoring/otel-collectors.yaml
 
-# 9) LAN-вход Grafana и DNS (A-запись grafana.homelab.lan → 192.168.88.212)
+# 11) LAN-вход Grafana и DNS (A-запись grafana.homelab.lan → 192.168.88.212)
 kubectl apply -f k8s/monitoring/grafana-gateway.yaml
 # файл mikrotik/dns-static-grafana.rsc скопировать на роутер (Winbox/файлы) и:
 #   /import file=dns-static-grafana.rsc
 
-# 10) metrics-server: ServiceMonitor в Prometheus (образ и чарт не меняются)
+# 12) metrics-server: ServiceMonitor в VMAgent (образ и чарт не меняются)
 helm upgrade --install metrics-server metrics-server/metrics-server \
   --version 3.14.0 -n kube-system -f k8s/metrics-server/values.yaml
 ```
@@ -136,58 +169,94 @@ helm upgrade --install metrics-server metrics-server/metrics-server \
 
 - В закрытом контуре `--version` оставляйте: он документирует пин, даже если
   чарт ставится из локального tgz (`helm upgrade --install ... /opt/offline/charts/<чарт>-<V>.tgz --version <V>`).
+- Для `victoria-metrics-operator` CRD ставятся из subchart `crds/` только при
+  `crds.plain: true` (иначе `VMServiceScrape` из того же релиза не мапится:
+  `ensure CRDs are installed first`); CRD иммутабельны, обновление — вручную
+  `kubectl apply` файла CRD нужной версии.
 - Оператор OTel создаёт для коллекторов `ServiceAccount`, `ClusterRole` и
   `ClusterRoleBinding` сам (`manager.createRbacPermissions: true` в values —
   нужно `k8s_attributes`-процессору). После смены этого флага перезапустите
   оператор: `kubectl -n monitoring rollout restart deploy/opentelemetry-operator`.
 - В `otel-collectors.yaml` образ коллектора — `opentelemetry-collector-contrib`
   0.165.0 (в k8s-дистрибутиве нет `prometheus_remote_write` экспортёра).
+- Control-plane ServiceMonitor'ы чарта авторизуются токеном Secret
+  `victoriametrics-scrape-token` (SA/RBAC — в `victoriametrics.yaml`), так как
+  при `prometheus.enabled: false` SA/Secret/ClusterRole Prometheus удаляются.
 
 ## Проверка
 
 ```bash
 # Поды и PVC
-kubectl -n monitoring get pods
+kubectl -n monitoring get pods -o wide
 kubectl -n monitoring get pvc
 kubectl -n monitoring get opentelemetrycollector
-kubectl -n monitoring get svc otel-gateway
+kubectl -n monitoring get svc | rg 'vm|alertmanager|otel-gateway'
 ```
 
-Ожидаемо (`18.12.2026`): все поды `Running`: `prometheus-...-0` (2/2,
-`nuc1`), `alertmanager-...-0` (2/2, `nuc1`), `grafana-0` (3/3, `nuc2`),
-`loki-0` (2/2, `nuc2`), `tempo-0` (1/1, `nuc3`), `opentelemetry-operator-...`,
-`otel-gateway-collector-...`, `otel-agent-collector-...` на каждой из трёх нод,
+Ожидаемо (проверено `19.12.2026`): все поды `Running`: `vmstorage-metrics-0..2`
+(по одному на `nuc2`/`nuc1`/`nuc3`), `vminsert-metrics-*` ×2, `vmselect-metrics-0/1`,
+`vmagent-scraper-*` ×2, `vmalert-ruler-*` ×2 (stateless — на `nuc1`/`nuc2`),
+`alertmanager-...-0/1` (2/2, `nuc1`/`nuc2`), `grafana-0` (3/3, `nuc2`),
+`loki-0` (2/2, `nuc2`), `tempo-0` (1/1, `nuc3`),
+`victoria-metrics-operator-...`, `opentelemetry-operator-...`,
+`otel-gateway-collector-...`, `otel-agent-collector-...` на каждой ноде,
 `monitoring-kube-prometheus-operator-...`, `monitoring-kube-state-metrics-...`,
-`monitoring-prometheus-node-exporter-...` ×3. PVC `Bound` на
-`topolvm-thin-retain`: 15Gi + 1Gi + 1Gi + 10Gi + 10Gi. Оба
+`monitoring-prometheus-node-exporter-...` ×3; подов `prometheus-*` нет.
+PVC `Bound` на `topolvm-thin-retain`: 3×10Gi (`vmstorage`) + 2×1Gi
+(`alertmanager`) + 1Gi `grafana` + 10Gi `loki` + 10Gi `tempo`. Оба
 `OpenTelemetryCollector` — `3/3` и `1/1`; `otel-gateway` — `ClusterIP` с
 портами `4317/TCP,4318/TCP,8888/TCP`.
 
 ```bash
-# Prometheus
-kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 &
-curl -s localhost:9090/-/ready                 # Prometheus Server is Ready.
-curl -s 'localhost:9090/api/v1/query?query=up' \
+# VictoriaMetrics: состав и репликация
+kubectl -n monitoring get pods -l app.kubernetes.io/name=vmstorage \
+  -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase
+kubectl -n monitoring get vmcluster metrics -o jsonpath='{.spec.replicationFactor}{"\n"}'   # 2
+kubectl -n monitoring get pod -l app.kubernetes.io/name=vminsert \
+  -o jsonpath='{.items[0].spec.containers[0].args}' | rg -o -- '-replicationFactor=2'
+
+# Конвертация Prometheus-CRD и метрики
+kubectl get prometheusrules,servicemonitors -A --no-headers | wc -l
+kubectl get vmrules,vmservicescrapes -A --no-headers | wc -l
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' | jq -r '.status'
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' \
   | jq -r '.data.result[].metric.job' | sort -u
 ```
 
-Ожидаемо: `Prometheus Server is Ready.`; в списке job'ов есть `node-exporter`,
-`kube-state-metrics`, `metrics-server`, `otel-agent`, `otel-gateway`,
-`apiserver`, `coredns`, `kubelet`, `kube-etcd`, `kube-scheduler`,
-`kube-controller-manager`, `grafana`, `monitoring-kube-prometheus-*`.
+Ожидаемо (`19.12.2026`): `vmstorage` — 3× `Running` на трёх разных нодах,
+`replicationFactor=2` и флаг `-replicationFactor=2` у `vminsert`;
+VM-объектов (`VMRule`/`VMServiceScrape`) не меньше исходных
+(`PrometheusRule`/`ServiceMonitor`; проверено 54 → 60 с учётом самоконтроля);
+`status: success`; в списке job'ов есть `node-exporter`, `kube-state-metrics`,
+`metrics-server`, `otel-agent`, `otel-gateway`, `apiserver`, `coredns`,
+`kubelet`, `grafana`.
+
+```bash
+# VMAlert: правила и отправка в Alertmanager
+kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
+curl -s localhost:8080/api/v1/rules | jq -r '.status, (.data.groups|length)'
+curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[].name' | sort -u | head
+```
+
+Ожидаемо (`19.12.2026`): `status: success`, 34 группы правил
+(`alertmanager.rules`, `etcd`, `general.rules`, `kube-apiserver-*`,
+`kube-prometheus-*`, `kubernetes-*`, `k8s.rules.*`, `node-exporter.rules` и др.);
+в логах VMAlert нет ошибок загрузки правил (предупреждения периода старта
+`lookup vminsert-metrics ... no such host` исчезают после создания `vminsert`).
 
 ```bash
 # Loki
 kubectl -n monitoring port-forward svc/loki 3100:3100 &
 curl -s localhost:3100/ready                    # ready
 curl -sG 'http://localhost:3100/loki/api/v1/query_range' \
-  --data-urlencode 'query={namespace="monitoring",container="prometheus"}' \
+  --data-urlencode 'query={namespace="monitoring",container="vmstorage"}' \
   --data-urlencode 'limit=5' | jq -r '.status, (.data.result|length)'
 ```
 
-Ожидаемо (`18.12.2026`): `ready`, `success`, `5`; в `stream` метки
-`namespace=monitoring`, `pod=prometheus-...`, `container=prometheus`,
-`node=nuc1` и уровня `detected_level=info`.
+Ожидаемо: `ready`, `success`, `5`; в `stream` метки `namespace=monitoring`,
+`pod=vmstorage-metrics-...`, `container=vmstorage`, `node=...` и уровень
+`detected_level=info`.
 
 ```bash
 # Tempo
@@ -212,20 +281,23 @@ for u in prometheus loki tempo; do
 done
 ```
 
-Ожидаемо (`18.12.2026`): `200` на `/login`, сертификат от `CN=homelab-ca` с
+Ожидаемо (`19.12.2026`): `200` на `/login`, сертификат от `CN=homelab-ca` с
 `CN=grafana.homelab.lan`; datasources типов `prometheus`, `loki`, `tempo` (и
-`alertmanager`), health каждого: `{"status":"OK", ...}`. `getent hosts
-grafana.homelab.lan` на ноде → `192.168.88.212` (после импорта
-`mikrotik/dns-static-grafana.rsc`).
+`alertmanager`); datasource `prometheus` (uid `prometheus`) указывает на
+`http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, health
+`{"status":"OK", ...}`. `getent hosts grafana.homelab.lan` на ноде →
+`192.168.88.212` (после импорта `mikrotik/dns-static-grafana.rsc`).
 
 ```bash
-# Правила алертов и Alertmanager
-kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 &
-curl -s localhost:9090/api/v1/rules | jq -r '.status, .data.groups[].name'
+# Метрики переживают перезапуск пода хранилища
+kubectl -n monitoring delete pod vmstorage-metrics-0
+kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s
+# (StatefulSet создаётся с OnDelete — kubectl rollout status для него недоступен)
 ```
 
-Ожидаемо: `success`, группы `alertmanager.rules`, `etcd`,
-`kube-prometheus-*`, `kubernetes-*`, `node-exporter`, `node.rules` и др.
+Ожидаемо (`19.12.2026`): под `vmstorage-metrics-0` снова `Running` (тот же PVC
+`vmstorage-db-vmstorage-metrics-0` на ноде `nuc2`), метрики доступны через
+`vmselect`, PVC в статусе `Bound`.
 
 Тестовый алерт (гарантированно `firing`, удалить после проверки):
 
@@ -254,17 +326,52 @@ spec:
 ```bash
 kubectl apply -f test-rule.yaml
 kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-alertmanager 9093:9093 &
-# через ~30–45 с (интервал оценки группы):
+# через ~60–90 с (конвертация PrometheusRule → VMRule, оценка 30s, group_wait 30s):
 curl -s localhost:9093/api/v2/alerts | jq -r '.[]|select(.labels.alertname=="ObservabilitySmokeTestAlert")|.labels.alertname+" ns="+.labels.namespace'
 # ObservabilitySmokeTestAlert ns=monitoring
 kubectl delete -f test-rule.yaml
-# из Prometheus алерт исчезает сразу после перезагрузки правил, из Alertmanager —
-# после resolve_timeout (5m)
 ```
 
-Проверено `18.12.2026`: правило загружается, алерт `firing` в Prometheus,
-`state=active` в Alertmanager; после удаления правила Prometheus: 0 алертов,
-Alertmanager: 0 после resolve.
+Проверено `19.12.2026`: правило конвертируется в `VMRule`, VMAlert загружает
+группу `observability-smoke-test` (в `/api/v1/rules` — `state: firing`), алерт
+`ObservabilitySmokeTestAlert` появляется в Alertmanager; при двух репликах
+VMAlert в Telegram приходит ровно одно сообщение (`alertmanager_notifications_total
+{integration="telegram"}` +1, `failed_total` не растёт). Длинная группа (>5
+алертов в одном namespace) доставляется ограниченным шаблоном
+`telegram.bounded.message` (до 5 firing + 5 resolved, без fallback-ошибки
+«message length exceeds Telegram limits»).
+
+Алерты, доставка в Telegram и dead-man switch (`Watchdog` → `/heartbeat`):
+см. [`alert-delivery/README.md`](alert-delivery/README.md), разделы «Проверка»
+(heartbeat, штатный `Watchdog`, молчание → тревога/восстановление).
+
+Отказ одной ноды (`nuc1`; проверено `19.12.2026` остановкой
+`kubelet`+`containerd` на `nuc1` — `systemctl stop kubelet containerd`, возврат —
+`systemctl start containerd && sleep 5 && systemctl start kubelet`; **только
+одна нода за раз**, etcd-кворум 2/3):
+
+```bash
+kubectl get nodes
+kubectl -n monitoring get pods -l app.kubernetes.io/name=vmstorage \
+  -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' | jq -r '.status'
+kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
+curl -s localhost:8080/api/v1/rules | jq -r '.status'
+```
+
+Ожидаемо: `nuc1` переходит в `NotReady`, API через VIP (`192.168.88.2:6443`)
+остаётся доступным (лидер kube-vip на `nuc2`/`nuc3`), `vmstorage`/`vminsert`/
+`vmselect`/`vmagent`/`vmalert`/`alertmanager` на `nuc2` продолжают работать,
+запросы `vmselect` — `success` (при необходимости с `isPartial`), правила
+VMAlert — `success`; тестовый алерт, сработавший во время недоступности `nuc1`,
+доставлен с живого экземпляра Alertmanager на `nuc2` (в логах `Notify success`,
+`failed_total=0`), heartbeat на релее остаётся свежим (`stale: false`). После
+возврата `nuc1` — все ноды `Ready`, поды и PVC вернулись на `nuc1`.
+
+> `KubeNodeNotReady` имеет `for: 15m` и при коротком (~2–3 мин) отказе не
+> успевает сработать — для проверки доставки используется тестовое правило,
+> реагирующее на пропажу `up{job="node-exporter"}`.
 
 Закрытость из WAN:
 
@@ -284,7 +391,7 @@ Gateway `.220` не менялся.
 |---|---|
 | OTLP gRPC (метрики/логи/трейсы) | `otel-gateway.monitoring.svc.cluster.local:4317` |
 | OTLP HTTP | `http://otel-gateway.monitoring.svc.cluster.local:4318` (`/v1/metrics`, `/v1/logs`, `/v1/traces`) |
-| Метрики самого Collector'а | `:8888/metrics` (scrape Prometheus) |
+| Метрики самого Collector'а | `:8888/metrics` (scrape VMAgent) |
 
 Переменные окружения для приложения (OpenTelemetry SDK):
 
@@ -303,13 +410,14 @@ env:
 `/var/log/pods` на каждой ноде и шлёт в Loki с метками
 `namespace/pod/container/node`.
 
-Минимальные smoke-проверки (порт-форвард `svc/otel-gateway 4318:4318`):
+Минимальные smoke-проверки (порт-форвард `svc/otel-gateway 4318:4318` и
+`svc/vmselect-metrics 8481:8481`):
 
 ```bash
-# Метрика: otel_smoke_metric → Prometheus через remote_write
+# Метрика: otel_smoke_metric → vminsert → vmstorage → vmselect
 curl -sS -X POST http://localhost:4318/v1/metrics -H 'Content-Type: application/json' \
   -d '{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"otel-smoke"}}]},"scopeMetrics":[{"metrics":[{"name":"otel_smoke_metric","gauge":{"dataPoints":[{"timeUnixNano":"'$(date +%s)000000000'","asDouble":1.5}]}}]}]}]}'
-curl -s 'localhost:9090/api/v1/query?query=otel_smoke_metric'   # status success, непустой result (≤60 с)
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=otel_smoke_metric'   # status success, непустой result (≤60 с)
 
 # Трейс: фиксированный trace_id → Tempo
 curl -sS -X POST http://localhost:4318/v1/traces -H 'Content-Type: application/json' \
@@ -324,28 +432,29 @@ curl -sG 'http://localhost:3100/loki/api/v1/query_range' \
 kubectl delete pod otel-log-smoke
 ```
 
-Проверено `18.12.2026`: `otel_smoke_metric` появилась в Prometheus с метками
-`job=otel-smoke`; трейс вернул `200` и спан `smoke-span`; лог `otel-log-smoke`
+Проверено `19.12.2026`: `otel_smoke_metric` появилась в VictoriaMetrics
+(`job=otel-smoke`), трейс вернул `200` и спан `smoke-span`; лог `otel-log-smoke`
 найден в Loki с метками namespace/pod/container/node.
 
 ## Доставка в закрытом контуре
 
 Чарты (`--version` обязателен): `kube-prometheus-stack-96.8.1.tgz`,
+`victoria-metrics-operator-0.69.0.tgz`,
 `opentelemetry-operator-0.132.0.tgz`, `loki-7.7.0.tgz`, `tempo-1.24.4.tgz`
 (в `images/onprem/build.sh` и `images/cloud/scripts/05-assets.sh`; на ноде —
 `/opt/offline/charts/`).
 
-Образы (дайджесты в `images/common/images.list`):
+Образы (дайджесты в `images/common/images.list`; блок VictoriaMetrics — 7
+образов: `operator`/`config-reloader`, `vmagent`, `vmalert`, `vmselect`,
+`vminsert`, `vmstorage` v1.158.0):
 
 ```bash
 # залить те же образы в приватный registry текущего кластера (insecure HTTP)
-crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
-  192.168.88.210:5000/prometheus/prometheus:v3.17.0-distroless
-# …и остальные 14 образов из блока «Централизованная наблюдаемость» images.list
+crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
+  192.168.88.210:5000/victoriametrics/vmstorage:v1.158.0-cluster
+# …и остальные образы из блоков «Централизованная наблюдаемость» и
+# «VictoriaMetrics» images.list
 ```
-
-Проверено `18.12.2026`: все 15 образов скопированы в
-`192.168.88.210:5000` с теми же дайджестами, что и в `images.list`.
 
 Доставка алертов в Telegram (Cloudflare Worker `tg-relay`) новых образов и
 чартов не добавляет: Worker разворачивается в Cloudflare из исходников
@@ -355,18 +464,24 @@ crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
 
 | Параметр | Где | Значение |
 |---|---|---|
-| Retention метрик | `kube-prometheus-stack-values.yaml` (`prometheus.prometheusSpec`) | `15d`, жёсткий предел `12GiB` на PVC 15Gi, `scrapeInterval: 30s`, `enableRemoteWriteReceiver: true` |
+| Хранилище метрик | `victoriametrics.yaml` (`VMCluster` `metrics`) | `replicationFactor: 2`, `retentionPeriod: 15d`, `vmstorage` ×3 (PVC 10Gi `topolvm-thin-retain`, anti-affinity), `vminsert`/`vmselect` ×2 (`nuc1`/`nuc2`), `dedup.minScrapeInterval: 30s` |
+| Сбор метрик | `victoriametrics.yaml` (`VMAgent` `scraper`) | 2 реплики, `scrapeInterval: 30s`, селекторы `release: monitoring` во всех namespace, `remoteWrite` → `vminsert-metrics:8480/insert/0/prometheus` |
+| Правила алертов | `victoriametrics.yaml` (`VMAlert` `ruler`) | 2 реплики, `evaluationInterval: 30s`, `datasource` → `vmselect-metrics:8481/select/0/prometheus`, правило-селектор `release: monitoring`, notifier → `monitoring-kube-prometheus-alertmanager:9093` |
+| Конвертация CRD | `victoria-metrics-operator-values.yaml` | `operator.enable_converter_ownership: true` — `ServiceMonitor`/`PodMonitor`/`PrometheusRule` → `VMServiceScrape`/`VMPodScrape`/`VMRule` с ownerReferences |
+| Prometheus | `kube-prometheus-stack-values.yaml` | `prometheus.enabled: false` (Prometheus выведен; CRD, правила, дашборды, ServiceMonitor'ы сохранены) |
+| Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов) |
+| Скрейп control-plane | `victoriametrics.yaml` + values чарта | SA/Secret/ClusterRole `victoriametrics-scrape` / `victoriametrics-scrape-token` (kubelet, apiserver, controller-manager, scheduler, etcd, coredns) |
+| Grafana datasource | `kube-prometheus-stack-values.yaml` | `grafana.sidecar.datasources.url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, `defaultDatasourceScrapeInterval: 30s` |
 | Retention логов | `loki-values.yaml` (`loki.limits_config` / `compactor`) | `168h`, compactor `retention_enabled: true`, `delete_request_store: filesystem` |
 | Лимиты Loki | `loki-values.yaml` | `ingestion_rate_mb: 10`, `ingestion_burst_size_mb: 20`, `max_streams_per_user: 5000` |
 | OTLP-маппинг логов | `loki-values.yaml` (`otlp_config.resource_attributes`) | index labels `namespace`, `pod`, `container`, `node`; остальное — structured metadata |
 | Retention трейсов | `tempo-values.yaml` (`tempo.retention`) | `168h` (`compactor.compaction.block_retention`) |
 | `memBallastSizeMbs` | `tempo-values.yaml` | `0` (дефолтный 1024Mi не влезает в limit 512Mi на `nuc3`) |
-| Prometheus/Alertmanager | `kube-prometheus-stack-values.yaml` | PVC 15Gi/1Gi, `nodeSelector` `nuc1`, requests 500m/1Gi и 50m/128Mi |
-| Grafana | `kube-prometheus-stack-values.yaml` | PVC 1Gi `nuc2`, Secret `grafana-admin`, datasources Loki/Tempo |
-| OTel Collector | `otel-collectors.yaml` | contrib 0.165.0 (digest), агент DaemonSet `otel-agent`, шлюз Deployment `otel-gateway` |
+| Grafana | `kube-prometheus-stack-values.yaml` | PVC 1Gi `nuc2`, Secret `grafana-admin`, datasources Loki/Tempo + VMSelect |
+| OTel Collector | `otel-collectors.yaml` | contrib 0.165.0 (digest), агент DaemonSet `otel-agent`, шлюз Deployment `otel-gateway`, `remote_write` → `vminsert-metrics` |
 | LB-IP / DNS | `grafana-gateway.yaml`, `mikrotik/dns-static-grafana.rsc` | `192.168.88.212`, `grafana.homelab.lan` (`homelab-ca`, `grafana-tls`), только LAN |
 | PVC | все бэкенды | `topolvm-thin-retain`; при переполнении — `allowVolumeExpansion: true` (расширить PVC) или сократить retention |
-| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-tls`; в git только команды/placeholder |
+| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-tls`, `monitoring/alertmanager-telegram`; в git только команды/placeholder |
 | Мониторинг kube-proxy | `kube-prometheus-stack-values.yaml` (`kubeProxy.enabled`) | `false`: в кластере Cilium с `kubeProxyReplacement=true`, kube-proxy нет — правила `KubeProxyDown`/`KubeProxyInstanceUnreachable`, ServiceMonitor и дашборд kube-proxy отключены |
 
 ## Диагностика
@@ -374,6 +489,13 @@ crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
 | Симптом | Причина и решение |
 |---|---|
 | `kubectl -n monitoring get pods` — `ContainerCreating` надолго | медленная загрузка образа с docker.io; прогресс — `kubectl -n monitoring describe pod <pod>` (события `Pulling/Pulled`); в закрытом контуре образы должны быть в containerd/приватном registry |
+| `helm upgrade victoria-metrics-operator` → `no matches for kind "VMServiceScrape" ... ensure CRDs are installed first` | CRD ставятся из шаблонов того же релиза раньше CR; в values должно быть `crds.plain: true` (CRD из subchart `crds/` применяются Helm до шаблонов) |
+| `kubectl rollout status statefulset/vmstorage-metrics` → `only available for RollingUpdate` | StatefulSet VictoriaMetrics создаётся с `OnDelete`-стратегией; готовность проверять `kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s` |
+| В логах `vmagent`/`vmalert` старта `lookup vminsert-metrics ... no such host` | оператор создаёт `vminsert` последним (после готовности `vmstorage`/`vmselect`); предупреждения временные, исчезают после создания сервиса; если остаются — проверить `kubectl -n monitoring get svc vminsert-metrics` и статус `VMCluster` |
+| В логах `vmalert`/`vmagent` ошибки скрейпа `kube-scheduler`/`kube-controller-manager`/`kube-etcd` `connection refused` | в kubeadm эти компоненты слушают метрики на localhost; ServiceMonitor'ы чарта остаются, ошибки ожидаемы (алерты `TargetDown`/`...InstanceUnreachable` могут быть активны — как и до миграции на VictoriaMetrics) |
+| Запрос `vmselect` возвращает `isPartial: true` | одна из `vmstorage` недоступна (нормально при потере ноды); с `replicationFactor: 2` данные сохранены на второй ноде; после возврата ноды `isPartial` пропадает |
+| В логах Alertmanager `message length exceeds Telegram limits` / в чате fallback «Alertmanager notification could not be sent…» | при `parse_mode: HTML` Alertmanager v0.35.1 не усекает длинный текст; должен использоваться ограниченный шаблон `message: '{{ template "telegram.bounded.message" . }}'` и `alertmanager.templateFiles.telegram.tmpl` (до 5 firing + 5 resolved) — проверить сгенерированный конфиг и секрет `alertmanager-monitoring-kube-prometheus-alertmanager-generated` |
+| Упал скрейп `apiserver`/`kubelet` (`up=0`, 401/403) | ServiceMonitor'ы чарта ссылаются на Secret `victoriametrics-scrape-token`; проверить SA/Secret/ClusterRole `victoriametrics-scrape` в `victoriametrics.yaml` (`kubectl -n monitoring get secret victoriametrics-scrape-token`) и значения `authorization.credentials.name` в values чарта |
 | `otel-agent` в `CrashLoopBackOff`, в логах `storage extension 'file_storage' not found` | расширение не перечислено в `service.extensions` (в `otel-collectors.yaml` должно быть `extensions: [file_storage]`) |
 | `otel-agent` в логах `pods is forbidden ... cannot list pods` | у оператора нет прав создавать RBAC коллекторов: `manager.createRbacPermissions: true`, затем `kubectl -n monitoring rollout restart deploy/opentelemetry-operator` (после рестарта появляется `ClusterRole otel-agent-monitoring-cluster-role`) |
 | `otel-agent` в логах `mkdir /var/lib/otel-agent/storage: permission denied` | том offset'ов не должен быть hostPath (контейнер не root) — используется `emptyDir`; при рестарте агент начинает с конца файлов (`start_at: end`) |
@@ -382,37 +504,61 @@ crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
 | Grafana `/login` → 404/503 | Gateway ещё не запрограммирован (`kubectl -n monitoring get gateway grafana-gateway` — `PROGRAMMED True`) или не создан Secret `grafana-tls`; смотрите `kubectl -n monitoring describe gateway grafana-gateway` |
 | `getent hosts grafana.homelab.lan` пусто | не импортирован `mikrotik/dns-static-grafana.rsc` на роутере (запись только в LAN DNS) |
 | `helm upgrade` падает `another operation is in progress` | прерванный `helm ... --wait` (например, долгая загрузка образа): `helm -n monitoring uninstall <release>` (PVC `Retain` сохранится) и установить заново |
-| Grafana datasource `alertmanager`: `Plugin unavailable` | плагин alertmanager не входит в образ Grafana 13; на сценарии Prometheus/Loki/Tempo не влияет (Prometheus сам шлёт алерты в Alertmanager) |
+| Grafana datasource `alertmanager`: `Plugin unavailable` | плагин alertmanager не входит в образ Grafana 13; на сценарии VM/Loki/Tempo не влияет (VMAlert сам шлёт алерты в Alertmanager) |
 | В Alertmanager/Telegram срабатывает `KubeProxyDown` | в кластере нет kube-proxy (Cilium `kubeProxyReplacement=true`): проверить `kubeProxy.enabled: false` в values и отсутствие PrometheusRule `monitoring-kube-prometheus-kubernetes-system-kube-proxy` |
 | Алерты не приходят в Telegram | см. [`alert-delivery/README.md`](alert-delivery/README.md), «Диагностика»: Secret `alertmanager-telegram`, совпадение `RELAY_SECRET` и `relay-token`, Worker/домен `tg-relay.rupreht.ru` |
 | Alertmanager не поднимается (`CreateContainerConfigError` / `error loading config`) после helm upgrade | не создан Secret `alertmanager-telegram` (values ссылаются на него через `alertmanagerSpec.secrets`) — создать по [`alert-delivery/README.md`](alert-delivery/README.md) |
 | Тонкий пул заполняется / `no space left on device` | `sudo lvs -o lv_name,lv_size,data_percent,metadata_percent nuc-vg` на ноде; расширить PVC (StorageClass `allowVolumeExpansion: true`) или уменьшить retention; запасной вариант — `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool` |
-| `nuc3` под memory pressure / OOM | на `nuc3` только Tempo (limit 512Mi) и DaemonSet'ы; при давлении — снизить limit Tempo или перенести его на `nuc1`/`nuc2` (поменять `nodeSelector` в `tempo-values.yaml`), уменьшить retention |
+| `nuc3` под memory pressure / OOM | на `nuc3` только `vmstorage` (limit 768Mi), Tempo (limit 512Mi) и DaemonSet'ы; stateless-компоненты VM/Alertmanager закреплены на `nuc1`/`nuc2`; при давлении — снизить limits Tempo/`vmstorage` |
 
 ## Удаление
 
-### Откат
+### Откат миграции на Prometheus (до удаления старого PVC)
+
+Старый PVC Prometheus (`prometheus-monitoring-kube-prometheus-prometheus-db-...-0`,
+15Gi на `nuc1`) удалён при отключении Prometheus (`prometheus.enabled: false`:
+ownerRef Prometheus CR), подтверждено отсутствие PVC и сервиса
+`monitoring-kube-prometheus-prometheus`. Откат на Prometheus возможен только с
+пустой историей метрик (вернуть `prometheus.enabled: true` и прежний
+`prometheusSpec`, Grafana datasource и OTel `remote_write` на
+`monitoring-kube-prometheus-prometheus:9090`, `Watchdog` → `null`):
+
+```bash
+# 1) Вернуть Prometheus и прежние URL (values kube-prometheus-stack/otel)
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  --version 96.8.1 --namespace monitoring \
+  -f k8s/monitoring/kube-prometheus-stack-values.yaml
+kubectl apply -f k8s/monitoring/otel-collectors.yaml
+
+# 2) Удалить VM-объекты и релиз оператора (PVC vmstorage удалить вручную)
+kubectl delete -f k8s/monitoring/victoriametrics.yaml --ignore-not-found
+helm -n monitoring uninstall victoria-metrics-operator
+kubectl -n monitoring get pvc | rg vmstorage && kubectl -n monitoring delete pvc -l app.kubernetes.io/name=vmstorage
+```
+
+### Полное удаление стека
 
 **Полный откат стека на живом кластере не проверялся** (риск потери истории
-новой инсталляции); порядок ниже — из `design.md`, «Migration Plan», откат.
-PVC/PV/LV данных мониторинга имеют `reclaimPolicy: Retain` и остаются до
-ручной очистки; CRD prometheus-operator/OTel остаются, пока не удалены вручную
+инсталляции); порядок ниже — из `design.md`. PVC/PV/LV данных мониторинга
+имеют `reclaimPolicy: Retain` и остаются до ручной очистки; CRD
+prometheus-operator/OTel/VictoriaMetrics остаются, пока не удалены вручную
 (удаление CRD удаляет все CR и правила — только осознанно).
 
 ```bash
-# 1) Убрать тестовые правила/поды и вернуть metrics-server без ServiceMonitor
+# 1) Убрать тестовые правила/поды
 kubectl delete prometheusrule observability-smoke-test -n monitoring --ignore-not-found
+kubectl delete prometheusrule observability-bulk-test -n monitoring --ignore-not-found
+kubectl delete prometheusrule observability-node-loss-smoke -n monitoring --ignore-not-found
 kubectl delete pod otel-log-smoke --ignore-not-found
-# вернуть k8s/metrics-server/values.yaml с metrics.enabled/serviceMonitor.enabled=false
-# и выполнить helm upgrade --install metrics-server ... (см. k8s/metrics-server/README.md)
 
 # 2) Удалить коллекторы и релизы (в обратном порядке)
 kubectl delete -f k8s/monitoring/otel-collectors.yaml --ignore-not-found
-helm -n monitoring uninstall opentelemetry-operator tempo loki monitoring
+kubectl delete -f k8s/monitoring/victoriametrics.yaml --ignore-not-found
+helm -n monitoring uninstall victoria-metrics-operator opentelemetry-operator tempo loki monitoring
 
 # 3) Удалить LAN-вход и DNS; Secret'ы удалить вручную
 kubectl delete -f k8s/monitoring/grafana-gateway.yaml --ignore-not-found
-kubectl -n monitoring delete secret grafana-admin grafana-tls --ignore-not-found
+kubectl -n monitoring delete secret grafana-admin grafana-tls alertmanager-telegram --ignore-not-found
 # на MikroTik: /ip/dns/static/remove [find where name="grafana.homelab.lan"]
 
 # 4) PVC/PV/LV (с потерей истории) — вручную
@@ -425,6 +571,10 @@ kubectl delete namespace monitoring --ignore-not-found
 `lens-metrics` откатом не восстанавливается (при необходимости пересоздаётся
 resource stack'ом Lens); WAN и остальные сервисы не затрагиваются.
 
-> Примечание по фактической проверке `18.12.2026`: полный откат не
-> выполнялся (причина выше); тестовые объекты (PrometheusRule/под) удалены,
-> проверено их исчезновение.
+> Примечание по фактической проверке `19.12.2026`: полный откат не
+> выполнялся (причина выше); проверены идемпотентность `helm upgrade`/`wrangler
+> deploy`, откат маршрута `Watchdog` → `null`, откат Worker на предыдущую
+> DO-версию; старый PVC Prometheus удалился вместе с Prometheus CR
+> (`prometheus.enabled: false`). Workers-версия до миграции DO (`v1`) откату не
+> подлежит (Cloudflare code 10210) — см.
+> [`alert-delivery/README.md`](alert-delivery/README.md).
