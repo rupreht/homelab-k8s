@@ -1,0 +1,25 @@
+# tg-relay — Cloudflare Worker-релей Telegram Bot API для Alertmanager.
+#
+# Зачем: api.telegram.org заблокирован провайдером из LAN/кластера, а
+# Cloudflare доступен; Alertmanager направляет telegram_configs.api_url на
+# https://tg-relay.rupreht.ru.
+#
+# Деплой (из этого каталога, машина оператора с интернетом):
+#   npx wrangler@4.176.0 login        # или CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID
+#   npx wrangler@4.176.0 secret put TG_BOT_TOKEN
+#   npx wrangler@4.176.0 secret put TG_CHAT_ID
+#   npx wrangler@4.176.0 secret put RELAY_SECRET
+#   npx wrangler@4.176.0 deploy
+#
+# Пины (docs/versions.md): wrangler@4.176.0, compatibility_date 2026-12-18.
+# Кастомный домен в зоне rupreht.ru (TLS Cloudflare); workers.dev выключен
+# (в РФ нестабилен). Повторный deploy идемпотентен.
+
+name = "tg-relay"
+main = "worker.js"
+compatibility_date = "2026-12-18"
+workers_dev = false
+
+routes = [
+  { pattern = "tg-relay.rupreht.ru", custom_domain = true },
+]
