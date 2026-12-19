@@ -220,6 +220,14 @@ kube-state-metrics:
       cpu: 50m
       memory: 128Mi
 
+# kube-proxy в кластере нет: Cilium 1.20.5 с kubeProxyReplacement=true
+# (k8s/cilium/values.yaml). Штатный мониторинг kube-proxy чарта (ServiceMonitor,
+# дашборд и правила KubeProxyDown/KubeProxyInstanceUnreachable) выключен, иначе
+# KubeProxyDown постоянно firing и шумит в Telegram; при появлении kube-proxy
+# вернуть enabled: true.
+kubeProxy:
+  enabled: false
+
 # Необязательные компоненты выключены.
 windowsMonitoring:
   enabled: false

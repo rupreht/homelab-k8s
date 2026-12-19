@@ -367,6 +367,7 @@ crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
 | LB-IP / DNS | `grafana-gateway.yaml`, `mikrotik/dns-static-grafana.rsc` | `192.168.88.212`, `grafana.homelab.lan` (`homelab-ca`, `grafana-tls`), только LAN |
 | PVC | все бэкенды | `topolvm-thin-retain`; при переполнении — `allowVolumeExpansion: true` (расширить PVC) или сократить retention |
 | Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-tls`; в git только команды/placeholder |
+| Мониторинг kube-proxy | `kube-prometheus-stack-values.yaml` (`kubeProxy.enabled`) | `false`: в кластере Cilium с `kubeProxyReplacement=true`, kube-proxy нет — правила `KubeProxyDown`/`KubeProxyInstanceUnreachable`, ServiceMonitor и дашборд kube-proxy отключены |
 
 ## Диагностика
 
@@ -382,6 +383,7 @@ crane copy --insecure quay.io/prometheus/prometheus:v3.17.0-distroless \
 | `getent hosts grafana.homelab.lan` пусто | не импортирован `mikrotik/dns-static-grafana.rsc` на роутере (запись только в LAN DNS) |
 | `helm upgrade` падает `another operation is in progress` | прерванный `helm ... --wait` (например, долгая загрузка образа): `helm -n monitoring uninstall <release>` (PVC `Retain` сохранится) и установить заново |
 | Grafana datasource `alertmanager`: `Plugin unavailable` | плагин alertmanager не входит в образ Grafana 13; на сценарии Prometheus/Loki/Tempo не влияет (Prometheus сам шлёт алерты в Alertmanager) |
+| В Alertmanager/Telegram срабатывает `KubeProxyDown` | в кластере нет kube-proxy (Cilium `kubeProxyReplacement=true`): проверить `kubeProxy.enabled: false` в values и отсутствие PrometheusRule `monitoring-kube-prometheus-kubernetes-system-kube-proxy` |
 | Алерты не приходят в Telegram | см. [`alert-delivery/README.md`](alert-delivery/README.md), «Диагностика»: Secret `alertmanager-telegram`, совпадение `RELAY_SECRET` и `relay-token`, Worker/домен `tg-relay.rupreht.ru` |
 | Alertmanager не поднимается (`CreateContainerConfigError` / `error loading config`) после helm upgrade | не создан Secret `alertmanager-telegram` (values ссылаются на него через `alertmanagerSpec.secrets`) — создать по [`alert-delivery/README.md`](alert-delivery/README.md) |
 | Тонкий пул заполняется / `no space left on device` | `sudo lvs -o lv_name,lv_size,data_percent,metadata_percent nuc-vg` на ноде; расширить PVC (StorageClass `allowVolumeExpansion: true`) или уменьшить retention; запасной вариант — `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool` |

@@ -298,6 +298,31 @@ custom domain; `wrangler@4.176.0`), секреты `RELAY_SECRET`/`TG_BOT_TOKEN`
 `helm upgrade`) и возврат доставки проверены; удаление Secret и
 `wrangler delete` на живом контуре не выполнялись (чтобы не ломать канал).
 
+### 2026-12-19 — Отключение мониторинга kube-proxy при Cilium kube-proxy replacement (`disable-kube-proxy-alerts`)
+
+Cilium 1.20.5 работает с `kubeProxyReplacement=true`, `kube-proxy` в кластере
+нет, но kube-prometheus-stack 96.8.1 по умолчанию создавал ServiceMonitor,
+дашборд и правила kube-proxy (`KubeProxyDown`, `KubeProxyInstanceUnreachable`);
+`KubeProxyDown` постоянно был `firing` и после подключения доставки в Telegram
+приходил в чат дежурного ложным алертом. В
+`k8s/monitoring/kube-prometheus-stack-values.yaml` добавлено `kubeProxy:
+enabled: false` (штатный переключатель чарта; альтернативы — silence или ручное
+удаление — отвергнуты: правило/ServiceMonitor возвращаются при `helm upgrade`).
+
+Проверено 19.12.2026: `helm template` с values не содержит `KubeProxyDown` и
+ServiceMonitor kube-proxy; `helm upgrade --install monitoring ... --version
+96.8.1` прошёл, удалены PrometheusRule
+`monitoring-kube-prometheus-kubernetes-system-kube-proxy`, ServiceMonitor
+`monitoring-kube-prometheus-kube-proxy` и ConfigMap
+`monitoring-kube-prometheus-proxy` (`NotFound`); Prometheus через ~30 с перестал
+загружать `KubeProxyDown`/`KubeProxyInstanceUnreachable` (остальные группы —
+`kubernetes-system`, `node-exporter`, `alertmanager.rules` — на месте);
+Alertmanager разрешил `KubeProxyDown` за `resolve_timeout` 5m (одно
+`RESOLVED`-уведомление в Telegram). Повторный `helm upgrade` идемпотентен
+(объекты не вернулись). Откат (вернуть `kubeProxy.enabled: true` +
+`helm upgrade`) на живом контуре не выполнялся, чтобы не возвращать ложный
+алерт в Telegram.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
