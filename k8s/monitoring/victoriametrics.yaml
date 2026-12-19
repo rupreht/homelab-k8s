@@ -1,0 +1,439 @@
+# VictoriaMetrics — хранилище метрик, сбор и оценка правил алертов.
+#
+# Замена Prometheus (openspec/changes/alerting-fault-tolerance): VictoriaMetrics
+# Operator (чарт victoria-metrics-operator 0.69.0, оператор v0.76.0) управляет
+# VMCluster/VMAgent/VMAlert; Prometheus-CRD (ServiceMonitor/PrometheusRule)
+# остаются контрактом и конвертируются оператором в VMServiceScrape/VMRule.
+#
+# Предусловия: установлен оператор (k8s/monitoring/victoria-metrics-operator-values.yaml),
+# в кластере есть CRD monitoring.coreos.com (kube-prometheus-stack).
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/monitoring/victoriametrics.yaml
+#
+# Почему так (design.md, «Decisions» 2–4):
+#   * VMCluster `metrics`: 3× vmstorage (по одному на ноду, PVC 10Gi
+#     topolvm-thin-retain), replicationFactor 2 (каждая серия на двух нодах,
+#     потеря одной ноды не теряет данные, дедупликация включается автоматически);
+#     2× vminsert и 2× vmselect на nuc1/nuc2 (nuc3 — только vmstorage: 3.9GiB RAM),
+#     кэш vmselect — emptyDir (без PVC); retention 15d;
+#   * VMAgent `scraper`: 2 реплики на nuc1/nuc2, scrapeInterval 30s, селекторы
+#     по метке release=monitoring во всех namespace (как было у Prometheus);
+#   * VMAlert `ruler`: 2 реплики на nuc1/nuc2, правила из PrometheusRule
+#     (конвертируются в VMRule), оценка по vmselect, отправка в Alertmanager
+#     kube-prometheus-stack; состояние алертов сохраняется в VMCluster;
+#   * ServiceMonitor'ы самоконтроля компонентов VictoriaMetrics (метка
+#     release=monitoring) — auto-создаваемые оператором VMServiceScrape не
+#     имеют этой метки и селектором VMAgent не выбираются;
+#   * образы и версии: VictoriaMetrics v1.158.0 / v1.158.0-cluster
+#     (global.versions.metrics в values оператора), пины — docs/versions.md.
+
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMCluster
+metadata:
+  name: metrics
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  retentionPeriod: "15d"
+  replicationFactor: 2
+  vmstorage:
+    replicaCount: 3
+    storageDataPath: /vm-data
+    # Дедупликация дублей от 2 реплик VMAgent: окно равно scrapeInterval (30s).
+    # (оператор при replicationFactor>1 сам ставит 1ms — для репликации, но не
+    # для двух независимых VMAgent; явное значение перекрывает дефолт)
+    extraArgs:
+      dedup.minScrapeInterval: 30s
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: topolvm-thin-retain
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 10Gi
+    # По одному vmstorage на ноду: потеря любой ноды оставляет 2 из 3.
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values:
+                    - vmstorage
+                - key: app.kubernetes.io/instance
+                  operator: In
+                  values:
+                    - metrics
+            topologyKey: kubernetes.io/hostname
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 768Mi
+  vminsert:
+    replicaCount: 2
+    # nuc3 — 4 CPU / ~3.9GiB RAM: stateless-компоненты только на nuc1/nuc2.
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values:
+                    - vminsert
+                - key: app.kubernetes.io/instance
+                  operator: In
+                  values:
+                    - metrics
+            topologyKey: kubernetes.io/hostname
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - nuc1
+                    - nuc2
+    resources:
+      requests:
+        cpu: 50m
+        memory: 96Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
+  vmselect:
+    replicaCount: 2
+    # То же окно дедупликации на чтении (дубли VMAgent + репликация).
+    extraArgs:
+      dedup.minScrapeInterval: 30s
+    # Кэш запросов — emptyDir (PVC не нужен): storage не задаём, cacheMountPath
+    # по умолчанию /cache монтируется оператором как emptyDir.
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values:
+                    - vmselect
+                - key: app.kubernetes.io/instance
+                  operator: In
+                  values:
+                    - metrics
+            topologyKey: kubernetes.io/hostname
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - nuc1
+                    - nuc2
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAgent
+metadata:
+  name: scraper
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicaCount: 2
+  scrapeInterval: 30s
+  # Контракт селекторов сохраняем как у Prometheus-чарта: метка release=monitoring
+  # во всех namespace (ServiceMonitor metrics-server в kube-system).
+  selectAllByDefault: false
+  serviceScrapeSelector:
+    matchLabels:
+      release: monitoring
+  serviceScrapeNamespaceSelector: {}
+  podScrapeSelector:
+    matchLabels:
+      release: monitoring
+  podScrapeNamespaceSelector: {}
+  probeSelector:
+    matchLabels:
+      release: monitoring
+  probeNamespaceSelector: {}
+  scrapeConfigSelector:
+    matchLabels:
+      release: monitoring
+  scrapeConfigNamespaceSelector: {}
+  nodeScrapeSelector:
+    matchLabels:
+      release: monitoring
+  nodeScrapeNamespaceSelector: {}
+  staticScrapeSelector:
+    matchLabels:
+      release: monitoring
+  staticScrapeNamespaceSelector: {}
+  remoteWrite:
+    - url: http://vminsert-metrics.monitoring.svc:8480/insert/0/prometheus/api/v1/write
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - vmagent
+              - key: app.kubernetes.io/instance
+                operator: In
+                values:
+                  - scraper
+          topologyKey: kubernetes.io/hostname
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - nuc1
+                  - nuc2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlert
+metadata:
+  name: ruler
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicaCount: 2
+  evaluationInterval: 30s
+  datasource:
+    url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus
+  notifiers:
+    - url: http://monitoring-kube-prometheus-alertmanager.monitoring.svc:9093
+  # Сохранение состояния алертов (ALERTS/ALERTS_FOR_STATE) после рестарта.
+  remoteWrite:
+    url: http://vminsert-metrics.monitoring.svc:8480/insert/0/prometheus
+  remoteRead:
+    url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus
+  # Правила — по-прежнему PrometheusRule (конвертируются оператором в VMRule)
+  # с меткой release=monitoring; namespaceSelector — все namespace.
+  ruleSelector:
+    matchLabels:
+      release: monitoring
+  ruleNamespaceSelector: {}
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - vmalert
+              - key: app.kubernetes.io/instance
+                operator: In
+                values:
+                  - ruler
+          topologyKey: kubernetes.io/hostname
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - nuc1
+                  - nuc2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+---
+# Самоконтроль компонентов VictoriaMetrics (метрики :8482/:8481/:8480/:8429/:8080).
+# Селекторы — по меткам сервисов, которые создаёт оператор (build.Service).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoriametrics-vmstorage
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vmstorage
+      app.kubernetes.io/instance: metrics
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  endpoints:
+    - port: http
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoriametrics-vmselect
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vmselect
+      app.kubernetes.io/instance: metrics
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  endpoints:
+    - port: http
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoriametrics-vminsert
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vminsert
+      app.kubernetes.io/instance: metrics
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  endpoints:
+    - port: http
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoriametrics-vmagent
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vmagent
+      app.kubernetes.io/instance: scraper
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  endpoints:
+    - port: http
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoriametrics-vmalert
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vmalert
+      app.kubernetes.io/instance: ruler
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  endpoints:
+    - port: http
+---
+# Учётные данные для скрейпа control-plane ServiceMonitor'ов (kubelet,
+# apiserver, controller-manager, scheduler, etcd, coredns): долгоживущий токен
+# ServiceAccount. kube-prometheus-stack при prometheus.enabled: false удаляет
+# свой SA/Secret/ClusterRole `monitoring-kube-prometheus-prometheus`, поэтому
+# контроль доступа к /metrics ведём отдельным SA/RBAC (values чарта ссылаются
+# на Secret `victoriametrics-scrape-token`).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: victoriametrics-scrape
+  namespace: monitoring
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: victoriametrics-scrape-token
+  namespace: monitoring
+  annotations:
+    kubernetes.io/service-account.name: victoriametrics-scrape
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: victoriametrics-scrape
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - nodes
+      - nodes/metrics
+      - services
+      - endpoints
+      - pods
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - discovery.k8s.io
+    resources:
+      - endpointslices
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - networking.k8s.io
+    resources:
+      - ingresses
+    verbs:
+      - get
+      - list
+      - watch
+  - nonResourceURLs:
+      - /metrics
+      - /metrics/cadvisor
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: victoriametrics-scrape
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: victoriametrics-scrape
+subjects:
+  - kind: ServiceAccount
+    name: victoriametrics-scrape
+    namespace: monitoring

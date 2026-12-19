@@ -22,8 +22,8 @@
 ```
 
 > Схема соответствует текущему состоянию: все три ноды в кластере (проверено
-> 02.12.2026). kube-vip static pod развёрнут на всех трёх нодах; на `nuc3`
-> `vip_interface` пока не поправлен на `wlo1` (см. «Текущее состояние»).
+> 19.12.2026). kube-vip static pod развёрнут на всех трёх нодах, `vip_interface`
+> на `nuc3` исправлен на `wlo1` (дефект снят 19.12.2026).
 
 ## Текущее состояние (на 15.12.2026)
 
@@ -55,6 +55,19 @@
 > [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), change
 > `centralized-observability`.
 >
+> **Замена Prometheus на VictoriaMetrics и отказоустойчивость алертов
+> (19.12.2026):** Prometheus выведен (`prometheus.enabled: false` в
+> kube-prometheus-stack); метрики — VictoriaMetrics Operator 0.76.0 / чарт
+> 0.69.0, VictoriaMetrics v1.158.0: `VMCluster` `metrics` (3× vmstorage по
+> 10Gi на `nuc1`/`nuc2`/`nuc3`, `replicationFactor: 2`, retention 15d; 2×
+> vminsert/vmselect), `VMAgent` ×2 (`scraper`), `VMAlert` ×2 (`ruler`, правила
+> `PrometheusRule` конвертируются в `VMRule`); Grafana datasource и OTLP
+> `remote_write` — на `vmselect`/`vminsert`. Alertmanager — 2 реплики
+> (`nuc1`/`nuc2`, PVC 1Gi на реплику), `Watchdog` → `/heartbeat` Cloudflare
+> Worker `tg-relay` (dead-man switch на Durable Object: тревога при молчании
+> > 5 мин, восстановление). Change `alerting-fault-tolerance`, runbook —
+> [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md).
+>
 > **Доступ разработчиков (15.12.2026):** кластер аутентифицирует разработчиков
 > по OIDC-токену IdP лаборатории (`https://sso.homelab.lan`, realm `homelab`,
 > клиент `kubernetes` — public + PKCE); RBAC — только по группам IdP
@@ -75,7 +88,7 @@
 | Ноды / etcd | 3× `Ready control-plane` (v1.36.7, containerd 2.4.2); etcd — 3 участника, все `started` |
 | Cilium | 1.20.5 (`kubeProxyReplacement=true`), по поду на каждой ноде |
 | BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); пир `192.168.88.1` на `nuc3` — `established`, на MikroTik — 3× `ESTABLISHED`; L2-анонсы (`l2announcements.enabled` + `CiliumL2AnnouncementPolicy lab-l2`) — ARP на LB-IP отвечает лидер (lease `cilium-l2announce-…`) |
-| kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3`, лидер `nuc1`). **Дефект:** на `nuc3` в `vip_interface` осталось `wlp0s20f3` вместо `wlo1` ⇒ failover на `nuc3` не сработает — поправить манифест и `systemctl restart kubelet` (шаг 6 в [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md)). Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip |
+| kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3` `Running`, лидер `nuc2` на 19.12.2026). **Дефект `nuc3` снят (19.12.2026):** `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на `nuc1`/`nuc2` — `wlp0s20f3`. Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip; повторять тест только с одной выключенной нодой |
 | TopoLVM | 0.43.0: `lvmd` и `node` — 3/3 (по одной на ноду); контроллер пока 2 пода — в `values.yaml` уже `replicaCount: 3`, нужен `helm upgrade` (команда в [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md)) |
 | Metrics Server | установлен — `kubectl top nodes` работает (values и README — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md), Helm chart 3.14.0 / app 0.9.0) |
 | IdP Keycloak (OIDC) | `keycloak` (Deployment, `codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json); `/admin` только из приватных сетей (`CiliumClusterwideNetworkPolicy keycloak-admin-private-only`, публичным — `403`, change `idp-admin-console-private-ips`) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
@@ -83,7 +96,7 @@
 | Публичный вход (public-gateway) | cert-manager v1.21.3 (ns `cert-manager`, `crds.enabled=true`); Cilium Gateway `public-gateway` (ns `public-gateway`, LB-IP `192.168.88.220`, `bgp: advertise`, listener HTTPS/443 `sso.homelab.rupreht.ru`); HTTPRoute `keycloak-public` → `keycloak-http:80` + ReferenceGrant `keycloak-http-public-gateway` (ns `keycloak`); TLS Let's Encrypt prod (DNS-01 Cloudflare, автопродление); MikroTik dst-nat WAN:443 → `.220:443` — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md) |
 | Публичный Kubernetes API (`kube.homelab.rupreht.ru:6443`) | MikroTik dst-nat `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip) + forward accept (`mikrotik/kube-api-public-ingress.rsc`); `apiServer.certSANs` в `kube-system/kubeadm-config` + перевыпуск сертификата apiserver на всех трёх нодах (`kubeadm init phase certs apiserver`, SAN `DNS:kube.homelab.rupreht.ru`); DNS A-запись Cloudflare → WAN-IP (DNS only); аутентификация/аудит без изменений — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
-| Наблюдаемость (Observability) | `monitoring`: `kube-prometheus-stack` 96.8.1 / app v0.96.0 (Prometheus v3.17.0 — PVC 15Gi/15d/12GiB на `nuc1`, Alertmanager v0.35.1 — 1Gi `nuc1`, Grafana 13.4.0 — 1Gi `nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 1.24.4 / 2.9.0 (single-binary, 10Gi `nuc3`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318); Grafana — `https://grafana.homelab.lan` на LB-IP `.212` (Cilium Gateway `grafana-gateway`, TLS `homelab-ca`, только LAN); metrics-server подключён ServiceMonitor'ом; доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`, receiver `alerts`, `Watchdog` → `null`); мониторинг kube-proxy отключён (`kubeProxy.enabled: false` — Cilium kubeProxyReplacement=true); дублирующий `lens-metrics` удалён — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) |
+| Наблюдаемость (Observability) | `monitoring`: **VictoriaMetrics** (оператор 0.76.0 / чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0): `VMCluster` `metrics` — 3× vmstorage по 10Gi на `nuc1`/`nuc2`/`nuc3` (`replicationFactor: 2`, retention 15d), 2× vminsert/vmselect на `nuc1`/`nuc2`; `VMAgent` `scraper` ×2 (scrape 30s, `release: monitoring`), `VMAlert` `ruler` ×2 (правила `PrometheusRule` → `VMRule`, notifier → Alertmanager); `kube-prometheus-stack` 96.8.1 / app v0.96.0 без Prometheus (`prometheus.enabled: false`: Grafana 13.4.0 — 1Gi `nuc2`, Alertmanager v0.35.1 — **2 реплики** PVC 1Gi `nuc1`/`nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0, CRD `ServiceMonitor`/`PrometheusRule`); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 1.24.4 / 2.9.0 (single-binary, 10Gi `nuc3`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318 → `remote_write` в `vminsert-metrics`); Grafana — `https://grafana.homelab.lan` на LB-IP `.212` (Cilium Gateway `grafana-gateway`, TLS `homelab-ca`, только LAN), datasource Prometheus → `vmselect-metrics:8481/select/0/prometheus`; metrics-server подключён ServiceMonitor'ом; доставка алертов в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`, receiver `alerts`, шаблон `telegram.bounded.message`), `Watchdog` → `/heartbeat` релея (dead-man switch на Durable Object: тревога при молчании > 5 мин, восстановление); мониторинг kube-proxy отключён (`kubeProxy.enabled: false`); дублирующий `lens-metrics` удалён; старый PVC Prometheus 15Gi удалён при отключении Prometheus (ownerRef) — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) |
 | ingress-nginx | не установлен |
 
 ## Ключевые решения
@@ -104,7 +117,7 @@
 | CSI | TopoLVM 0.43.0 (Storage на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
 | LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
-| Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; kube-prometheus-stack 96.8.1 (метрики/алерты/Grafana, доставка алертов в Telegram через Cloudflare Worker-релей `tg-relay.rupreht.ru`), Loki 7.7.0 (логи), Tempo 1.24.4 (трейсы), OpenTelemetry Collector (OTLP 4317/4318, filelog); Grafana — LAN `https://grafana.homelab.lan` (LB-IP `.212`), WAN не публикуется — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) |
+| Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; VictoriaMetrics Operator 0.76.0 / VM v1.158.0 (VMCluster RF=2, VMAgent, VMAlert), kube-prometheus-stack 96.8.1 (Grafana/Alertmanager ×2/CRD/экспортёры, Prometheus отключён), доставка алертов в Telegram через Cloudflare Worker `tg-relay.rupreht.ru` (dead-man switch по Watchdog), Loki 7.7.0 (логи), Tempo 1.24.4 (трейсы), OpenTelemetry Collector (OTLP 4317/4318, filelog); Grafana — LAN `https://grafana.homelab.lan` (LB-IP `.212`), WAN не публикуется — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) |
 | Доступ разработчиков | OIDC-вход через IdP Keycloak (`https://sso.homelab.lan`, realm `homelab`), аудит API-сервера `Metadata`, RBAC по группам IdP, тенант — `k8s/access/tenant.sh` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 
 ## IP-план
@@ -356,6 +369,6 @@ homelab/
 │   ├── keycloak/          # IdP Keycloak: values, realm, db-cluster (CNPG), TLS от homelab-ca
 │   ├── databases/         # оператор БД CloudNativePG (Helm values + README)
 │   ├── access/            # OIDC-аутентификация, аудит, RBAC/тенанты, шаблон kubeconfig
-│   └── monitoring/        # kube-prometheus-stack, Loki, Tempo, OTel Collector, Grafana Gateway (LAN .212)
+│   └── monitoring/        # VictoriaMetrics, kube-prometheus-stack (без Prometheus), Loki, Tempo, OTel Collector, Grafana Gateway (LAN .212)
 └── apps/                  # пример приложения для приёмки
 ```

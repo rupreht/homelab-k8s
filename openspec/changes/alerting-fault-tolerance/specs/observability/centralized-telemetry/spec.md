@@ -23,7 +23,7 @@ Kubernetes и компонентов собираются `VMAgent` по `Servic
 
 #### Scenario: Метрики переживают перезапуск пода
 
-- **WHEN** удаляют под хранилища (`kubectl -n monitoring delete pod vmstorage-metrics-0`) и дожидаются готовности нового (`kubectl -n monitoring rollout status statefulset/vmstorage-metrics`)
+- **WHEN** удаляют под хранилища (`kubectl -n monitoring delete pod vmstorage-metrics-0`) и дожидаются готовности нового (`kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s`)
 - **THEN** ранее записанная метрика по-прежнему доступна через `vmselect`, а PVC `vmstorage` остаётся в статусе `Bound`
 
 #### Scenario: Prometheus выведен из эксплуатации
@@ -86,6 +86,11 @@ receiver с webhook на heartbeat-эндпоинт релея `https://tg-relay
 
 - **WHEN** в течение интервала группировки проверяют `curl -s 'localhost:9093/api/v2/alerts?active=true' | jq -r '.[].labels.alertname' | sort -u`, чат дежурного в Telegram и `curl -s https://tg-relay.rupreht.ru/heartbeat -H "Authorization: Bearer <RELAY_SECRET>" | jq -r '.lastSeen'`
 - **THEN** алерт `Watchdog` присутствует в Alertmanager, сообщений с `Watchdog` в Telegram нет, а `lastSeen` — отметка времени не старше 2 минут
+
+#### Scenario: Длинная группа алертов не превышает лимит Telegram
+
+- **WHEN** в одной группе (`namespace`) одновременно сработало больше 5 алертов (например, тестовое правило из 7 алертов `BulkTestAlert1..7`), открывают чат дежурного в Telegram и выполняют `kubectl -n monitoring logs -l app.kubernetes.io/name=alertmanager --since=10m | rg -c 'message length exceeds'`
+- **THEN** в чате есть содержательное сообщение без текста «Alertmanager notification could not be sent: message length exceeds Telegram limits», в нём показано не более 5 firing и 5 resolved алертов с общим числом, а в логах Alertmanager нет ошибок `message length exceeds`
 
 ### Requirement: Поставка в закрытом контуре и пины версий
 

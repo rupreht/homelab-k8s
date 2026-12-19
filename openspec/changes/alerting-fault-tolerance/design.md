@@ -114,7 +114,11 @@ v0.76.0): `ServiceMonitor` → `VMServiceScrape`, `PodMonitor` → `VMPodScrape`
 - `resources`: vmstorage requests 100m/256Mi limits 500m/768Mi; vminsert
   requests 50m/96Mi limits 300m/256Mi; vmselect requests 100m/128Mi limits
   500m/512Mi. Дедупликация включается автоматически при `replicationFactor > 1`
-  (документация оператора, `docs/resources/vmagent.md`).
+  (документация оператора: `-replicationFactor=2` на `vminsert`/`vmselect`);
+  для дублей от двух независимых реплик VMAgent явно задано
+  `extraArgs.dedup.minScrapeInterval: 30s` на `vmstorage` и `vmselect`
+  (дефолтные 1ms оператора репликацию схлопывают, но два VMAgent скрейпят
+  цель в разные миллисекунды).
 - Сервисы создаёт оператор: `vminsert-metrics:8480`, `vmselect-metrics:8481`,
   `vmstorage-metrics:8482` (headless). URL:
   - запись: `http://vminsert-metrics.monitoring.svc:8480/insert/0/prometheus/api/v1/write`;
@@ -241,11 +245,22 @@ gossip работает без голосования, `N` экземпляро�
           credentials_file: '/etc/alertmanager/secrets/alertmanager-telegram/relay-token'
 ```
 
-`Watchdog` (`vector(1)`) активен постоянно, webhook идёт раз в минуту. Секрет
-не попадает в git: токен читается из смонтированного ключа `relay-token`
-Secret `monitoring/alertmanager-telegram`. `enable_http2: false` обязателен по
-той же причине, что и для telegram-интеграции. Receiver `null` удаляется;
-Telegram-алерты и их формат не меняются.
+`Watchdog` (`vector(1)`) активен постоянно; маршрут `heartbeat` задаёт
+`group_wait: 0s`, `group_interval: 20s`, `repeat_interval: 25s` — heartbeat на
+релей приходит примерно раз в минуту (steady-state замеры `lastSeen`: ~60 с),
+порог молчания Worker — 5 минут. Секрет не попадает в git: токен читается из
+смонтированного ключа `relay-token` Secret `monitoring/alertmanager-telegram`.
+`enable_http2: false` обязателен по той же причине, что и для
+telegram-интеграции. Receiver `null` удаляется.
+
+Telegram-шаблон `alerts` ограничен: в `alertmanager.templateFiles.telegram.tmpl`
+определён `telegram.bounded.message` (до 5 firing + 5 resolved, `summary`
+обрезается `printf "%.180s"`, в заголовке общее число алертов). При
+`parse_mode: HTML` Alertmanager v0.35.1 не усекает длинный текст, а заменяет
+его fallback-сообщением «Alertmanager notification could not be sent: message
+length exceeds Telegram limits» (проверено 19.12.2026 на 11 алертах группы
+`kube-system`); ограниченный шаблон гарантирует длину < 4096 символов и
+осмысленное содержание.
 
 ### 8. Dead-man switch в Cloudflare Worker `tg-relay` (Durable Object)
 
@@ -423,14 +438,18 @@ Telegram-алерты и их формат не меняются.
   `victoriametrics.yaml` добавлены `ServiceMonitor` самоконтроля (auto-объекты
   оператора без метки `release: monitoring`).
 - **`OnDelete` у StatefulSet VictoriaMetrics** → при смене версии/конфига поды
-  перезапускаются оператором по одному с ожиданием готовности (документировано
-  в README).
+  перезапускаются оператором (ждём `Running`/`Ready` конкретного пода, а не
+  `kubectl rollout status`); документировано в README.
 - **Дубликаты уведомлений при сетевой партиции Alertmanager** → gossip без
   кворума может кратковременно отправить уведомление с обеих реплик; для
   homelab приемлемо, после восстановления связи nflog синхронизируется.
 - **Ложная тревога dead-man switch при плановом рестарте Alertmanager дольше
   5 минут** → штатный рестарт короче порога; при затяжном обслуживании
   оператор ожидает тревогу, восстановление придёт автоматически.
+- **Длинная группа алертов > лимита Telegram (4096 символов)** → при
+  `parse_mode: HTML` Alertmanager шлёт fallback-текст об ошибке; ограниченный
+  шаблон `telegram.bounded.message` (до 5+5 алертов, summary ≤180 символов)
+  укладывает сообщение в лимит (проверено на группе из 7 алертов).
 - **Durable Object на Workers Free** → SQLite-бэкенд DO доступен на free-плане;
   если `wrangler deploy` вернёт ошибку тарифа/миграции, остановиться и
   зафиксировать (fallback — Cron Trigger + KV/healthchecks.io — отдельным

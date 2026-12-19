@@ -23,3 +23,13 @@ workers_dev = false
 routes = [
   { pattern = "tg-relay.rupreht.ru", custom_domain = true },
 ]
+
+# Durable Object для dead-man switch (heartbeat от Watchdog Alertmanager):
+# хранит lastSeen/alerted и alarm молчания (см. worker.js, HEARTBEAT_TIMEOUT_MS).
+[[durable_objects.bindings]]
+name = "HEARTBEAT"
+class_name = "Heartbeat"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Heartbeat"]

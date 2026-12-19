@@ -17,28 +17,35 @@
 #     --version 96.8.1 --namespace monitoring \
 #     -f k8s/monitoring/kube-prometheus-stack-values.yaml
 #
-# Почему так (design.md, «Целевая среда» и «Хранилище»):
-#   * Prometheus: PVC 15Gi topolvm-thin-retain на nuc1, retention 15d и жёсткий
-#     предел 12GiB (не дать забить тонкий пул), scrapeInterval 30s,
-#     enableRemoteWriteReceiver — приём метрик от OTel Collector через
-#     remote_write; requests 500m/1Gi (фактический RSS ~712MiB при 107k серий);
-#   * Alertmanager: PVC 1Gi на nuc1, requests 50m/128Mi;
-#   * Grafana: PVC 1Gi на nuc2, существующий Secret grafana-admin (создаётся
-#     вручную, в git только placeholder), datasources Loki/Tempo добавляются
-#     декларативно (Prometheus и Alertmanager создаёт сам чарт); ingress
-#     выключен — LAN-вход через Cilium Gateway (grafana-gateway.yaml);
-#   * PVC распределены по разным нодам (Prometheus/Alertmanager — nuc1,
-#     Loki/Grafana — nuc2, Tempo — nuc3): потеря одной ноды не уносит все три
-#     сигнала; на nuc3 из stateful-компонентов только Tempo (limit 512Mi);
+# Почему так (design.md, «Целевая среда» и «Decisions»):
+#   * Prometheus выведен: метрики хранит и обрабатывает VictoriaMetrics
+#     (VMCluster `metrics`, VMAgent `scraper`, VMAlert `ruler` —
+#     k8s/monitoring/victoriametrics.yaml); `prometheus.enabled: false` убирает
+#     Prometheus CR/StatefulSet/Service, но сохраняет Grafana, Alertmanager,
+#     prometheus-operator с CRD ServiceMonitor/PrometheusRule, node-exporter,
+#     kube-state-metrics, штатные правила и дашборды;
+#   * Grafana datasource Prometheus смотрит на VMSelect
+#     (grafana.sidecar.datasources.url ниже) с interval 30s; PVC 1Gi на nuc2,
+#     существующий Secret grafana-admin (вручную, в git только placeholder),
+#     datasources Loki/Tempo — declarative; ingress выключен — LAN-вход через
+#     Cilium Gateway (grafana-gateway.yaml);
+#   * Alertmanager: 2 реплики на разных нодах (podAntiAffinity), по PVC 1Gi на
+#     реплику (существующий — на nuc1, новый — на другой ноде), gossip-кластер
+#     создаёт оператор при replicas > 1; requests 50m/128Mi;
+#   * Watchdog → receiver `heartbeat` (webhook на /heartbeat релея tg-relay):
+#     раз в минуту подтверждает живость контура, в Telegram-чат как алерт не
+#     доставляется; при молчании > 5 минут релей шлёт тревогу (dead-man switch);
+#   * PVC распределены по нодам: vmstorage ×3 по 10Gi (nuc1/nuc2/nuc3),
+#     Grafana/Loki — nuc2, Tempo — nuc3, Alertmanager — nuc1 + одна из nuc2/nuc3;
 #   * node-exporter остаётся DaemonSet'ом на всех нодах; kube-state-metrics и
 #     prometheus-operator без PVC; prometheus-adapter и ingress-nginx не нужны
 #     (HPA работает через metrics-server, ingress-контроллера нет);
-#   * Prometheus/Alertmanager/PrometheusRule/ServiceMonitor выбираются по
-#     метке release=monitoring (дефолт чарта) — ServiceMonitor'ы из
-#     k8s/monitoring/ и metrics-server должны иметь эту метку.
+#   * VMAgent/VMAlert/ServiceMonitor/PrometheusRule выбираются по метке
+#     release=monitoring (контракт сохранён) — ServiceMonitor'ы из
+#     k8s/monitoring/, PrometheusRule и metrics-server должны иметь эту метку.
 
-# Grafana обязателен; полное имя релиза оставляем дефолтным (Prometheus CR и
-# headless-сервисы prometheus-operated/alertmanager-operated создаёт оператор).
+# Grafana обязателен; полное имя релиза оставляем дефолтным (headless-сервис
+# alertmanager-operated создаёт оператор).
 grafana:
   enabled: true
   fullnameOverride: grafana
@@ -73,6 +80,12 @@ grafana:
     enabled: false
 
   # Datasources Loki и Tempo (Prometheus и Alertmanager создаёт чарт сам).
+  # Сам datasource Prometheus (имя/uid/тип прежние) переводится на VMSelect
+  # VictoriaMetrics: штатные дашборды и health-check сохраняются.
+  sidecar:
+    datasources:
+      url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus
+      defaultDatasourceScrapeInterval: 30s
   additionalDataSources:
     - name: Loki
       type: loki
@@ -91,31 +104,18 @@ grafana:
   # (дефолт чарта); плавающих тегов в values нет — образы фиксирует
   # images/common/images.list дайджестами.
 
-# Prometheus: 15Gi на nuc1, retention 15d/12GiB, приём remote_write.
+# Prometheus выведен из эксплуатации (alerting-fault-tolerance): метрики
+# хранит и обрабатывает VictoriaMetrics (k8s/monitoring/victoriametrics.yaml).
+# prometheus.enabled: false убирает Prometheus CR/StatefulSet/Service; Grafana,
+# Alertmanager, prometheus-operator с CRD, правила, ServiceMonitor'ы,
+# node-exporter и kube-state-metrics остаются. Старый PVC Prometheus 15Gi на
+# nuc1 удаляется вручную после проверки миграции.
 prometheus:
-  prometheusSpec:
-    replicas: 1
-    retention: 15d
-    retentionSize: 12GiB
-    scrapeInterval: 30s
-    enableRemoteWriteReceiver: true
-    nodeSelector:
-      kubernetes.io/hostname: nuc1
-    storageSpec:
-      volumeClaimTemplate:
-        spec:
-          storageClassName: topolvm-thin-retain
-          accessModes:
-            - ReadWriteOnce
-          resources:
-            requests:
-              storage: 15Gi
-    resources:
-      requests:
-        cpu: 500m
-        memory: 1Gi
+  enabled: false
 
-# Alertmanager: 1Gi на nuc1, доставка алертов в Telegram через релей Cloudflare.
+# Alertmanager: 2 реплики на разных нодах (gossip-кластер без кворума переживает
+# потерю одной ноды/реплики), по PVC 1Gi на реплику, доставка алертов в Telegram
+# через релей Cloudflare и Watchdog → heartbeat-webhook (dead-man switch).
 #
 # Почему релей: прямой egress из кластера и LAN на api.telegram.org
 # заблокирован провайдером (TCP 80/443 timeout), а Cloudflare доступен.
@@ -124,9 +124,31 @@ prometheus:
 # бота (реальный токен и chat id живут только в секретах Worker). chat_id_file —
 # placeholder: Worker всё равно подменяет получателя на TG_CHAT_ID.
 # Секрет alertmanager-telegram монтируется в /etc/alertmanager/secrets/<имя>.
-# Маршрут Watchdog остаётся в null (без шума в чате), inhibit_rules и интервалы
-# группировки — как в дефолтном конфиге чарта (config заменяет дефолт целиком).
+# Маршрут Watchdog → receiver heartbeat: webhook на /heartbeat релея tg-relay
+# (Bearer relay-token); в Telegram-чат Watchdog как алерт не доставляется.
+# inhibit_rules и интервалы группировки — как в дефолтном конфиге чарта
+# (config заменяет дефолт целиком).
 alertmanager:
+  templateFiles:
+    telegram.tmpl: |
+      {{ define "telegram.bounded.message" }}
+      {{- if gt (len .Alerts.Firing) 0 }}
+      🔥 FIRING ({{ len .Alerts.Firing }}/{{ len .Alerts }}){{ if gt (len .Alerts.Firing) 5 }} — первые 5{{ end }}:
+      {{- range $i, $a := .Alerts.Firing }}
+      {{- if lt $i 5 }}
+      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}]{{ end }}{{ with index $a.Labels "severity" }} ({{ . }}){{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
+      {{- end }}
+      {{- end }}
+      {{- end }}
+      {{- if gt (len .Alerts.Resolved) 0 }}
+      ✅ RESOLVED ({{ len .Alerts.Resolved }}/{{ len .Alerts }}){{ if gt (len .Alerts.Resolved) 5 }} — первые 5{{ end }}:
+      {{- range $i, $a := .Alerts.Resolved }}
+      {{- if lt $i 5 }}
+      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}]{{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
+      {{- end }}
+      {{- end }}
+      {{- end }}
+      {{ end }}
   config:
     global:
       resolve_timeout: 5m
@@ -160,11 +182,18 @@ alertmanager:
       repeat_interval: 12h
       receiver: 'alerts'
       routes:
-        - receiver: 'null'
+        - receiver: 'heartbeat'
           matchers:
             - alertname = "Watchdog"
+          # Частый heartbeat: group_interval 20s, repeat_interval 25s (repeat >
+          # group — иначе warning в Alertmanager; при равных 1m повтор
+          # «соскальзывал» на следующий тик, ~2 минуты, проверено 19.12.2026).
+          # Фактический интервал webhook — до ~1 минуты (проверено живыми
+          # замерами lastSeen), порог молчания Worker — 5 минут.
+          group_wait: 0s
+          group_interval: 20s
+          repeat_interval: 25s
     receivers:
-      - name: 'null'
       - name: 'alerts'
         telegram_configs:
           - send_resolved: true
@@ -172,17 +201,37 @@ alertmanager:
             bot_token_file: '/etc/alertmanager/secrets/alertmanager-telegram/relay-token'
             chat_id_file: '/etc/alertmanager/secrets/alertmanager-telegram/chat-id'
             parse_mode: 'HTML'
+            # Ограниченный шаблон сообщения (telegram.tmpl ниже): при
+            # parse_mode HTML Alertmanager не усекает длинный текст, а шлёт
+            # fallback «message length exceeds Telegram limits» (4096 символов).
+            # Показываем до 5 firing + 5 resolved алертов с кратким summary —
+            # сообщение гарантированно укладывается в лимит Telegram.
+            message: '{{ template "telegram.bounded.message" . }}'
             # HTTP/1.1 до Cloudflare: на h2 поток ответа tg-relay.rupreht.ru
             # не закрывается (клиент висит до таймаута, в Alertmanager —
             # «http2: client connection lost»); h1.1 работает стабильно.
             http_config:
               enable_http2: false
+      - name: 'heartbeat'
+        webhook_configs:
+          - url: 'https://tg-relay.rupreht.ru/heartbeat'
+            send_resolved: false
+            max_alerts: 1
+            http_config:
+              enable_http2: false
+              authorization:
+                type: Bearer
+                credentials_file: '/etc/alertmanager/secrets/alertmanager-telegram/relay-token'
     templates:
       - '/etc/alertmanager/config/*.tmpl'
   alertmanagerSpec:
-    replicas: 1
-    nodeSelector:
-      kubernetes.io/hostname: nuc1
+    replicas: 2
+    # podManagementPolicy: Parallel — при недоступной ноде с одним подом второй
+    # не ждёт его и работает независимо. Реплики на разных нодах.
+    podManagementPolicy: Parallel
+    # Жёсткий anti-affinity чарта (hard): реплики на разных нодах.
+    podAntiAffinity: hard
+    podAntiAffinityTopologyKey: kubernetes.io/hostname
     secrets:
       - alertmanager-telegram
     storage:
@@ -219,6 +268,54 @@ kube-state-metrics:
     requests:
       cpu: 50m
       memory: 128Mi
+
+# Control-plane ServiceMonitor'ы чарта (kubelet/apiserver/controller-manager/
+# scheduler/etcd/coredns): prometheus.enabled: false удаляет SA/Secret
+# `monitoring-kube-prometheus-prometheus-token`, поэтому авторизацию скрейпа
+# переводим на собственный долгоживущий токен `victoriametrics-scrape-token`
+# (SA/RBAC/Secret — в k8s/monitoring/victoriametrics.yaml).
+kubelet:
+  serviceMonitor:
+    authorization:
+      type: Bearer
+      credentials:
+        name: victoriametrics-scrape-token
+        key: token
+kubeApiServer:
+  serviceMonitor:
+    authorization:
+      type: Bearer
+      credentials:
+        name: victoriametrics-scrape-token
+        key: token
+kubeControllerManager:
+  serviceMonitor:
+    authorization:
+      type: Bearer
+      credentials:
+        name: victoriametrics-scrape-token
+        key: token
+kubeScheduler:
+  serviceMonitor:
+    authorization:
+      type: Bearer
+      credentials:
+        name: victoriametrics-scrape-token
+        key: token
+kubeEtcd:
+  serviceMonitor:
+    authorization:
+      type: Bearer
+      credentials:
+        name: victoriametrics-scrape-token
+        key: token
+coreDns:
+  serviceMonitor:
+    authorization:
+      type: Bearer
+      credentials:
+        name: victoriametrics-scrape-token
+        key: token
 
 # kube-proxy в кластере нет: Cilium 1.20.5 с kubeProxyReplacement=true
 # (k8s/cilium/values.yaml). Штатный мониторинг kube-proxy чарта (ServiceMonitor,

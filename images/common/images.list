@@ -80,3 +80,15 @@ docker.io/grafana/loki:3.6.20@sha256:be040ec94865dabe4821ce1c0f109452bd4b5acb566
 docker.io/grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
 ghcr.io/open-telemetry/opentelemetry-operator/opentelemetry-operator:0.165.0@sha256:9e842bba0132797da1b75d1baafd00ac14a1047155ce0d4fab02ab4ed8db59f6
 ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+
+# --- VictoriaMetrics (openspec/changes/alerting-fault-tolerance) ---
+# Чарт victoria-metrics-operator 0.69.0 (оператор v0.76.0), VictoriaMetrics
+# v1.158.0 (vmagent/vmalert) и v1.158.0-cluster (vmselect/vminsert/vmstorage).
+# digest'ы сверены `crane digest` 19.12.2026, пины — docs/versions.md.
+docker.io/victoriametrics/operator:v0.76.0@sha256:c0655485e33b4bcac00839f4842778fa807a9344d33729684a14f26e5a1e2755
+docker.io/victoriametrics/operator:config-reloader-v0.76.0@sha256:9cd445beaa43c3e6481918562c0aaa4e81c0afc9e10e2895f120b553b3079381
+docker.io/victoriametrics/vmagent:v1.158.0@sha256:3eeb7e7607687d926a2d70379575e0e087715a61a1d779c5e808ab7ca87c69d3
+docker.io/victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1
+docker.io/victoriametrics/vmselect:v1.158.0-cluster@sha256:0b9203f6e30f69e0a9e0f8a4aedd56732f33820dbc05e59c65ecf32cb20a2dae
+docker.io/victoriametrics/vminsert:v1.158.0-cluster@sha256:a4bc25e894965483d4198716272ac56fabe5304c42799c2331c1d22de72b5de9
+docker.io/victoriametrics/vmstorage:v1.158.0-cluster@sha256:fbb3c8db2e7ac232c331d2c20dc9afa356646175c73ee3a8ddc3dabcc250dbfd
