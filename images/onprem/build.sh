@@ -113,7 +113,7 @@ CHART_CERT_MANAGER="https://charts.jetstack.io/charts/cert-manager-v1.21.3.tgz"
 CHART_KUBE_PROMETHEUS_STACK="https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-96.8.1/kube-prometheus-stack-96.8.1.tgz"
 CHART_OTEL_OPERATOR="https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-operator-0.132.0/opentelemetry-operator-0.132.0.tgz"
 CHART_LOKI="https://github.com/grafana/helm-charts/releases/download/helm-loki-7.7.0/loki-7.7.0.tgz"
-CHART_TEMPO="https://github.com/grafana/helm-charts/releases/download/tempo-1.24.4/tempo-1.24.4.tgz"
+CHART_TEMPO="https://github.com/grafana-community/helm-charts/releases/download/tempo-3.2.2/tempo-3.2.2.tgz"
 # Замена Prometheus на VictoriaMetrics (openspec/changes/alerting-fault-tolerance):
 # оператор VictoriaMetrics (CRD VMCluster/VMAgent/VMAlert). Версия — из docs/versions.md.
 CHART_VICTORIA_METRICS_OPERATOR="https://github.com/VictoriaMetrics/helm-charts/releases/download/victoria-metrics-operator-0.69.0/victoria-metrics-operator-0.69.0.tgz"
@@ -271,8 +271,8 @@ else
     curl -fL -o "${ASSETS}/charts/opentelemetry-operator-0.132.0.tgz" "${CHART_OTEL_OPERATOR}"
   [ -f "${ASSETS}/charts/loki-7.7.0.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/loki-7.7.0.tgz" "${CHART_LOKI}"
-  [ -f "${ASSETS}/charts/tempo-1.24.4.tgz" ] || \
-    curl -fL -o "${ASSETS}/charts/tempo-1.24.4.tgz" "${CHART_TEMPO}"
+  [ -f "${ASSETS}/charts/tempo-3.2.2.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/tempo-3.2.2.tgz" "${CHART_TEMPO}"
   [ -f "${ASSETS}/charts/victoria-metrics-operator-0.69.0.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/victoria-metrics-operator-0.69.0.tgz" "${CHART_VICTORIA_METRICS_OPERATOR}"
 

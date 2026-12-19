@@ -378,7 +378,7 @@ fetch_chart "https://github.com/codecentric/helm-charts/releases/download/keyclo
 fetch_chart "https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-96.8.1/kube-prometheus-stack-96.8.1.tgz"
 fetch_chart "https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-operator-0.132.0/opentelemetry-operator-0.132.0.tgz"
 fetch_chart "https://github.com/grafana/helm-charts/releases/download/helm-loki-7.7.0/loki-7.7.0.tgz"
-fetch_chart "https://github.com/grafana/helm-charts/releases/download/tempo-1.24.4/tempo-1.24.4.tgz"
+fetch_chart "https://github.com/grafana-community/helm-charts/releases/download/tempo-3.2.2/tempo-3.2.2.tgz"
 
 # --- 4. Образы контейнеров (amd64) --------------------------------------
 # Имя тарбола — санитизированная ссылка; scripts/04-images.sh считает его так же.

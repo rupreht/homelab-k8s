@@ -1,27 +1,33 @@
-# Tempo — централизованные трейсы (single-binary, local storage).
+# Tempo — централизованные трейсы (monolithic, local storage).
 #
-# Чарт: grafana/tempo 1.24.4 (app 2.9.0), релиз `tempo` в namespace
-# `monitoring`. Пины — docs/versions.md (18.12.2026). Чарт помечен upstream
-# `deprecated: true` (миграция в grafana-community/helm-charts), но остаётся
-# последним стабильным в закреплённом design.md репозитории grafana.
+# Чарт: grafana-community/tempo 3.2.2 (app 3.1.2), релиз `tempo` в namespace
+# `monitoring`. Пины — docs/versions.md (19.12.2026). Репозиторий grafana/tempo
+# заморожен на 1.24.4 (upstream `deprecated: true`), актуальный дом чарта —
+# grafana-community/helm-charts (релиз tempo-3.2.2 11.12.2026, Tempo v3.1.2
+# stable 10.12.2026).
 #
 # Установка (идемпотентно):
-#   helm repo add grafana https://grafana.github.io/helm-charts
+#   helm repo add grafana-community https://grafana-community.github.io/helm-charts
 #   helm repo update
-#   helm upgrade --install tempo grafana/tempo --version 1.24.4 \
+#   helm upgrade --install tempo grafana-community/tempo --version 3.2.2 \
 #     --namespace monitoring -f k8s/monitoring/tempo-values.yaml
 #
 # В закрытом контуре:
-#   helm upgrade --install tempo /opt/offline/charts/tempo-1.24.4.tgz \
-#     --version 1.24.4 --namespace monitoring -f k8s/monitoring/tempo-values.yaml
+#   helm upgrade --install tempo /opt/offline/charts/tempo-3.2.2.tgz \
+#     --version 3.2.2 --namespace monitoring -f k8s/monitoring/tempo-values.yaml
 #
-# Почему так (design.md, решения 3–4):
-#   * single-binary, storage.trace.backend local + PVC 10Gi
-#     topolvm-thin-retain на nuc3 (самый лёгкий stateful-компонент: на nuc3
-#     свободно ~1.8GiB RAM, Prometheus/Loki/Grafana туда не помещаем);
-#   * retention 168h (7 дней) через compactor.block_retention;
-#   * memBallastSizeMbs 0 — дефолтный балласт 1024MiB не влезает в limit
-#     512Mi и привёл бы к OOM на nuc3; reporting выключен;
+# Почему так (design.md, решения 1–3):
+#   * Tempo 3.x monolithic (бывш. single-binary): live-store и backend
+#     worker/scheduler в одном процессе, без Kafka; старые блоки vParquet4
+#     читаются после обновления, PVC `storage-tempo-0` (10Gi) сохраняется;
+#   * storage.trace.backend local + PVC 10Gi topolvm-thin-retain на nuc3
+#     (самый лёгкий stateful-компонент: на nuc3 свободно ~1.8GiB RAM,
+#     Prometheus/Loki/Grafana туда не помещаем);
+#   * retention 168h (7 дней): `tempo.retention` чарт 3.2.x рендерит в двух
+#     местах — backend_worker.compaction.block_retention и
+#     backend_scheduler.provider.compaction.compaction.block_retention;
+#   * memBallastSizeMbs не используется — в Tempo 3.0 флаг
+#     -mem-ballast-size-mbs удалён; reporting выключен;
 #   * metrics-generator, tempo-query, memcached не разворачиваются (дефолт
 #     чарта), gateway отсутствует в этом чарте;
 #   * приём OTLP от otel-gateway: Service tempo.monitoring.svc:4317 (gRPC),
@@ -31,7 +37,6 @@ fullnameOverride: tempo
 
 tempo:
   retention: 168h
-  memBallastSizeMbs: 0
   reportingEnabled: false
   storage:
     trace:

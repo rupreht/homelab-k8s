@@ -5,11 +5,13 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **19.12.2026** (замена Prometheus на VictoriaMetrics
-и отказоустойчивость алертов: чарт `victoria-metrics-operator` 0.69.0,
-VictoriaMetrics v1.158.0, Alertmanager ×2, heartbeat Worker `tg-relay`;
-ранее 18.12.2026 — kube-prometheus-stack 96.8.1, opentelemetry-operator
-0.132.0, loki 7.7.0, tempo 1.24.4).
+Дата последней проверки: **19.12.2026** (Tempo переведён на стабильный чарт
+`grafana-community/tempo` 3.2.2 / Tempo 3.1.2; ранее в тот же день — замена
+Prometheus на VictoriaMetrics и отказоустойчивость алертов:
+чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0,
+Alertmanager ×2, heartbeat Worker `tg-relay`; 18.12.2026 —
+kube-prometheus-stack 96.8.1, opentelemetry-operator 0.132.0, loki 7.7.0,
+tempo 1.24.4).
 
 ## 1. Пины
 
@@ -28,7 +30,7 @@ VictoriaMetrics v1.158.0, Alertmanager ×2, heartbeat Worker `tg-relay`;
 | VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | чарт **victoria-metrics-operator 0.69.0** / оператор **v0.76.0** / VictoriaMetrics **v1.158.0** (образы `victoriametrics/operator:v0.76.0`, `operator:config-reloader-v0.76.0`, `vmagent`/`vmalert:v1.158.0`, `vmselect`/`vminsert`/`vmstorage:v1.158.0-cluster` — дайджесты в `images/common/images.list`) | [`../k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`../k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo vm/victoria-metrics-operator --versions` → 0.69.0 (19.12.2026); releases `VictoriaMetrics/operator` v0.76.0 (27.11.2026), `VictoriaMetrics/VictoriaMetrics` v1.158.0 (07.12.2026); дайджесты сверены `crane digest` 19.12.2026 |
 | OpenTelemetry Operator (CRD/Collector) | чарт **0.132.0** / app **0.165.0** | [`../k8s/monitoring/`](../k8s/monitoring/), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo open-telemetry/opentelemetry-operator --versions` (18.12.2026) |
 | Loki (логи, single-binary) | чарт **7.7.0** / app **3.6.20** | [`../k8s/monitoring/loki-values.yaml`](../k8s/monitoring/loki-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/loki --versions` (18.12.2026) |
-| Tempo (трейсы, single-binary) | чарт **1.24.4** / app **2.9.0** | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/tempo --versions` (18.12.2026); чарт помечен `deprecated: true` (миграция в `grafana-community/helm-charts`), берём последнюю стабильную версию из `grafana/tempo` по design.md |
+| Tempo (трейсы, monolithic) | чарт **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (`sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731`) | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana-community/tempo --versions` → 3.2.2 / 3.1.2 (19.12.2026); релиз `grafana-community/helm-charts` `tempo-3.2.2` (11.12.2026); Tempo `v3.1.2` stable (10.12.2026, `prerelease: false`); `crane digest docker.io/grafana/tempo:3.1.2` 19.12.2026; чарт `grafana/tempo` 1.24.4 заморожен (`deprecated: true`), актуальный дом чарта — `grafana-community` |
 | kube-vip | **v1.3.2** | [`../k8s/kube-vip/kube-vip.yaml`](../k8s/kube-vip/kube-vip.yaml) | `ghcr.io/kube-vip` |
 | registry (приватный) | `registry:2.8.3` | [`../k8s/registry/registry.yaml`](../k8s/registry/registry.yaml), `images/common/images.list` | `docker.io/library` |
 | CloudNativePG (оператор БД IdP) | чарт **0.30.0** / app **1.31.0** | [`../k8s/databases/README.md`](../k8s/databases/README.md), `images/common/images.list` | `helm search repo cnpg/cloudnative-pg --versions` |
@@ -386,6 +388,50 @@ DO-версию; перед деплоем Worker в аккаунте Cloudflare
 удалён при отключении Prometheus (`prometheus.enabled: false`, ownerRef), поэтому
 откат на Prometheus возможен только с пустой историей метрик; полный откат
 стека на живом контуре не выполнялся (порядок — в README).
+
+### 2026-12-19 — Tempo 3.1.2 из стабильного чарта `grafana-community` (`tempo-stable-upgrade`)
+
+Пины фичи зафиксированы командами (шаг 1.2 `tasks.md`):
+
+```bash
+helm repo add grafana-community https://grafana-community.github.io/helm-charts && helm repo update
+helm search repo grafana-community/tempo --versions | head -1   # 3.2.2 / app 3.1.2
+curl -fsSL https://api.github.com/repos/grafana/tempo/releases/tags/v3.1.2 | jq -r '.tag_name, .prerelease, .published_at'  # v3.1.2, false, 2026-12-10
+crane digest docker.io/grafana/tempo:3.1.2                     # sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
+curl -sSI -L https://github.com/grafana-community/helm-charts/releases/download/tempo-3.2.2/tempo-3.2.2.tgz | rg 'HTTP/|content-length'  # 200, 13889
+```
+
+Вердикт: выбран последний стабильный Tempo **3.1.2** (stable) и чарт
+`grafana-community/tempo` **3.2.2** (релиз 11.12.2026) — `grafana/tempo`
+заморожен на 1.24.4 (`deprecated: true`). Ветка 2.x (2.4.0 / 2.10.8) не
+берётся: 3.1.2 содержит исправления CVE и monolithic-миграция 2.x → 3.x
+штатная (без Kafka). `latest` не используется; образ — с дайджестом в
+`images/common/images.list`; чарт — `tempo-3.2.2.tgz` в офлайн-наборе
+(`images/onprem/build.sh`, `images/cloud/build.sh`,
+`images/cloud/scripts/05-assets.sh`); пины в
+[`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml).
+
+Проверено в кластере 19.12.2026: `helm upgrade --install tempo
+grafana-community/tempo --version 3.2.2 -n monitoring -f
+k8s/monitoring/tempo-values.yaml` → релиз `tempo-3.2.2` / app `3.1.2`
+(`deployed`), под `tempo-0` `1/1 Running` на `nuc3`, образ
+`docker.io/grafana/tempo:3.1.2`, PVC `storage-tempo-0` 10Gi `Bound` сохранён
+(старые блоки vParquet4 на месте); в ConfigMap `tempo` две строки
+`block_retention: 168h` (`backend_worker` и `backend_scheduler`),
+`memBallastSizeMbs` из values удалён (флаг удалён в Tempo 3.0); `/ready` →
+`ready`; тестовый трейс через `otel-gateway` (`:4318`, trace_id
+`0123…cdef`) → `GET /api/traces/...` `200`; Grafana datasource `tempo` health
+`status: OK`; память пода ~23Mi при лимите 512Mi (OOM нет); повторный
+`helm upgrade` идемпотентен (ревизия 4, `deployed`), после удаления пода PVC
+переподключён и трейс сохранился. В логах Tempo 3.1.2 — штатные сообщения:
+`backendworker ... "error calling scheduler" err="... no jobs found"` раз в
+~15 с (нет заданий компакции), `metrics-generator is not configured`
+(`metricsGenerator.enabled: false`) и `unowned file entry ignored during wal
+replay file=blocks` (старый WAL Tempo 2.9 не используется live-store);
+ошибок приёма/чтения трейсов нет. Откат — `helm -n monitoring rollback tempo
+<ревизия с tempo-1.24.4>` + revert коммита; ограничение: in-place downgrade
+3.x → 2.9 не поддерживается для данных live-store (PVC и старые блоки 2.x
+сохраняются) — процедура в `k8s/monitoring/README.md`.
 
 ## 5. Как проверить самому
 
