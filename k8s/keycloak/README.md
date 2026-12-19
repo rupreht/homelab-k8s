@@ -20,15 +20,15 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
 
 ## Предварительные требования
 
-Проверено 15.12.2026 перед установкой (шаг 1.3 `tasks.md`):
+Проверено 19.12.2026 после патч-апгрейда Kubernetes до v1.36.8:
 
 1. Кластер поднят, 3 ноды `Ready`: `kubectl get nodes` →
 
    ```text
    NAME   STATUS   ROLES           AGE     VERSION   INTERNAL-IP
-   nuc1   Ready    control-plane   7d17h   v1.36.7   192.168.88.11
-   nuc2   Ready    control-plane   7d16h   v1.36.7   192.168.88.12
-   nuc3   Ready    control-plane   7d16h   v1.36.7   192.168.88.13
+   nuc1   Ready    control-plane   11d     v1.36.8   192.168.88.11
+   nuc2   Ready    control-plane   11d     v1.36.8   192.168.88.12
+   nuc3   Ready    control-plane   11d     v1.36.8   192.168.88.13
    ```
 
 2. StorageClass `topolvm-thin-retain` есть: `kubectl get sc topolvm-thin-retain` →
