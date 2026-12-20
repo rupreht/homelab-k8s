@@ -108,9 +108,12 @@
   validate --all --strict` → без ошибок (трассировка: гейт реализации).
   **Выполнено**: `Change 'argocd-grpc-web-gateway' is valid`; `Totals: 14
   passed, 0 failed (14 items)`.
-- [ ] 4.2 `git status`/`git diff` — в коммите только файлы change'а и
+- [x] 4.2 `git status`/`git diff` — в коммите только файлы change'а и
   документации; ветка `fix/argocd-grpc-web-gateway`, коммит с осмысленным
-  сообщением; PR в `main` (трассировка: правила Git).
+  сообщением; PR в `main` (трассировка: правила Git). **Выполнено**: ветка
+  `fix/argocd-grpc-web-gateway`, коммит `322e706` (7 файлов: change,
+  манифест, README, docs), PR #29
+  https://github.com/rupreht/homelab-k8s/pull/29.
 - [ ] 4.3 После merge PR — `openspec archive argocd-grpc-web-gateway`
   (обновить `openspec/specs/cluster/gitops-delivery/spec.md`, перенести
   change в `archive/`), отдельный commit/PR (трассировка: DoD).
