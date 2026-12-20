@@ -1,0 +1,62 @@
+# AppProject homelab — границы GitOps-контура (openspec/changes/gitops-argocd,
+# design.md D7).
+#
+# Назначение: белый список источников и целей для всех Applications Argo CD:
+#   * sourceRepos — только репозиторий homelab-k8s (никаких «любых» git);
+#   * destinations — только namespace'ы, перечисленные явно (нет server: '*'
+#     с namespace: '*');
+#   * clusterResourceWhitelist — ровно те кластерные виды, что создают
+#     пилотные манифесты (Namespace, ClusterRole/ClusterRoleBinding,
+#     CiliumClusterwideNetworkPolicy, ClusterIssuer cert-manager, AppProject
+#     для app-of-apps). Всё остальное кластерное Argo CD отклонит.
+#
+# Почему так:
+#   * Argo CD — control plane кластера: AppProject ограничивает ущерб от
+#     ошибочного манифеста/компрометации репозитория (нельзя задеплоить в
+#     kube-system или создать ClusterRoleBinding «на всё» из чужого источника);
+#   * syncPolicy здесь не задаётся: синхронизация ручная (design.md D8), поля
+#     syncWindows и orphanedResources не включаются.
+#
+# Применение (идемпотентно; входит в root app-of-apps apps/):
+#   kubectl apply -f apps/homelab-project.yaml
+#
+# Проверка:
+#   kubectl -n argocd get appproject homelab -o jsonpath='{.spec.sourceRepos}{"\n"}{.spec.destinations}'
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: homelab
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  description: GitOps-контур лаборатории homelab (пост-bootstrap манифесты)
+  sourceRepos:
+    - https://github.com/rupreht/homelab-k8s.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: keycloak
+    - server: https://kubernetes.default.svc
+      namespace: registry
+    - server: https://kubernetes.default.svc
+      namespace: public-gateway
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: cilium.io
+      kind: CiliumClusterwideNetworkPolicy
+    - group: cert-manager.io
+      kind: ClusterIssuer
+    - group: argoproj.io
+      kind: AppProject
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"

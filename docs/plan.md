@@ -131,6 +131,28 @@
 > [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) и
 > [`../k8s/cilium/README.md`](../k8s/cilium/README.md).
 
+> **GitOps-контур на Argo CD (21.12.2026):** Argo CD `v3.6.6` (чарт
+> `argo-cd` 10.20.12) в namespace `argocd` — GitOps для пост-bootstrap
+> raw-YAML манифестов: git (`homelab-k8s`, публичный, HTTPS) — источник истины,
+> Argo CD показывает `Synced`/`OutOfSync`, синхронизация **ручная** (без
+> `selfHeal`/`prune`). Комплектация урезана: `dex` (вход через Keycloak OIDC,
+> клиент `argocd`, группа `k8s-admins` → `role:admin`),
+> `notifications`/`redis-ha` отключены; поды — на `nuc2`, `priorityClassName:
+> medium-priority`, суммарные requests ≈ `600m`/`768Mi`; образы
+> `argoproj/argocd:v3.6.6` и `docker/library/redis:8.6.4-alpine` — в приватном
+> registry `192.168.88.210:5000` с дайджестами, чарт — в офлайн-наборе
+> (`/opt/offline/charts/argo-cd-10.20.12.tgz`). LAN-вход —
+> `https://argocd.homelab.lan` на отдельном LB-IP `192.168.88.213` (Cilium
+> Gateway `argocd-gateway`, TLS `argocd-tls` от `homelab-ca`, HTTP→HTTPS 301,
+> только LAN, WAN не публикуется; DNS — `mikrotik/dns-static-argocd.rsc`).
+> AppProject `homelab` (белый список источников и 5 namespace'ов) + app-of-apps
+> `apps/` (`homelab-root`): пилотная партия — `monitoring-gateway`,
+> `victoriametrics`, `keycloak`, `public-gateway`, `registry`; метрики — по
+> ServiceMonitor'ам `release=monitoring`, алерты `argocd.rules`
+> (`k8s/monitoring/argocd-alerts.yaml`). Вне GitOps: Helm-релизы, bootstrap,
+> CR Cilium (BGP/LB IPAM/L2), MikroTik, образы нод. Change `gitops-argocd`,
+> runbook — [`../k8s/argocd/README.md`](../k8s/argocd/README.md).
+
 > **Метрики control-plane без ошибок скрейпа (20.12.2026):** устранены 11
 > штатных алертов `kube-system` (`TargetDown` ×3, `etcdMembersDown`,
 > `etcdInsufficientMembers`, `KubeSchedulerInstanceUnreachable` ×3,
@@ -146,7 +168,7 @@
 > `k8s/monitoring/enable-control-plane-metrics.sh`, runbook —
 > [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md).
 
-### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026, Alertmanager LAN — 20.12.2026, Hubble — 21.12.2026)
+### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026, Alertmanager LAN — 20.12.2026, Hubble — 21.12.2026, GitOps (Argo CD) — 21.12.2026)
 
 | Компонент | Фактическое состояние |
 | --- | --- |
@@ -163,6 +185,7 @@
 | Публичный Kubernetes API (`kube.homelab.rupreht.ru:6443`) | MikroTik dst-nat `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip) + forward accept (`mikrotik/kube-api-public-ingress.rsc`); `apiServer.certSANs` в `kube-system/kubeadm-config` + перевыпуск сертификата apiserver на всех трёх нодах (`kubeadm init phase certs apiserver`, SAN `DNS:kube.homelab.rupreht.ru`); DNS A-запись Cloudflare → WAN-IP (DNS only); аутентификация/аудит без изменений — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 | Наблюдаемость (Observability) | `monitoring`: **VictoriaMetrics** (оператор 0.76.0 / чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0): `VMCluster` `metrics` — 3× vmstorage по 10Gi на `nuc1`/`nuc2`/`nuc3` (`replicationFactor: 2`, retention 15d), 2× vminsert/vmselect на `nuc1`/`nuc2`; `VMAgent` `scraper` ×2 (scrape 30s, `release: monitoring`), `VMAlert` `ruler` ×2 (правила `PrometheusRule` → `VMRule`, notifier → Alertmanager); `kube-prometheus-stack` 96.8.1 / app v0.96.0 без Prometheus (`prometheus.enabled: false`: Grafana 13.4.0 — 1Gi `nuc2`, Alertmanager v0.35.1 — **2 реплики** PVC 1Gi `nuc1`/`nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0, CRD `ServiceMonitor`/`PrometheusRule`); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 3.2.2 / 3.1.2 (monolithic, 10Gi `nuc3`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318 → `remote_write` в `vminsert-metrics`); Grafana — `https://grafana.homelab.lan` и Alertmanager UI/API — `https://alertmanager.homelab.lan` на одном LB-IP `.212` (единый Cilium Gateway `monitoring-gateway`, SNI/Host, TLS `homelab-ca`, только LAN), datasource Prometheus → `vmselect-metrics:8481/select/0/prometheus`; metrics-server подключён ServiceMonitor'ом; доставка алертов в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`, receiver `alerts`, шаблон `telegram.bounded.message`), `Watchdog` → `/heartbeat` релея (dead-man switch на Durable Object: тревога при молчании > 5 мин, восстановление); мониторинг kube-proxy отключён (`kubeProxy.enabled: false`); метрики control-plane (`kube-scheduler`/`kube-controller-manager`/`etcd`) слушают `0.0.0.0` (`10257`/`10259`/`2381`) — скрейп без ошибок, алертов `kube-system` нет (20.12.2026); дублирующий `lens-metrics` удалён; старый PVC Prometheus 15Gi удалён при отключении Prometheus (ownerRef); **Hubble** (Cilium 1.20.5): `hubble-relay` ×2 (`nuc1`/`nuc2`, PDB), `hubble-ui` ×1, метрики `hubble_*` (ServiceMonitor'ы `release=monitoring`), правила `hubble.rules` (5 `warning`), 4 дашборда Hubble, UI — LAN `https://hubble.homelab.lan` на `.212` — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), [`../k8s/cilium/README.md`](../k8s/cilium/README.md) |
+| GitOps (Argo CD) | Argo CD `v3.6.6` (чарт `argo-cd` 10.20.12) в `argocd`: `argocd-application-controller` ×1, `argocd-repo-server` ×1, `argocd-server` ×1, `argocd-redis` ×1, `argocd-applicationset-controller` ×1 — все на `nuc2`, `medium-priority`, requests ≈ `600m`/`768Mi`; OIDC через Keycloak (клиент `argocd`, `g, k8s-admins, role:admin`), локальный admin — break-glass; LAN-вход `https://argocd.homelab.lan` на LB-IP `192.168.88.213` (Cilium Gateway `argocd-gateway`, TLS `homelab-ca`, только LAN); `AppProject homelab` + app-of-apps `apps/`: Applications `homelab-root`, `monitoring-gateway`, `victoriametrics`, `keycloak`, `public-gateway`, `registry` — синхронизация ручная (без `selfHeal`/`prune`), drift-детект `Synced`/`OutOfSync`; метрики — ServiceMonitor'ы `release=monitoring`, алерты `argocd.rules` (`ArgoCDAppOutOfSync`/`ArgoCDAppUnhealthy`/`ArgoCDComponentDown`) — [`../k8s/argocd/README.md`](../k8s/argocd/README.md), [`../apps/`](../apps/) |
 | ingress-nginx | не установлен |
 
 ## Ключевые решения
@@ -203,6 +226,7 @@
 | IdP Keycloak (`sso.homelab.lan`) | `192.168.88.211` (Service LB `keycloak-http`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static.rsc`) |
 | Public Gateway (`sso.homelab.rupreht.ru`) | `192.168.88.220` (Cilium Gateway `public-gateway`, `bgp: advertise`, исключён из DHCP; dst-nat WAN:443 → `.220:443` только через MikroTik — `mikrotik/public-ingress.rsc`) |
 | Grafana, Alertmanager и Hubble UI (`grafana.homelab.lan`, `alertmanager.homelab.lan`, `hubble.homelab.lan`) | `192.168.88.212` (единый Cilium Gateway `monitoring-gateway`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`, маршрутизация по hostname/SNI, отдельные TLS-сертификаты `grafana-tls`/`alertmanager-tls`/`hubble-tls` от `homelab-ca`; DNS A-записи на MikroTik — `mikrotik/dns-static-grafana.rsc`, `mikrotik/dns-static-alertmanager.rsc`, `mikrotik/dns-static-hubble.rsc`; только LAN, в WAN не публикуется) |
+| Argo CD (`argocd.homelab.lan`) | `192.168.88.213` (Cilium Gateway `argocd-gateway`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`, TLS `argocd-tls` от `homelab-ca`; DNS A-запись на MikroTik — `mikrotik/dns-static-argocd.rsc`; только LAN, в WAN не публикуется) |
 | Публичный Kubernetes API (`kube.homelab.rupreht.ru`) | WAN-IP `92.54.127.201`, TCP/6443 (dst-nat WAN:6443 → VIP `192.168.88.2:6443` — `mikrotik/kube-api-public-ingress.rsc`); A-запись Cloudflare (DNS only); новых LB-IP нет |
 | Динамический DHCP | `192.168.88.100–199` |
 
@@ -413,7 +437,13 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
 
 ### Фаза 9 (опц.) — GitOps и бэкап
 
-- Argo CD, Ansible.
+- **Argo CD — выполнено (21.12.2026, change `gitops-argocd`):** пост-bootstrap
+  raw-YAML манифесты (пилот: `monitoring-gateway`, `victoriametrics`,
+  `keycloak`, `public-gateway`, `registry`) управляются из `apps/` (app-of-apps,
+  `AppProject homelab`), синхронизация ручная; Helm-релизы, bootstrap, CR
+  Cilium и MikroTik — по-прежнему вручную; CLI `argocd` ставится на машину
+  оператора (на ноды не ставится, пин — `docs/versions.md`).
+- Ansible — в работе.
 
 ## Структура репозитория
 
@@ -421,7 +451,7 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
 homelab/
 ├── docs/                  # этот план, топология, runbook, процесс SDD (docs/sdd.md)
 ├── openspec/              # OpenSpec: config.yaml, specs/<capability> (канон), changes/<name> (планы)
-├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp, dns-static, dns-static-grafana (+ README)
+├── mikrotik/              # *.rsc: dhcp-reservations, bgp, ntp, dns-static, dns-static-{grafana,alertmanager,hubble,argocd} (+ README)
 ├── ansible/               # bootstrap NUC: containerd, sysctl, kubeadm, kube-vip
 ├── images/                # сборка образов ноды:
 │   ├── cloud/             #   Packer + cloud-образ Debian → образ диска для облака/VM
@@ -439,6 +469,7 @@ homelab/
 │   ├── keycloak/          # IdP Keycloak: values, realm, db-cluster (CNPG), TLS от homelab-ca
 │   ├── databases/         # оператор БД CloudNativePG (Helm values + README)
 │   ├── access/            # OIDC-аутентификация, аудит, RBAC/тенанты, шаблон kubeconfig
-│   └── monitoring/        # VictoriaMetrics, kube-prometheus-stack (без Prometheus), Loki, Tempo, OTel Collector, Grafana Gateway (LAN .212)
-└── apps/                  # пример приложения для приёмки
+│   ├── monitoring/        # VictoriaMetrics, kube-prometheus-stack (без Prometheus), Loki, Tempo, OTel Collector, Grafana Gateway (LAN .212)
+│   └── argocd/            # Argo CD: values, Gateway .213 (argocd.homelab.lan), README
+└── apps/                  # GitOps-манифесты Argo CD: AppProject homelab, app-of-apps (root), Applications пилотной партии
 ```

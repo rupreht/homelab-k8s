@@ -1,0 +1,30 @@
+# Application monitoring-gateway — LAN-вход наблюдаемости (design.md D8).
+#
+# Что управляется: Cilium Gateway monitoring-gateway (.212) с HTTPRoute'ами
+# Grafana/Alertmanager/Hubble (k8s/monitoring/monitoring-gateway.yaml,
+# hubble-ui-route.yaml), правила алертов Hubble и Argo CD (VMRule/PrometheusRule:
+# hubble-alerts.yaml, argocd-alerts.yaml).
+#
+# Почему directory.include, а не весь каталог: в k8s/monitoring/ лежат ещё
+# values.yaml Helm-релизов, victoriametrics.yaml (управляется своим
+# Application), README и скрипты — их нельзя применять как манифесты.
+#
+# Синхронизация ручная (syncPolicy не задаётся): argocd app sync monitoring-gateway
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-gateway
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: k8s/monitoring
+    directory:
+      include: '{monitoring-gateway.yaml,hubble-ui-route.yaml,hubble-alerts.yaml,argocd-alerts.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring

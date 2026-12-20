@@ -7,8 +7,9 @@
 Argo CD SHALL быть развёрнут в namespace `argocd` образами, доступными без
 интернета (дайджесты совпадают с приватным registry `192.168.88.210:5000` и
 `images/common/images.list`), и MUST NOT запускать необязательные компоненты
-(dex, notifications, applicationSet, redis-ha), пока вход людей идёт через
-Keycloak, а кластер один.
+(dex, notifications, redis-ha), пока вход людей идёт через Keycloak, а
+кластер один; оставшийся в чарте applicationSet-контроллер (в чарте 10.20.12
+нет переключателя) допускается с минимальными ресурсами.
 
 #### Scenario: Поды Argo CD запущены образами из закрытого контура
 
@@ -17,8 +18,7 @@ Keycloak, а кластер один.
 - **THEN** все поды в `Running`/`Ready`, в выводе нет ссылок на `quay.io`,
   `ghcr.io` и `ecr-public.aws.com` (образы — из `192.168.88.210:5000/...` или
   локального containerd по дайджесту), а `kubectl -n argocd get pods` не
-  содержит подов `argocd-dex-server`, `argocd-notifications-controller`,
-  `argocd-applicationset-controller`
+  содержит подов `argocd-dex-server`, `argocd-notifications-controller`
 
 #### Scenario: Поды Argo CD не вытесняются и ограничены ресурсами
 

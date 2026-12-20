@@ -70,8 +70,9 @@
   и D3: образы из `192.168.88.210:5000` с дайджестами, `global.domain`,
   `global.nodeSelector` (`kubernetes.io/os: linux` + `kubernetes.io/hostname: nuc2`),
   `global.priorityClassName: medium-priority`,
-  `global.networkPolicy.create: false`, `dex/notifications/applicationSet/
-  redis-ha` — `false`, ресурсы controller/repoServer/server/redis,
+  `global.networkPolicy.create: false`, `dex/notifications/redis-ha` — `false`,
+  `applicationSet.resources` урезаны (переключателя `enabled` в чарте 10.20.12
+  нет), ресурсы controller/repoServer/server/redis,
   `configs.cm` (`url`, `oidc.config`, `admin.enabled: true`),
   `configs.rbac` (`policy.csv: g, k8s-admins, role:admin`), монтирование
   сертификата `homelab-ca` в `argocd-server` (ConfigMap из
@@ -97,9 +98,11 @@
 - [ ] 3.4 Создать Secret'ы, которые оператор держит вне git:
   `argocd/repo-homelab` (метка `argocd.argoproj.io/secret-type: repository`,
   `url: https://github.com/rupreht/homelab-k8s.git`, username + fine-grained
-  PAT `Contents: Read-only`) и `oidc.keycloak.clientSecret` в `argocd-secret`
-  (или `configs.secret.extra`); проверить, что значения не попали в git
-  (трассировка: D6, D5, спека «В git нет реквизитов доступа и секретов»).
+  PAT `Contents: Read-only`) и ключ `oidc.keycloak.clientSecret` в
+  `argocd-secret` (`kubectl -n argocd patch secret argocd-secret --type merge -p
+  '{"stringData":{"oidc.keycloak.clientSecret":"<secret>"}}'`); проверить, что
+  значения не попали в git (трассировка: D6, D5, спека «В git нет реквизитов
+  доступа и секретов»).
   Проверка: `kubectl -n argocd get secret -l argocd.argoproj.io/secret-type=repository -o name`
   → `secret/repo-homelab`; `git grep -nE 'admin.password|sshPrivateKey|password:' -- apps k8s/argocd`
   → пусто.

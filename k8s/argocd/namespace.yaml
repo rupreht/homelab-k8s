@@ -1,0 +1,23 @@
+# Namespace GitOps-контура (openspec/changes/gitops-argocd).
+#
+# Назначение: единый namespace для Argo CD — контроллер приложений,
+# repo-server, redis (кэш ревизий), API/UI-сервер, а также Applications,
+# AppProject и Secret'ы репозитория/OIDC.
+#
+# Почему так:
+#   * отдельный namespace, а не kube-system/default — граница контроля доступа
+#     к GitOps-контуру (доступ к Argo CD = доступ к управлению кластером);
+#   * метка priority.homelab.io/allow-high-priority НЕ ставится: Argo CD не
+#     обслуживает трафик, его поды идут с priorityClassName medium-priority
+#     (k8s/argocd/values.yaml) — при нехватке памяти их можно вытеснить
+#     (k8s/priority-classes/README.md);
+#   * метка app.kubernetes.io/part-of: homelab — общая метка компонентов.
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/argocd/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab

@@ -89,7 +89,7 @@
 с appVersion). Обновление до `v3.6.7` — отдельный патч-change после публикации
 чарта (как было с Tempo 1.24.4 → 3.2.2).
 
-### D2. Профиль: без dex, notifications, applicationSet, redis-ha
+### D2. Профиль: без dex, notifications, redis-ha (applicationSet — урезан)
 
 Значения (в `k8s/argocd/values.yaml`, имена из `values.yaml` чарта 10.20.12):
 
@@ -97,7 +97,7 @@
 | --- | --- | --- |
 | `dex.enabled` | `false` | вход через Keycloak OIDC напрямую (`configs.cm.oidc.config`), dex — лишний IdP-прокси и под |
 | `notifications.enabled` | `false` | уведомления не нужны (алерты идут через VMAlert → Alertmanager) |
-| `applicationSet.enabled` | `false` | один кластер, Applications перечислены в `apps/` |
+| `applicationSet.resources` | requests `50m`/`64Mi`, limits `200m`/`128Mi` | в чарте 10.20.12 у подового шаблона applicationSet **нет** переключателя `enabled` (проверено: `rg 'applicationSet\.enabled'` по чарту — пусто, под рендерится всегда); ApplicationSet'ы не используются, контроллер просто работает с минимальными ресурсами |
 | `redis-ha.enabled` | `false` | один кластер → single redis Deployment (дефолт чарта) |
 | `commitServer.enabled` | `false` (дефолт) | не используется |
 | `controller.replicas` | `1` | один кластер, шардирования нет; второй под только съест память `nuc3`-класса |
@@ -118,17 +118,27 @@
 большим запасом.
 
 CRD `Application`, `AppProject`, `ApplicationSet` чарт ставит из
-`templates/crds/crd-*.yaml` — это кластерные объекты; `helm uninstall` их
-удаляет (см. «Откат»).
+`templates/crds/crd-*.yaml` под условием `crds.install: true`; `crds.keep: true`
+(дефолт чарта) навешивает `helm.sh/resource-policy: keep`, поэтому `helm
+uninstall` CRD **не** удаляет — они остаются после отката (см. «Откат»).
+Имена ресурсов — канонические `argocd-*` (`argocd-server`, `argocd-repo-server`,
+`argocd-application-controller-0`, `argocd-redis`): `fullnameOverride: argocd`
+(без него релиз `argo-cd` дал бы `argo-cd-server`).
 
 ### D3. Закрытый контур: образы через приватный registry, чарт — в офлайн-набор
 
 Образы (дайджесты — `crane digest --platform linux/amd64`, 21.12.2026):
 
-| Образ | Дайджест | Откуда в чарте |
-| --- | --- | --- |
-| `quay.io/argoproj/argocd:v3.6.6` | `sha256:e352a6f0c412cf3ab4cf094abf2f0587aebc944929270d57ada16c8e33465552` | `global.image` (дефолт `tag: ""` → `appVersion` чарта) |
-| `ecr-public.aws.com/docker/library/redis:8.6.4-alpine` | `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1` | `redis.image` (дефолт чарта) |
+| Образ | Дайджест (manifest list, `crane digest <tag>`) | linux/amd64 child (`crane digest --platform linux/amd64`) | Откуда в чарте |
+| --- | --- | --- | --- |
+| `quay.io/argoproj/argocd:v3.6.6` | `sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc` | `sha256:e352a6f0c412cf3ab4cf094abf2f0587aebc944929270d57ada16c8e33465552` | `global.image` (дефолт `tag: ""` → `appVersion` чарта) |
+| `ecr-public.aws.com/docker/library/redis:8.6.4-alpine` | `sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763` | `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1` | `redis.image` (дефолт чарта) |
+
+Пин в `values.yaml` — дайджест **manifest list** (тот, что отдаёт `crane digest`
+по тегу и что виден в registry после `crane copy`: `crane digest --insecure
+192.168.88.210:5000/argoproj/argocd:v3.6.6` → `sha256:f9e5538c…`, дайджест при
+копировании сохраняется). Дайджест linux/amd64-манифеста (`e352a6f0…` /
+`c64af41b…`) — дочерний, тоже адресуем в registry; приведён для сверки.
 
 Доставка (паттерн `k8s/monitoring/README.md`, «Закрытый контур»):
 
@@ -148,12 +158,12 @@ global:
   domain: argocd.homelab.lan
   image:
     repository: 192.168.88.210:5000/argoproj/argocd
-    tag: v3.6.6@sha256:e352a6f0c412cf3ab4cf094abf2f0587aebc944929270d57ada16c8e33465552
+    tag: v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
     imagePullPolicy: IfNotPresent
 redis:
   image:
     repository: 192.168.88.210:5000/docker/library/redis
-    tag: 8.6.4-alpine@sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1
+    tag: 8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
 ```
 
 Плюс строки в `images/common/images.list` (те же дайджесты) — чтобы golden-образ
@@ -215,8 +225,12 @@ UI работает по HTTP без ограничений. Альтернат�
      `full.path: false`, `id.token.claim: true`, `access.token.claim: true`,
      `userinfo.token.claim: true`) — чтобы Argo CD видел группы;
    - секрет клиента в JSON не пишется (в git — только структура клиента);
-     оператор задаёт секрет в Keycloak и в Secret `argocd/argocd-oidc`
-     (или `argocd-secret`), откуда его читает `argocd-cm`.
+     оператор задаёт секрет в Keycloak и дописывает его в Secret
+     `argocd/argocd-secret` (`kubectl patch secret argocd-secret --type merge -p
+     '{"stringData":{"oidc.keycloak.clientSecret":"<secret>"}}'`), откуда его
+     читает `argocd-cm` по ссылке `$oidc.keycloak.clientSecret`; чарт
+     `argocd-secret` создаёт без `data`-секции и при `helm upgrade` его `data`
+     не затирает (проверено шаблоном `templates/argocd-configs/argocd-secret.yaml`).
 2. Argo CD (`k8s/argocd/values.yaml`, `configs.cm`):
 
 ```yaml
@@ -229,9 +243,9 @@ oidc.config: |
   requestedScopes: ["openid", "profile", "email", "groups"]
 ```
 
-   Секрет `$oidc.keycloak.clientSecret` приходит из `argocd-secret`
-   (`configs.secret.extra` → ключ `oidc.keycloak.clientSecret`), который
-   создаёт/дополняет оператор; в git значения нет.
+   Секрет `$oidc.keycloak.clientSecret` приходит из `argocd-secret` (ключ
+   `oidc.keycloak.clientSecret`, дописывает оператор через `kubectl patch`); в
+   git значения нет.
 3. RBAC (`configs.rbac` → `argocd-rbac-cm`): `policy.csv`:
 
 ```csv
@@ -436,8 +450,8 @@ bootstrap-слой.
    /opt/offline/charts/argo-cd-10.20.12.tgz --version 10.20.12 --namespace
    argocd -f k8s/argocd/values.yaml`.
 6. `kubectl apply -f k8s/argocd/argocd-gateway.yaml` → Gateway получает `.213`.
-7. Secret'ы оператора: `repo-homelab` (PAT read-only), `argocd-oidc`
-   (client secret) / `argocd-secret` c `oidc.keycloak.clientSecret`.
+7. Secret'ы оператора: `repo-homelab` (PAT read-only) и ключ
+   `oidc.keycloak.clientSecret` в `argocd-secret` (client secret из Keycloak).
 8. `kubectl apply -f apps/homelab-project.yaml -f apps/root/application.yaml`;
    `argocd login argocd.homelab.lan --grpc-web`; `argocd app sync homelab-root`
    → появились дочерние Applications.
@@ -458,10 +472,13 @@ bootstrap-слой.
    удаления приложений: **не** использовать `--cascade` у Argo CD; удаление
    объекта `Application` не удаляет управляемые ресурсы).
 2. `helm uninstall argo-cd --namespace argocd` — удаляет Deployment/StatefulSet/
-   Service/RBAC и **CRD** `Application`/`AppProject`/`ApplicationSet` (они в
-   `templates/crds/`), поэтому Applications удаляются раньше (шаг 1).
+   Service/RBAC/ConfigMap'ы/Secret `argocd-secret`; CRD
+   `Application`/`AppProject`/`ApplicationSet` **остаются** (`crds.keep: true` →
+   `helm.sh/resource-policy: keep`), поэтому Applications удаляются раньше
+   (шаг 1); CRD при желании сносятся вручную
+   (`kubectl delete crd applications.argoproj.io appprojects.argoproj.io applicationsets.argoproj.io`).
 3. `kubectl delete namespace argocd --ignore-not-found` — удаляются Secret'ы
-   `argocd-tls`, `repo-homelab`, `argocd-oidc`, `argocd-secret`, ConfigMap'ы.
+   `argocd-tls`, `repo-homelab`, `argocd-secret`, ConfigMap'ы.
 4. `kubectl delete -f k8s/argocd/argocd-gateway.yaml --ignore-not-found` (если
    namespace удалён — Gateway удалился вместе с ним; LB-IP `.213` освобождён).
 
@@ -473,7 +490,7 @@ bootstrap-слой.
 - A-запись `argocd.homelab.lan → 192.168.88.213` на MikroTik (удалить вручную,
   `/ip/dns/static/remove`);
 - клиент `argocd` в realm `homelab` и его секрет в Keycloak;
-- PAT в GitHub (отозвать), Secret'ы `argocd-tls`/`repo-homelab`/`argocd-oidc`
+- PAT в GitHub (отозвать), Secret'ы `argocd-tls`/`repo-homelab`
   удаляются вместе с namespace;
 - образы в `192.168.88.210:5000` (`argoproj/argocd`, `docker/library/redis`) и
   строки в `images/common/images.list` — остаются (безвредны, но чистятся

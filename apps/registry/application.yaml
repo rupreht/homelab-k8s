@@ -1,0 +1,28 @@
+# Application registry — приватный registry образов (design.md D8).
+#
+# Что управляется: namespace registry, PVC registry-data (20Gi,
+# topolvm-thin-retain), Deployment и Service LoadBalancer .210:5000
+# (k8s/registry/registry.yaml).
+#
+# ВНИМАНИЕ (TopoLVM без репликации): PVC registry-data живёт на nuc3 (nodeSelector
+# пода registry). Синхронизировать БЕЗ --prune: prune удалил бы PVC с образами.
+#
+# Синхронизация ручная: argocd app sync registry
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: registry
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: k8s/registry
+    directory:
+      include: 'registry.yaml'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: registry

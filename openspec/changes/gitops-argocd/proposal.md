@@ -25,8 +25,9 @@
 ## What Changes
 
 - Новый компонент `k8s/argocd/`: Argo CD в namespace `argocd`,
-  урезанная комплектация (dex, notifications, applicationSet, redis-ha
-  отключены) — values, манифесты LAN-входа и алертов, README.
+  урезанная комплектация (dex, notifications, redis-ha отключены,
+  applicationSet-контроллер урезан по ресурсам — переключателя в чарте нет) —
+  values, манифесты LAN-входа и алертов, README.
 - Внешний вход только из LAN: `https://argocd.homelab.lan` на LB-IP
   `192.168.88.213` (свободный адрес пула `.200–240`) через Cilium
   Gateway + HTTPRoute, TLS от `homelab-ca`; HTTP `:80` → HTTPS 301; в WAN не
