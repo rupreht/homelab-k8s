@@ -161,6 +161,8 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 1
             failureThreshold: 3
+          # Запас на холодный старт (миграции Liquibase + импорт realm на внешней
+          # БД): 15 + 5*120 = 615 с (~10 мин) вместо прежних 315 с (~5 мин).
           startupProbe:
             httpGet:
               path: /health
@@ -169,7 +171,7 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 5
             timeoutSeconds: 1
-            failureThreshold: 60
+            failureThreshold: 120
           resources:
             requests:
               cpu: 250m
