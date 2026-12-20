@@ -26,7 +26,7 @@ VictoriaMetrics и отказоустойчивость алертов),
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
 | `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false` |
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
-| `victoriametrics.yaml` | CR `VMCluster` `metrics` (3× vmstorage по 10Gi, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
+| `victoriametrics.yaml` | CR `VMCluster` `metrics` (3× vmstorage по 10Gi, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
 | `loki-values.yaml` | Values чарта `grafana/loki` **7.7.0** (single-binary, filesystem, PVC 10Gi, retention 168h, лимиты, OTLP-маппинг labels) |
 | `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
@@ -64,6 +64,7 @@ VictoriaMetrics и отказоустойчивость алертов),
         ▼
  VMAlert ruler (×2) ── правила PrometheusRule → VMRule (конвертация оператором)
         │  notifiers → alertmanager-...-{0,1}.alertmanager-operated:9093 (обе реплики)
+        │  Source (generatorURL) алертов → https://grafana.homelab.lan/explore?... (Grafana, datasource prometheus)
         ▼
  Alertmanager (×2) ── Telegram → tg-relay (Cloudflare) → чат дежурного
                    ├─ Watchdog → /heartbeat tg-relay (dead-man switch, Durable Object)
@@ -275,6 +276,28 @@ curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[].name' | sort -u | he
 `kube-prometheus-*`, `kubernetes-*`, `k8s.rules.*`, `node-exporter.rules` и др.);
 в логах VMAlert нет ошибок загрузки правил (предупреждения периода старта
 `lookup vminsert-metrics ... no such host` исчезают после создания `vminsert`).
+
+```bash
+# Ссылка «Source» (generatorURL) алертов ведёт в Grafana Explore
+kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.extraArgs}' | jq .
+kubectl -n monitoring get pod -l app.kubernetes.io/name=vmalert \
+  -o jsonpath='{.items[0].spec.containers[0].args}' | tr ',' '\n' | rg 'external'
+# -external.alert.source=explore?left={"datasource":"prometheus","queries":[{"expr":{{ .Expr|jsonEscape|queryEscape }},"refId":"A"}],"range":{"from":"{{ .ActiveAt.UnixMilli }}","to":"now"}}
+# -external.url=https://grafana.homelab.lan
+curl -sk https://alertmanager.homelab.lan/api/v2/alerts \
+  | jq -r '.[].generatorURL' | sort -u | head -2
+# https://grafana.homelab.lan/explore?left={"datasource":"prometheus","queries":[{"expr":%22...%22,"refId":"A"}],"range":{"from":"1797644280000","to":"now"}}
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve grafana.homelab.lan:443:192.168.88.212 \
+  'https://grafana.homelab.lan/explore?orgId=1'                 # 302 (на /login), не 404
+```
+
+Ожидаемо (`20.12.2026`): все `generatorURL` активных алертов — абсолютные
+URL вида `https://grafana.homelab.lan/explore?...` с `datasource: prometheus`,
+выражением алерта и `from` = момент его активации; адресов `vmalert-ruler` /
+`:8080/vmalert/alert` среди них нет, а сама ссылка открывается из LAN (Grafana
+требует логин — `302` на `/login`, сертификат `homelab-ca`). Ссылка работает
+только из LAN — как и сама Grafana; ссылка на конкретный дашборд/панель не
+настраивается (дашборды kube-prometheus-stack не соответствуют алертам 1:1).
 
 ```bash
 # Синхронность реплик Alertmanager: VMAlert шлёт алерты в обе реплики (не ClusterIP)
@@ -558,6 +581,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Хранилище метрик | `victoriametrics.yaml` (`VMCluster` `metrics`) | `replicationFactor: 2`, `retentionPeriod: 15d`, `vmstorage` ×3 (PVC 10Gi `topolvm-thin-retain`, anti-affinity), `vminsert`/`vmselect` ×2 (`nuc1`/`nuc2`), `dedup.minScrapeInterval: 30s` |
 | Сбор метрик | `victoriametrics.yaml` (`VMAgent` `scraper`) | 2 реплики, `scrapeInterval: 30s`, селекторы `release: monitoring` во всех namespace, `remoteWrite` → `vminsert-metrics:8480/insert/0/prometheus` |
 | Правила алертов | `victoriametrics.yaml` (`VMAlert` `ruler`) | 2 реплики, `evaluationInterval: 30s`, `datasource` → `vmselect-metrics:8481/select/0/prometheus`, правило-селектор `release: monitoring`, `rollingUpdate.maxUnavailable: 1` (иначе hard anti-affinity + `maxSurge: 1` дают дедлок выката), notifiers → обе реплики `alertmanager-...-{0,1}.alertmanager-operated:9093` (не ClusterIP: Alertmanager не gossip-ит сами алерты; при смене `replicas` обновить список) |
+| Ссылка Source алертов | `victoriametrics.yaml` (`VMAlert` `ruler.spec.extraArgs`) | `external.url: https://grafana.homelab.lan`, `external.alert.source` — шаблон Grafana Explore с `datasource: prometheus`, выражением алерта (`{{ .Expr|jsonEscape|queryEscape }}`) и `from` = `{{ .ActiveAt.UnixMilli }}`; без этих флагов `generatorURL` — локальный `http://vmalert-ruler-...:8080/vmalert/alert?...` |
 | Конвертация CRD | `victoria-metrics-operator-values.yaml` | `operator.enable_converter_ownership: true` — `ServiceMonitor`/`PodMonitor`/`PrometheusRule` → `VMServiceScrape`/`VMPodScrape`/`VMRule` с ownerReferences |
 | Prometheus | `kube-prometheus-stack-values.yaml` | `prometheus.enabled: false` (Prometheus выведен; CRD, правила, дашборды, ServiceMonitor'ы сохранены) |
 | Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов) |
