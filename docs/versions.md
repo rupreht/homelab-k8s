@@ -5,7 +5,9 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **19.12.2026** (патч-апгрейд Kubernetes на нодах
+Дата последней проверки: **20.12.2026** (LAN-вход Alertmanager
+`https://alertmanager.homelab.lan` на LB-IP `.213` — новых пинов нет; ранее
+19.12.2026 — патч-апгрейд Kubernetes на нодах
 v1.36.7 → v1.36.8 — пины и живой кластер совпадают; Tempo переведён на стабильный чарт
 `grafana-community/tempo` 3.2.2 / Tempo 3.1.2; ранее в тот же день — замена
 Prometheus на VictoriaMetrics и отказоустойчивость алертов:
@@ -596,6 +598,53 @@ DHCP/шлюза/DNS, default route только через Wi-Fi; хостовы
 — на нодах публичный hostname резолвится в WAN-IP `92.54.127.201` (нет
 split-horizon DNS `sso.homelab.rupreht.ru → 192.168.88.220`), это незавершённая
 раскатка change `enable-public-oidc-login` (ветка `feat/public-oidc-login`).
+
+### 2026-12-20 — LAN-вход Alertmanager (`alertmanager-lan-gateway`)
+
+Новых пинов нет: используются уже закреплённые Cilium 1.20.5 (Gateway API
+v1.6.3, `GatewayClass cilium`) и лабораторный CA `homelab-ca`; новых образов и
+чартов не добавлялось. Добавлен LAN-вход `https://alertmanager.homelab.lan`
+(Cilium Gateway `alertmanager-gateway`, LB-IP `192.168.88.213`, TLS от
+`homelab-ca`, редирект 80 → 443, backend
+`monitoring-kube-prometheus-alertmanager:9093`).
+
+Проверено 20.12.2026:
+
+```bash
+kubectl -n monitoring get gateway alertmanager-gateway \
+  -o jsonpath='{.status.addresses[0].value} {.status.conditions[?(@.type=="Programmed")].status}'
+# 192.168.88.213 True
+kubectl -n monitoring get httproute alertmanager alertmanager-http-redirect \
+  -o jsonpath='{range .items[*]}{.metadata.name} {.status.parents[0].conditions[?(@.type=="Accepted")].status} {.status.parents[0].conditions[?(@.type=="ResolvedRefs")].status}{"\n"}{end}'
+# alertmanager True True / alertmanager-http-redirect True True
+for u in / /api/v2/status /api/v2/alerts; do
+  curl -sk -o /dev/null -w "$u -> %{http_code}\n" \
+    --resolve alertmanager.homelab.lan:443:192.168.88.213 "https://alertmanager.homelab.lan$u"
+done
+# / -> 200, /api/v2/status -> 200, /api/v2/alerts -> 200
+echo | openssl s_client -connect 192.168.88.213:443 -servername alertmanager.homelab.lan 2>/dev/null \
+  | openssl x509 -noout -subject -issuer
+# subject=CN=alertmanager.homelab.lan, issuer=CN=homelab-ca
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  --resolve alertmanager.homelab.lan:80:192.168.88.213 http://alertmanager.homelab.lan/
+# 301 https://alertmanager.homelab.lan:443/ (как у grafana-gateway)
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve alertmanager.homelab.lan:443:192.168.88.213 \
+  https://alertmanager.homelab.lan/ -H 'Host: чужой.example'     # 400 (не 200)
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve grafana.homelab.lan:443:192.168.88.212 \
+  https://grafana.homelab.lan/login                              # 200 (не затронута)
+```
+
+DNS: A-запись `alertmanager.homelab.lan → 192.168.88.213` создаётся на MikroTik
+импортом `mikrotik/dns-static-alertmanager.rsc` (оператор, идемпотентно:
+повторный импорт — «already present»); до импорта доступ проверяется через
+`--resolve`. В WAN `.213` не публикуется (dst-nat на MikroTik отсутствует).
+Сертификат: `k8s/monitoring/tls/issue-cert.sh alertmanager.homelab.lan`
+(`subject=CN=alertmanager.homelab.lan`, `issuer=CN=homelab-ca`, 365 дней, ключи
+вне git в `~/.homelab-ca/alertmanager/`), Secret `monitoring/alertmanager-tls`.
+Идемпотентность: повторный `kubectl apply -f k8s/monitoring/alertmanager-gateway.yaml`
+— `unchanged`. Откат: `kubectl delete -f k8s/monitoring/alertmanager-gateway.yaml`
+(LB-IP `.213` возвращается в пул) + удаление A-записи на MikroTik; `grafana-gateway`
+и Alertmanager не затрагиваются.
 
 ## 5. Как проверить самому
 

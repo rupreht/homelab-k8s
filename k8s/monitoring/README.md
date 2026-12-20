@@ -8,7 +8,10 @@ Prometheus (`prometheus.enabled: false`) — Grafana, Alertmanager (2 репли
 CRD `ServiceMonitor`/`PrometheusRule`, node-exporter, kube-state-metrics,
 prometheus-operator; **OpenTelemetry Collector** (агент логов и шлюз OTLP) +
 **Loki** (логи) + **Tempo** (трейсы). Grafana доступна из LAN по
-`https://grafana.homelab.lan` на LB-IP `192.168.88.212`; в WAN не публикуется.
+`https://grafana.homelab.lan` на LB-IP `192.168.88.212`, интерфейс Alertmanager —
+по `https://alertmanager.homelab.lan` на LB-IP `192.168.88.213`; в WAN не
+публикуются. Change: `openspec/changes/alertmanager-lan-gateway/` (LAN-вход
+Alertmanager).
 Change: `openspec/changes/centralized-observability/`,
 `openspec/changes/alerting-fault-tolerance/` (замена Prometheus на
 VictoriaMetrics и отказоустойчивость алертов),
@@ -28,12 +31,15 @@ VictoriaMetrics и отказоустойчивость алертов),
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
 | `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
 | `grafana-gateway.yaml` | Cilium Gateway `grafana-gateway` (LB-IP `.212`, TLS `grafana-tls`), HTTPRoute `grafana` и редирект 80→443 |
+| `alertmanager-gateway.yaml` | Cilium Gateway `alertmanager-gateway` (LB-IP `.213`, TLS `alertmanager-tls`), HTTPRoute `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`) и редирект 80→443 |
 | `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
-| `tls/issue-cert.sh` | Выпуск сертификата `grafana.homelab.lan` от `homelab-ca` (ключи вне git, `~/.homelab-ca/`) |
+| `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
 | `README.md` | этот файл |
 
 Связанные файлы: `mikrotik/dns-static-grafana.rsc` (A-запись
-`grafana.homelab.lan → 192.168.88.212`), `k8s/metrics-server/values.yaml`
+`grafana.homelab.lan → 192.168.88.212`), `mikrotik/dns-static-alertmanager.rsc`
+(A-запись `alertmanager.homelab.lan → 192.168.88.213`),
+`k8s/metrics-server/values.yaml`
 (`metrics.enabled`/`serviceMonitor.enabled`), `images/common/images.list`
 (образы с дайджестами), `images/onprem/build.sh` и
 `images/cloud/scripts/05-assets.sh` (чарты для офлайн-набора),
@@ -60,7 +66,9 @@ VictoriaMetrics и отказоустойчивость алертов),
         │  notifiers → monitoring-kube-prometheus-alertmanager:9093 (2 реплики)
         ▼
  Alertmanager (×2) ── Telegram → tg-relay (Cloudflare) → чат дежурного
-                   └─ Watchdog → /heartbeat tg-relay (dead-man switch, Durable Object)
+                   ├─ Watchdog → /heartbeat tg-relay (dead-man switch, Durable Object)
+                   └─ UI/API из LAN: https://alertmanager.homelab.lan (Gateway .213)
+                      (в кластере — monitoring-kube-prometheus-alertmanager:9093)
 
  Grafana (LAN https://grafana.homelab.lan → Cilium Gateway .212) → datasources
               Prometheus (VMSelect) / Loki / Tempo (declarative)
@@ -86,8 +94,8 @@ Stateless-компоненты VictoriaMetrics (`vminsert`, `vmselect`, `vmagent
 3. Для установки из интернета — `helm repo add` (см. «Установка»); в закрытом
    контуре — чарты `/opt/offline/charts/<чарт>-<версия>.tgz` и образы из
    `images/common/images.list` (или приватный registry `192.168.88.210:5000`).
-4. Созданы Secret'ы `grafana-admin`, `grafana-tls` и `alertmanager-telegram`
-   (создаются вручную, в git только команды/placeholder).
+4. Созданы Secret'ы `grafana-admin`, `grafana-tls`, `alertmanager-tls` и
+   `alertmanager-telegram` (создаются вручную, в git только команды/placeholder).
 5. `metrics-server` чарт 3.14.0 (обновляется по values из
    `k8s/metrics-server/values.yaml`).
 6. Для доставки алертов в Telegram — Telegram-бот, добавленный в чат дежурного,
@@ -162,6 +170,18 @@ kubectl apply -f k8s/monitoring/otel-collectors.yaml
 kubectl apply -f k8s/monitoring/grafana-gateway.yaml
 # файл mikrotik/dns-static-grafana.rsc скопировать на роутер (Winbox/файлы) и:
 #   /import file=dns-static-grafana.rsc
+
+# 11.5) LAN-вход Alertmanager: сертификат alertmanager.homelab.lan от homelab-ca
+#       (ключи вне git: ~/.homelab-ca/alertmanager) → Secret alertmanager-tls →
+#       Gateway .213 → DNS-запись на MikroTik
+k8s/monitoring/tls/issue-cert.sh alertmanager.homelab.lan
+kubectl -n monitoring create secret tls alertmanager-tls \
+  --cert="$HOME/.homelab-ca/alertmanager/tls.crt" \
+  --key="$HOME/.homelab-ca/alertmanager/tls.key" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/monitoring/alertmanager-gateway.yaml
+# файл mikrotik/dns-static-alertmanager.rsc скопировать на роутер и:
+#   /import file=dns-static-alertmanager.rsc
 
 # 12) metrics-server: ServiceMonitor в VMAgent (образ и чарт не меняются)
 helm upgrade --install metrics-server metrics-server/metrics-server \
@@ -301,6 +321,33 @@ done
 `http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, health
 `{"status":"OK", ...}`. `getent hosts grafana.homelab.lan` на ноде →
 `192.168.88.212` (после импорта `mikrotik/dns-static-grafana.rsc`).
+
+```bash
+# Alertmanager из LAN: UI/API, сертификат, редирект, чужой Host
+kubectl -n monitoring get gateway alertmanager-gateway \
+  -o jsonpath='{.status.addresses[0].value}'; echo    # 192.168.88.213
+for u in / /api/v2/status /api/v2/alerts; do
+  curl -sk -o /dev/null -w "$u -> %{http_code}\n" \
+    --resolve alertmanager.homelab.lan:443:192.168.88.213 \
+    "https://alertmanager.homelab.lan$u"
+done
+echo | openssl s_client -connect 192.168.88.213:443 -servername alertmanager.homelab.lan 2>/dev/null \
+  | openssl x509 -noout -subject -issuer     # CN=alertmanager.homelab.lan, issuer CN=homelab-ca
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  --resolve alertmanager.homelab.lan:80:192.168.88.213 http://alertmanager.homelab.lan/
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve alertmanager.homelab.lan:443:192.168.88.213 \
+  https://alertmanager.homelab.lan/ -H 'Host: чужой.example'   # 400
+getent hosts alertmanager.homelab.lan          # 192.168.88.213 (после импорта dns-static-alertmanager.rsc)
+```
+
+Ожидаемо (проверено `20.12.2026`): Gateway `alertmanager-gateway` с LB-IP
+`192.168.88.213` (`Programmed=True`), HTTPRoute `alertmanager` и
+`alertmanager-http-redirect` — `Accepted=True ResolvedRefs=True`; `/` и
+`/api/v2/status` — `200`, сертификат `subject=CN=alertmanager.homelab.lan`,
+`issuer=CN=homelab-ca`; редирект — `301 https://alertmanager.homelab.lan:443/`
+(как у Grafana); чужой Host — `400`; в WAN `.213` не публикуется (нет dst-nat
+на MikroTik), LAN-вход Grafana (`https://grafana.homelab.lan/login` → `200`)
+не затронут.
 
 ```bash
 # Метрики переживают перезапуск пода хранилища
@@ -592,8 +639,10 @@ helm -n monitoring uninstall victoria-metrics-operator opentelemetry-operator te
 
 # 3) Удалить LAN-вход и DNS; Secret'ы удалить вручную
 kubectl delete -f k8s/monitoring/grafana-gateway.yaml --ignore-not-found
-kubectl -n monitoring delete secret grafana-admin grafana-tls alertmanager-telegram --ignore-not-found
+kubectl delete -f k8s/monitoring/alertmanager-gateway.yaml --ignore-not-found
+kubectl -n monitoring delete secret grafana-admin grafana-tls alertmanager-tls alertmanager-telegram --ignore-not-found
 # на MikroTik: /ip/dns/static/remove [find where name="grafana.homelab.lan"]
+#              /ip/dns/static/remove [find where name="alertmanager.homelab.lan"]
 
 # 4) PVC/PV/LV (с потерей истории) — вручную
 kubectl -n monitoring get pvc
