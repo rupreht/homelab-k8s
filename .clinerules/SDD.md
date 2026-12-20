@@ -5,7 +5,7 @@
 код и документацию, этот — за **в каком порядке** их создавать).
 Пользовательская инструкция по процессу — [`docs/sdd.md`](../docs/sdd.md).
 
-Процесс — **OpenSpec 2.3.0** (`openspec` CLI, версия пиннится). Канонические
+Процесс — **OpenSpec 2.4.1** (`openspec` CLI, версия пиннится). Канонические
 требования живут в `openspec/specs/<capability>/spec.md`, планируемые изменения —
 в `openspec/changes/<name>/`. Ограничения для артефактов (язык, источники истины,
 пины, закрытый контур) заданы в `openspec/config.yaml` и читаются агентом на
@@ -185,9 +185,9 @@ docs/sdd.md                        # пользовательская инстр
 
 ## 9. Обновление процесса
 
-- Версия CLI пиннится: `@fission-ai/openspec@2.3.0` (глобально через npm:
-  `npm install -g @fission-ai/openspec@2.3.0`; проверка: `openspec --version` →
-  `2.3.0`).
+- Версия CLI пиннится: `@fission-ai/openspec@2.4.1` (глобально через npm:
+  `npm install -g @fission-ai/openspec@2.4.1`; проверка: `openspec --version` →
+  `2.4.1`).
 - Профиль workflow — глобальный: `openspec config profile core` (базовый набор)
   либо `openspec config set workflows '["propose",…]'` (свой набор; сейчас включены
   все 12). После смены профиля — `openspec update` в каталоге проекта: обновляет

@@ -6,7 +6,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 - Полный план: [`docs/plan.md`](docs/plan.md)
 - Версии, матрица совместимости и правило апгрейда: [`docs/versions.md`](docs/versions.md)
 - Патч-апгрейд Kubernetes (1.36.x) — runbook: [`docs/upgrade-k8s-patch.md`](docs/upgrade-k8s-patch.md)
-- Spec-Driven Development (OpenSpec 2.3.0: change → дельта спеки → design → задачи): [`docs/sdd.md`](docs/sdd.md)
+- Spec-Driven Development (OpenSpec 2.4.1: change → дельта спеки → design → задачи): [`docs/sdd.md`](docs/sdd.md)
 - Загрузочная флешка Debian 13.8.0 (netinst): [`docs/usb-install-debian.md`](docs/usb-install-debian.md)
 - Подготовка нод (containerd, kubeadm/kubelet/kubectl): [`docs/bootstrap-nodes.md`](docs/bootstrap-nodes.md)
 - Добавление ноды `nuc3` (`.13`) — выполнено 02.12.2026, runbook: [`docs/add-nodes.md`](docs/add-nodes.md)

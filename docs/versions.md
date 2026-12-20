@@ -59,7 +59,7 @@ tempo 1.24.4).
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
 | MikroTik RouterOS | **7.25.3** (фактическая прошивка; было 7.21.1) | [`../mikrotik/README.md`](../mikrotik/README.md) | `/system/resource/print` на роутере, 17.12.2026 |
 | Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | `wrangler@4.176.0`, `compatibility_date = "2026-12-18"`; рантайм — Cloudflare Workers (вне кластера) | [`../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | `npm view wrangler version` → `4.176.0` (19.12.2026); Node `v26.15.0` / npx `11.21.3` на машине оператора |
-| OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.3.0** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
+| OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
 
 > **Пины совпадают с фактическим состоянием (19.12.2026).** Все три ноды
 > переведены на **v1.36.8** (`1.36.8-1.1`) по
