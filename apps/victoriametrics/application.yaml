@@ -1,0 +1,29 @@
+# Application victoriametrics — CR VictoriaMetrics (design.md D8).
+#
+# Что управляется: VMCluster metrics (3× vmstorage, replicationFactor 2),
+# VMAgent scraper, VMAlert ruler, ServiceMonitor'ы самоконтроля, ServiceAccount
+# и RBAC victoriametrics-scrape (k8s/monitoring/victoriametrics.yaml).
+#
+# Почему отдельным Application: оператор VictoriaMetrics дописывает статусы и
+# дефолты в CR (VMCluster/VMAgent/VMAlert) — диффы и ignoreDifferences
+# проверяются независимо от Gateway'ев.
+#
+# Синхронизация ручная: argocd app sync victoriametrics
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: victoriametrics
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: k8s/monitoring
+    directory:
+      include: 'victoriametrics.yaml'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring

@@ -22,7 +22,13 @@
 #     получает 404 от Envoy (спека «Чужой Host отклоняется»);
 #   * namespace: All на listener'е Gateway — этот route в том же namespace,
 #     что и Gateway, но allowedRoutes: All не мешает и даёт freedom для
-#     будущих публичных сервисов из других namespace.
+#     будущих публичных сервисов из других namespace;
+#   * filters.requestHeaderModifier ставит Forwarded: host=sso.homelab.rupreht.ru;proto=https —
+#     Keycloak запущен с --hostname-strict=false (k8s/keycloak/deployment.yaml)
+#     и строит issuer/redirect по Forwarded-заголовку: без фильтра в публичном
+#     OIDC-ответе был бы внутренний Host, и вход из WAN получил бы неверный
+#     issuer. Живое состояние кластера (17.12.2026) приведено в git при переходе
+#     на Argo CD (change gitops-argocd, drift-детект Application public-gateway).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -47,6 +53,12 @@ spec:
           namespace: keycloak
           port: 80
           weight: 1
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: Forwarded
+                value: host=sso.homelab.rupreht.ru;proto=https
       matches:
         - path:
             type: PathPrefix

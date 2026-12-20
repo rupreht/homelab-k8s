@@ -1,0 +1,82 @@
+# Правила алертов Argo CD (openspec/changes/gitops-argocd, design.md D9).
+#
+# Назначение: VMAlert `ruler` (k8s/monitoring/victoriametrics.yaml) загружает
+# PrometheusRule с меткой release=monitoring и отправляет сработавшие алерты в
+# Alertmanager → Telegram.
+#
+# Метрики источник: ServiceMonitor'ы Argo CD в namespace argocd
+# (argocd-application-controller, argocd-repo-server, argocd-server — метка
+# release=monitoring, k8s/argocd/values.yaml). Главные метрики:
+#   * argocd_app_info{name, sync_status, health_status} — по одной серии на
+#     Application: sync_status=OutOfSync → алерт ArgoCDAppOutOfSync;
+#     health_status!=Healthy → ArgoCDAppUnhealthy;
+#   * up{...argocd...} — цель скрейпа; == 0 → ArgoCDComponentDown.
+#
+# Почему пороги такие:
+#   * синхронизация в этом change ручная (design.md D8), поэтому OutOfSync —
+#     штатное промежуточное состояние на время работы оператора: 30m даёт
+#     запас на синхронизацию без ложных срабатываний;
+#   * Unhealthy 15m — приложение реально сломано (под/CR не поднимается);
+#   * Down 10m — компонент Argo CD (repo-server/controller/server) не
+#     отвечает на скрейпе.
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/monitoring/argocd-alerts.yaml
+#
+# Проверка:
+#   kubectl -n monitoring get prometheusrule argocd-alerts
+#   kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080
+#   curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+#     select(.name=="argocd.rules") | .rules[].name' | sort
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: argocd-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+    app.kubernetes.io/part-of: homelab
+spec:
+  groups:
+    - name: argocd.rules
+      rules:
+        - alert: ArgoCDAppOutOfSync
+          expr: argocd_app_info{sync_status!="Synced"} == 1
+          for: 30m
+          labels:
+            severity: warning
+            component: argocd
+          annotations:
+            summary: "Argo CD Application {{ $labels.name }} в состоянии OutOfSync"
+            description: >-
+              Живые объекты приложения `{{ $labels.name }}` (project
+              `{{ $labels.project }}`) расходятся с манифестами в git дольше
+              30 минут. Синхронизация ручная: `argocd app diff
+              {{ $labels.name }}` → `argocd app sync {{ $labels.name }}`.
+
+        - alert: ArgoCDAppUnhealthy
+          expr: argocd_app_info{health_status!="Healthy"} == 1
+          for: 15m
+          labels:
+            severity: warning
+            component: argocd
+          annotations:
+            summary: "Argo CD Application {{ $labels.name }} не в состоянии Healthy"
+            description: >-
+              Health приложения `{{ $labels.name }}` = `{{ $labels.health_status }}`
+              дольше 15 минут: проверьте поды/CR в namespace назначения
+              (`kubectl -n argocd get application {{ $labels.name }} -o yaml`,
+              `kubectl -n <ns> get pods`).
+
+        - alert: ArgoCDComponentDown
+          expr: up{job=~".*argocd.*"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            component: argocd
+          annotations:
+            summary: "Цель метрик Argo CD недоступна: {{ $labels.job }} ({{ $labels.instance }})"
+            description: >-
+              VMAgent не может скрейпить `{{ $labels.job }}` по адресу
+              `{{ $labels.instance }}` дольше 10 минут; проверьте поды в
+              namespace argocd и ServiceMonitor'ы argocd-*.

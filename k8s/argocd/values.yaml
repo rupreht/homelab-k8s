@@ -1,0 +1,208 @@
+# Argo CD — GitOps-контур лаборатории (openspec/changes/gitops-argocd).
+#
+# Чарт: argo-helm/argo-cd 10.20.12 (appVersion v3.6.6), образ Argo CD v3.6.7
+# (security-патч, см. глобальный `global.image.tag`). Пины и источник —
+# docs/versions.md, решения — openspec/changes/gitops-argocd/design.md (D2, D3, D5).
+#
+# Установка (идемпотентно, порядок — в k8s/argocd/README.md):
+#   helm upgrade --install argo-cd /opt/offline/charts/argo-cd-10.20.12.tgz \
+#     --version 10.20.12 --namespace argocd -f k8s/argocd/values.yaml
+#
+# Почему так:
+#   * образы — из приватного registry 192.168.88.210:5000 с дайджестами
+#     manifest list (закрытый контур: quay.io/ecr-public из кластера
+#     недоступны); те же дайджесты — в images/common/images.list; образ
+#     argocd — v3.6.7 (security-патч, см. комментарий у global.image.tag);
+#   * урезанная комплектация: dex (вход через Keycloak OIDC напрямую),
+#     notifications, applicationSet и redis-ha отключены — один кластер,
+#     один оператор, минимальное потребление памяти;
+#   * все поды на nuc2 — самая свободная нода (16 GiB, запросы ~2.8 GiB);
+#     nuc3 (4 CPU / 3.9 GiB) не занимаем;
+#   * priorityClassName medium-priority — Argo CD не обслуживает трафик и не
+#     должен вытеснять Cilium/monitoring (k8s/priority-classes/README.md);
+#   * NetworkPolicy чарта выключены: они пропускают трафик только из своего
+#     namespace и metrics-namespace, а к argocd-server:80 идёт Envoy Gateway
+#     Cilium из kube-system — вход и так ограничен LAN-гейтвеем .213;
+#   * TLS терминируется на Cilium Gateway (argocd-gateway), до argocd-server:80
+#     идёт plaintext внутри кластера — server.insecure=true;
+#   * вход людей — Keycloak OIDC (realm homelab, клиент argocd), роль admin —
+#     группа k8s-admins; локальный admin — только break-glass;
+#   * rootCA в oidc.config — публичный сертификат лабораторного CA
+#     homelab-ca (копия k8s/keycloak/tls/homelab-ca.crt: поменялся CA —
+#     обновить и здесь);
+#   * клиентский секрет OIDC — НЕ здесь: его дописывает оператор в Secret
+#     argocd-secret (ключ oidc.keycloak.clientSecret); чарт Secret создаёт без
+#     data-секции и при helm upgrade существующий data не затирает.
+
+# Канонические имена ресурсов argocd-* (argocd-server, argocd-repo-server,
+# argocd-application-controller-0, argocd-redis): без override релиз argo-cd дал
+# бы argo-cd-server и т. п.
+fullnameOverride: argocd
+
+crds:
+  # CRD Application/AppProject/ApplicationSet ставит чарт (templates/crds).
+  install: true
+  # Не удалять CRD при helm uninstall (объекты Application удаляются отдельно).
+  keep: true
+
+configs:
+  cm:
+    # Внешний адрес Argo CD (ссылки в UI/CLI, redirect_uri OIDC).
+    url: https://argocd.homelab.lan
+    # Локальный admin — аварийный вход, если Keycloak/SSO недоступны.
+    admin.enabled: "true"
+    # OIDC через Keycloak (realm homelab, клиент argocd). Секрет приходит из
+    # argocd-secret по ссылке $oidc.keycloak.clientSecret; rootCA — публичный
+    # сертификат homelab-ca (см. шапку файла).
+    oidc.config: |
+      name: Keycloak
+      issuer: https://sso.homelab.lan/realms/homelab
+      clientID: argocd
+      clientSecret: $oidc.keycloak.clientSecret
+      requestedScopes: ["openid", "profile", "email", "groups"]
+      rootCA: |
+        -----BEGIN CERTIFICATE-----
+        MIIE/TCCAuWgAwIBAgIUJ81kQf0L32YZ9F6/eH9tNPtlgbMwDQYJKoZIhvcNAQEL
+        BQAwFTETMBEGA1UEAwwKaG9tZWxhYi1jYTAeFw0yNjEyMTUxNjU0MjNaFw0zNjEy
+        MTIxNjU0MjNaMBUxEzARBgNVBAMMCmhvbWVsYWItY2EwggIiMA0GCSqGSIb3DQEB
+        AQUAA4ICDwAwggIKAoICAQDTkSt1t8pcCwP479ITxaQ5cmp+0tV0+P+xkdZ3tbd/
+        voQVqI6XgSVJoYy8oR9hxBDeZP41D4RGM8Y2VjLA/HgrynsfUY5yQ9uvrTGkaF0J
+        8c09hcelGrc15n2hfkMgfw9GtE0w3iYh9sGpmO/RYlRaE5Qp5oQbQprWxNALPaJQ
+        2w9Hcybv4IChiCpdlql9ilaJoCdUuaw0gmiQRf8iTIXvg/lpuEvDyrD/wPZDwAXZ
+        8SNRNiIohqis3hIAKcgyqTbFAqt474KVo6tu/rrSQKgZv8eWEYqOvJPATGJM+6yF
+        T93e+16RIIDmdLal8Cl61q3MWIQg6Oo6Iw+LSxP04DLfHu4EocrL2IdAB8iU9n6+
+        uQJuG1Q147wlw6iK9nj/oUSeegqJmNgib0P5hEIT6aiTu8+eYiXZryB4cYMQN4vX
+        MPs/XuTTMFWWP38s1tLgVm+sFrkoyrNIOQIvUyYnC9Sxht8jjGEKByQdt5PaAm+M
+        iuC7R/ahN3hyGgZjeNACz9liTPaelMpoHucpwpmZaijDhDbuiYQQENjcyc2Y2tQR
+        R2mp9TkSePR8oBpPhYTbc9ZE/nlTO/agZ74wE+hqIB+wPjCcShjoAF0bZof5/la9
+        xFHnNAGYjSB5cCEIHc2Y5IgyoEmbnPXFJDd/shw0XFd4LDAE5Ewpay0JrkazU04V
+        GQIDAQABo0UwQzAdBgNVHQ4EFgQUAj9I2Fn/nhtUfg6ypSM6K8D2ytUwEgYDVR0T
+        AQH/BAgwBgEB/wIBADAOBgNVHQ8BAf8EBAMCAQYwDQYJKoZIhvcNAQELBQADggIB
+        ALvLK3LGph1wPmTr7H3XZ5lE4kDdqhH2vRjDj9NqM113bOUb5Ha3hpsETgQYrEUA
+        4+XtHQ5HV28bxBxVbh0jT6+KFoDgAqJuOFxRDevwSDvkg1d8o/r0UqzeB684sZDK
+        upn4H94ujQhM2jxFwCitaAVMQ8RYMznt2BBocu70aNsfyCpo1kBObAs93tmsvhIZ
+        mrkoalmpdZzNXRuTYpRHpGz/ssXUwhsZQhHIHmNU2iq0Am4y5I4yvDRmTM5fH5Gb
+        cuwCFhjC/X1pDARJ914Uis47EoRfaGZpNn9ioa1s6o8DnMFesESVORjgciY20BJw
+        K6gL7SDMxlVW3W0dcle4CMwPSXUGE6Vs1CfvaW3OrsSYREv/TzJMEveSulZjFfj1
+        V746P+P3MJJ+Z2CRlittUIarOa9w+UOgPGkzBkPLkpaOxjrOwZfEKYhAgurYCu8N
+        yyzhGXsTq4yNzoPvyzIMNiDriKguakc70q4ROA8z+rGnCEq9xo3bkrqsjrzgWmHN
+        N+K9b6NISrU+lRhYCFMHG+dN75Ob/27I1W/MCO2mgKeC6Cacqvt1U6Jb0rQQc76i
+        K4pMKalUVKHwL5dwtWFEcsr1cwLzoefREkGVtn93Y7izcbM6x5JCO7pdzVgohCkc
+        CQexG5i/Eem0p823a7Li8uNAx7AcUqiwn8hBLP82mcug
+        -----END CERTIFICATE-----
+
+  rbac:
+    # группа Keycloak k8s-admins → администратор Argo CD (claim groups,
+    # realm-homelab.json: defaultClientScopes клиента argocd включают groups).
+    policy.csv: |
+      g, k8s-admins, role:admin
+    scopes: "[groups]"
+
+  params:
+    # TLS терминирует Cilium Gateway (argocd-gateway), до сервера — plaintext.
+    server.insecure: true
+
+server:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      additionalLabels:
+        release: monitoring
+
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      additionalLabels:
+        release: monitoring
+
+repoServer:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      additionalLabels:
+        release: monitoring
+
+redis:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  image:
+    repository: 192.168.88.210:5000/docker/library/redis
+    tag: 8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+
+# dex и notifications — отключены (урезанная комплектация); redis-ha не нужен
+# (один кластер → single redis Deployment из чарта).
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+redis-ha:
+  enabled: false
+
+# У applicationSet-контроллера в чарте 10.20.12 нет переключателя enabled
+# (подовые шаблоны рендерятся всегда), поэтому он есть — но урезан по
+# ресурсам; ApplicationSet'ы в этом change не используются (Applications — обычные
+# манифесты в apps/).
+applicationSet:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+global:
+  # Домен по умолчанию для ссылок чарта (согласован с configs.cm.url).
+  domain: argocd.homelab.lan
+  image:
+    repository: 192.168.88.210:5000/argoproj/argocd
+    # v3.6.7 — security-релиз (critical GHSA-32j2-vqvw-hj3m / GHSA-43vj-mr2c-f2gw,
+    # repo-server RCE; vulnerable 3.6.0–3.6.6); чарт 10.20.12 несёт appVersion
+    # v3.6.6, поэтому тег образа переопределён явно. CRD 3.6.6 == 3.6.7 (сверено
+    # sha256 manifests/crds/*), шаблоны чарта от патч-версии не зависят.
+    tag: v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
+    imagePullPolicy: IfNotPresent
+  # Все поды Argo CD — на nuc2 (самая свободная нода);
+  # kubernetes.io/os: linux — дефолт чарта, сохраняем его явно.
+  nodeSelector:
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: nuc2
+  priorityClassName: medium-priority
+  networkPolicy:
+    create: false

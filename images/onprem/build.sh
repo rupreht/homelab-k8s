@@ -117,6 +117,10 @@ CHART_TEMPO="https://github.com/grafana-community/helm-charts/releases/download/
 # Замена Prometheus на VictoriaMetrics (openspec/changes/alerting-fault-tolerance):
 # оператор VictoriaMetrics (CRD VMCluster/VMAgent/VMAlert). Версия — из docs/versions.md.
 CHART_VICTORIA_METRICS_OPERATOR="https://github.com/VictoriaMetrics/helm-charts/releases/download/victoria-metrics-operator-0.69.0/victoria-metrics-operator-0.69.0.tgz"
+# GitOps-контур (openspec/changes/gitops-argocd): Argo CD — чарт argo-cd
+# 10.20.12 / app v3.6.6 (образ argocd в values — v3.6.7, security-патч).
+# Версия — из docs/versions.md, не latest.
+CHART_ARGOCD="https://github.com/argoproj/argo-helm/releases/download/argo-cd-10.20.12/argo-cd-10.20.12.tgz"
 
 # Gateway API CRD для Cilium Gateway API (k8s/gateway-api, k8s/cilium).
 # Cilium 1.20.5 поддерживает Gateway API v1.6.3 — версию не поднимать без
@@ -254,7 +258,7 @@ else
   [ -f "${ASSETS}/helm/${HELM_TGZ}" ] || \
     curl -fL -o "${ASSETS}/helm/${HELM_TGZ}" "https://get.helm.sh/${HELM_TGZ}"
 
-  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager/observability"
+  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager/observability/argo-cd"
   [ -f "${ASSETS}/charts/cilium-1.20.5.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/cilium-1.20.5.tgz" "${CHART_CILIUM}"
   [ -f "${ASSETS}/charts/topolvm-17.4.0.tgz" ] || \
@@ -275,6 +279,8 @@ else
     curl -fL -o "${ASSETS}/charts/tempo-3.2.2.tgz" "${CHART_TEMPO}"
   [ -f "${ASSETS}/charts/victoria-metrics-operator-0.69.0.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/victoria-metrics-operator-0.69.0.tgz" "${CHART_VICTORIA_METRICS_OPERATOR}"
+  [ -f "${ASSETS}/charts/argo-cd-10.20.12.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/argo-cd-10.20.12.tgz" "${CHART_ARGOCD}"
 
   say "Gateway API CRD v${GATEWAY_API_VERSION} (${GWAPI_FILE})"
   [ -f "${ASSETS}/gateway-api/${GWAPI_FILE}" ] || \

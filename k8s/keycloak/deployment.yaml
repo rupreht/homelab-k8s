@@ -92,7 +92,15 @@ spec:
             - --https-certificate-file=/etc/keycloak-tls/tls.crt
             - --https-certificate-key-file=/etc/keycloak-tls/tls.key
             # Публичный адрес IdP — он же issuer OIDC для API-сервера и kubelogin.
-            - --hostname=https://sso.homelab.lan
+            # ВАЖНО (сверено с живым кластером 21.12.2026): live-рев. 2 запущен с
+            # --hostname-strict=false (без --hostname): Keycloak строит issuer и
+            # redirect по Forwarded/Host заголовку — так работают ДВА входа
+            # (LAN sso.homelab.lan через keycloak-gateway и WAN
+            # sso.homelab.rupreht.ru через public-gateway с фильтром Forwarded,
+            # k8s/public-gateway/httproute-keycloak.yaml). При переходе на Argo CD
+            # дрейф обнаружен и приведён в git (change gitops-argocd), иначе
+            # синхронизация откатила бы рабочую настройку публичного входа.
+            - --hostname-strict=false
           env:
             - name: KC_HTTP_RELATIVE_PATH
               value: /

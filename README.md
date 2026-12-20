@@ -6,7 +6,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 - Полный план: [`docs/plan.md`](docs/plan.md)
 - Версии, матрица совместимости и правило апгрейда: [`docs/versions.md`](docs/versions.md)
 - Патч-апгрейд Kubernetes (1.36.x) — runbook: [`docs/upgrade-k8s-patch.md`](docs/upgrade-k8s-patch.md)
-- Spec-Driven Development (OpenSpec 2.3.0: change → дельта спеки → design → задачи): [`docs/sdd.md`](docs/sdd.md)
+- Spec-Driven Development (OpenSpec 2.4.1: change → дельта спеки → design → задачи): [`docs/sdd.md`](docs/sdd.md)
 - Загрузочная флешка Debian 13.8.0 (netinst): [`docs/usb-install-debian.md`](docs/usb-install-debian.md)
 - Подготовка нод (containerd, kubeadm/kubelet/kubectl): [`docs/bootstrap-nodes.md`](docs/bootstrap-nodes.md)
 - Добавление ноды `nuc3` (`.13`) — выполнено 02.12.2026, runbook: [`docs/add-nodes.md`](docs/add-nodes.md)
@@ -23,6 +23,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
   - `images/cloud` — Packer + cloud-образ Debian 13 → образ диска (raw/qcow2, ≈5,4 GiB) для облака (OpenStack/Glance) или VM
   - `images/onprem` — Debian 13.8 DVD-1 + preseed → загрузочный ISO, штатный установщик
 - Приватный registry в кластере (`192.168.88.210:5000`): [`k8s/registry/README.md`](k8s/registry/README.md)
+- GitOps-контур Argo CD `v3.6.7` (LAN `https://argocd.homelab.lan` → `192.168.88.213`, OIDC Keycloak, app-of-apps в `apps/`): [`k8s/argocd/README.md`](k8s/argocd/README.md)
 
 ## Кратко
 

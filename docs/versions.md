@@ -5,7 +5,10 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **21.12.2026** (Hubble — `hubble-relay:v1.20.5`,
+Дата последней проверки: **21.12.2026** (GitOps — чарт `argo-cd` 10.20.12
+(appVersion v3.6.6), образ `argoproj/argocd:v3.6.7` (security-патч, тег
+переопределён явно), `docker/library/redis:8.6.4-alpine` (дайджесты manifest
+list, копии в `192.168.88.210:5000`) — change `gitops-argocd`; ранее 21.12.2026 — Hubble — `hubble-relay:v1.20.5`,
 `hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6` (digest'ы из чарта Cilium
 1.20.5), метрики/алерты/UI — change `hubble-observability`; ранее 20.12.2026 —
 cilium-operator HA — 2 реплики, PDB `minAvailable: 1`, requests `100m/128Mi`,
@@ -45,6 +48,7 @@ tempo 1.24.4).
 | metrics-server | чарт **3.14.0** / app **0.9.0** | [`../k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | `metrics-server/metrics-server` |
 | kube-prometheus-stack (Grafana, Alertmanager, CRD, экспортёры; Prometheus отключён с 19.12.2026) | чарт **96.8.1** / app **v0.96.0** | [`../k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo prometheus-community/kube-prometheus-stack --versions` (18.12.2026) |
 | VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | чарт **victoria-metrics-operator 0.69.0** / оператор **v0.76.0** / VictoriaMetrics **v1.158.0** (образы `victoriametrics/operator:v0.76.0`, `operator:config-reloader-v0.76.0`, `vmagent`/`vmalert:v1.158.0`, `vmselect`/`vminsert`/`vmstorage:v1.158.0-cluster` — дайджесты в `images/common/images.list`) | [`../k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`../k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo vm/victoria-metrics-operator --versions` → 0.69.0 (19.12.2026); releases `VictoriaMetrics/operator` v0.76.0 (27.11.2026), `VictoriaMetrics/VictoriaMetrics` v1.158.0 (07.12.2026); дайджесты сверены `crane digest` 19.12.2026 |
+| Argo CD (GitOps-контур) | чарт **argo-cd 10.20.12** (appVersion `v3.6.6`), образ **v3.6.7** (security-патч, тег переопределён в `global.image.tag`); `192.168.88.210:5000/argoproj/argocd:v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910` (manifest list; linux/amd64 — `sha256:8072bb32c65a4a95321c0fbb987924acdfe5ac7b5c4f00895e7ab7bd200e00f2`) и `192.168.88.210:5000/docker/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763` (linux/amd64 — `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1`) | [`../k8s/argocd/values.yaml`](../k8s/argocd/values.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_ARGOCD`), `images/cloud/scripts/05-assets.sh` | `argoproj/argo-helm` `index.yaml` (21.12.2026): 979 версий, последняя 10.20.12 (14.12.2026) с `appVersion: v3.6.6`, sha256 `f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22`; версий чарта с `appVersion: v3.6.7` — 0. Образ v3.6.7 (релиз 15.12.2026) — security-патч: critical GHSA-32j2-vqvw-hj3m (symlinks into .git → RCE на repo-server), critical GHSA-43vj-mr2c-f2gw (Kustomize Helm release name → RCE на repo-server), high GHSA-88wr-8qw5-5gwv (stored XSS в status badge), vulnerable `>=3.6.0, <3.6.7`; CRD `manifests/crds/*` v3.6.6 == v3.6.7 (sha256 совпали), поэтому тег переопределён явно под чартом 10.20.12. Дайджесты сверены `crane digest`/`crane digest --platform linux/amd64` 21.12.2026, копия в приватном registry сохраняет дайджест |
 | OpenTelemetry Operator (CRD/Collector) | чарт **0.132.0** / app **0.165.0** | [`../k8s/monitoring/`](../k8s/monitoring/), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo open-telemetry/opentelemetry-operator --versions` (18.12.2026) |
 | Loki (логи, single-binary) | чарт **7.7.0** / app **3.6.20** | [`../k8s/monitoring/loki-values.yaml`](../k8s/monitoring/loki-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/loki --versions` (18.12.2026) |
 | Tempo (трейсы, monolithic) | чарт **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (`sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731`) | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana-community/tempo --versions` → 3.2.2 / 3.1.2 (19.12.2026); релиз `grafana-community/helm-charts` `tempo-3.2.2` (11.12.2026); Tempo `v3.1.2` stable (10.12.2026, `prerelease: false`); `crane digest docker.io/grafana/tempo:3.1.2` 19.12.2026; чарт `grafana/tempo` 1.24.4 заморожен (`deprecated: true`), актуальный дом чарта — `grafana-community` |
@@ -59,7 +63,7 @@ tempo 1.24.4).
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
 | MikroTik RouterOS | **7.25.3** (фактическая прошивка; было 7.21.1) | [`../mikrotik/README.md`](../mikrotik/README.md) | `/system/resource/print` на роутере, 17.12.2026 |
 | Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | `wrangler@4.176.0`, `compatibility_date = "2026-12-18"`; рантайм — Cloudflare Workers (вне кластера) | [`../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | `npm view wrangler version` → `4.176.0` (19.12.2026); Node `v26.15.0` / npx `11.21.3` на машине оператора |
-| OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.3.0** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
+| OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
 
 > **Пины совпадают с фактическим состоянием (19.12.2026).** Все три ноды
 > переведены на **v1.36.8** (`1.36.8-1.1`) по
@@ -968,6 +972,144 @@ HTTP → `301 https://hubble.homelab.lan:443/`, `getent hosts hubble.homelab.lan
 `images/common/images.list`. Полный откат Cilium (без Hubble) не выполнялся —
 порядок в `k8s/monitoring/README.md` и `design.md`; откат конфигурационных
 объектов Hubble (правила/маршрут/слушатели Gateway) проверен.
+
+### 2026-12-21 — GitOps-контур Argo CD (`gitops-argocd`)
+
+Новые пины (сверено 21.12.2026):
+
+| Компонент | Пин | Где |
+| --- | --- | --- |
+| чарт `argo-cd` | `10.20.12` (app `v3.6.6`, sha256 `f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22`) | `images/onprem/build.sh` (`CHART_ARGOCD`), `images/cloud/scripts/05-assets.sh`, `/opt/offline/charts/argo-cd-10.20.12.tgz` |
+| `argoproj/argocd` | `v3.6.7` (security-патч; manifest list `sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910`; linux/amd64 `sha256:8072bb32…`) | `k8s/argocd/values.yaml` (`global.image.tag` — переопределение appVersion чарта), `images/common/images.list`, `192.168.88.210:5000/argoproj/argocd` |
+| `docker/library/redis` | `8.6.4-alpine` (manifest list `sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763`; linux/amd64 `sha256:c64af41b…`) | `k8s/argocd/values.yaml` (`redis.image`), `images/common/images.list`, `192.168.88.210:5000/docker/library/redis` |
+
+Источник пинов: `curl -s https://api.github.com/repos/argoproj/argo-cd/releases/latest`
+→ `v3.6.7` (15.12.2026); `curl -s https://argoproj.github.io/argo-helm/index.yaml`
+→ 979 версий `argo-cd`, последняя `10.20.12` (14.12.2026) с `appVersion: v3.6.6`
+(чарта с `v3.6.7` ещё нет — пин парой чарт/app); `Chart.yaml`:
+`kubeVersion: '>=1.25.0-0'` (кластер 1.36.8 — совместимо). Дайджесты:
+`crane digest quay.io/argoproj/argocd:v3.6.6` → `sha256:f9e5538c…`,
+`crane digest --platform linux/amd64` → `sha256:e352a6f0…`; `redis` —
+`sha256:2cc044fc…` / `sha256:c64af41b…`. Копии `crane copy --insecure` в
+приватный registry `192.168.88.210:5000` — дайджесты сохранились
+(`crane digest --insecure 192.168.88.210:5000/argoproj/argocd:v3.6.7` →
+`sha256:a7a33ec4…`).
+
+**Образ argocd — v3.6.7, а не v3.6.6 (как в appVersion чарта)**: `v3.6.7`
+(15.12.2026) — security-релиз, закрывает critical GHSA-32j2-vqvw-hj3m и
+GHSA-43vj-mr2c-f2gw (RCE на repo-server из репозитория/Helm release name,
+vulnerable `>=3.6.0, <3.6.7`) и high GHSA-88wr-8qw5-5gwv (stored XSS), которые
+открыты в 3.6.6; чарта с `appVersion: v3.6.7` в `argo-helm` ещё нет
+(`index.yaml` — 0 версий). Переопределение тега под чартом 10.20.12 проверено:
+CRD `manifests/crds/*` v3.6.6 и v3.6.7 побайтно совпадают
+(`9fd0da3e…`/`084150a2…`/`98012884…`), шаблоны чарта берут `appVersion` только
+как дефолтный тег (`argo-cd.defaultTag`); после `helm upgrade --install` все
+5 подов на дайджесте `a7a33ec4…`, `argocd version --client` → `v3.6.7`,
+OIDC-редирект 303, Applications `Synced`/`Healthy`. Когда чарт обновится —
+патч-change «чарт + дайджест».
+
+Изменено: `k8s/argocd/` — `namespace.yaml`, `values.yaml` (чарт 10.20.12;
+`fullnameOverride: argocd`; `dex.enabled=false`, `notifications.enabled=false`,
+`redis-ha.enabled=false`, applicationset-контроллер оставлен с `50m/64Mi`
+`200m/128Mi` — в чарте 10.20.12 у него нет переключателя `enabled`;
+`global.nodeSelector` → `nuc2`, `priorityClassName: medium-priority`,
+`networkPolicy.create: false`, `configs.params."server.insecure": true`,
+`configs.cm.oidc.config` с `rootCA` = `homelab-ca`, `configs.rbac.policy.csv`
+`g, k8s-admins, role:admin`, ресурсы controller/repoServer/server/redis,
+ServiceMonitor'ы `release: monitoring`), `argocd-gateway.yaml` (Gateway
+`argocd-gateway`, LB-IP `192.168.88.213`, TLS `argocd-tls` от `homelab-ca`,
+HTTPRoute `argocd` + редирект 301), `README.md`; `apps/` — `homelab-project.yaml`
+(`AppProject homelab`: `sourceRepos` только репозиторий, destinations
+`monitoring`/`keycloak`/`registry`/`public-gateway`/`argocd`/`kube-system` (ради
+`ReferenceGrant` hubble-ui), `clusterResourceWhitelist` Namespace/ClusterRole/
+ClusterRoleBinding/CiliumClusterwideNetworkPolicy/ClusterIssuer/AppProject),
+`root/application.yaml` (`homelab-root`, app-of-apps, ручная синхронизация) и
+Applications `monitoring-gateway`, `victoriametrics`, `keycloak`,
+`public-gateway`, `registry`; `k8s/monitoring/argocd-alerts.yaml` (PrometheusRule,
+группа `argocd.rules`: `ArgoCDAppOutOfSync` 30m, `ArgoCDAppUnhealthy` 15m,
+`ArgoCDComponentDown` 10m); `k8s/keycloak/realm-homelab.json` — клиент `argocd`
+(confidential, redirect `https://argocd.homelab.lan/auth/callback`,
+`defaultClientScopes` `profile/email/groups`, мапперы `preferred_username`,
+`audience-argocd`); `mikrotik/dns-static-argocd.rsc` (`argocd.homelab.lan →
+192.168.88.213`); `images/common/images.list` (+2 образа), `build.sh`/`05-assets.sh`
+(+чарт); `docs/plan.md`, `README.md`, `mikrotik/README.md`.
+
+Проверено 21.12.2026:
+
+```bash
+kubectl -n argocd get pods -o wide
+# argocd-application-controller-0, argocd-applicationset-controller-*, argocd-redis-*,
+# argocd-repo-server-*, argocd-server-* — все Running 1/1 на nuc2 (под dex/notifications нет)
+kubectl -n argocd get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | rg 'quay.io|ecr-public|ghcr.io' || echo registry-ok
+kubectl -n argocd get gateway argocd-gateway -o jsonpath='{.status.addresses[0].value}'   # 192.168.88.213
+curl -s -o /dev/null -w '%{http_code}\n' --resolve argocd.homelab.lan:443:192.168.88.213 https://argocd.homelab.lan/      # 200
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --resolve argocd.homelab.lan:80:192.168.88.213 http://argocd.homelab.lan/  # 301 https://...
+echo | openssl s_client -connect 192.168.88.213:443 -servername argocd.homelab.lan 2>/dev/null | openssl x509 -noout -subject -issuer
+# subject=CN=argocd.homelab.lan, issuer=CN=homelab-ca
+curl -s -o /dev/null -D - --resolve argocd.homelab.lan:443:192.168.88.213 https://argocd.homelab.lan/auth/login | rg -i '^location'
+# 303 → https://sso.homelab.lan/realms/homelab/protocol/openid-connect/auth?client_id=argocd&redirect_uri=https%3A%2F%2Fargocd.homelab.lan%2Fauth%2Fcallback&...scope=openid+profile+email+groups
+kubectl -n argocd get cm argocd-rbac-cm -o jsonpath='{.data.policy\.csv}'   # g, k8s-admins, role:admin
+argocd app list      # homelab-root + 5 Applications; пилотные — Synced/Healthy (Target feat/gitops-argocd на время проверки ветки; после merge PR — main)
+argocd app diff registry   # до sync — только дрейф tracking-id; после sync — пусто
+```
+
+Пилот синхронизирован (ручной `argocd app sync`): `registry`,
+`monitoring-gateway`, `victoriametrics`, `public-gateway`, `keycloak` —
+`Phase: Succeeded`, `Status: Synced/Healthy`; компоненты живы (Gateway `.212` →
+`192.168.88.212`, `VMCluster metrics` — `updateStatus: operational`, `Cluster
+keycloak-db` — `Cluster in healthy state`, `registry` readyReplicas 1).
+`AppProject homelab` при первой попытке sync `monitoring-gateway` отклонил
+`ReferenceGrant` в `kube-system` («namespace kube-system is not permitted in
+project 'homelab'») — namespace `kube-system` добавлен в `destinations` (только
+ради `hubble-ui-monitoring`, см. `apps/homelab-project.yaml`).
+
+Дрейф живого кластера, вскрытый drift-детектом до первой синхронизации
+(приведён в git, чтобы sync не сломал публичный вход — design D11):
+`k8s/keycloak/deployment.yaml` — live-рев. 2 с `--hostname-strict=false` вместо
+`--hostname=https://sso.homelab.lan`; `k8s/public-gateway/httproute-keycloak.yaml`
+— фильтр `RequestHeaderModifier` `Forwarded: host=sso.homelab.rupreht.ru;proto=https`.
+
+Drift-проверка: `kubectl -n registry label deploy registry
+app.kubernetes.io/part-of=homelab-drift --overwrite` → `argocd app get registry`
+`OutOfSync`; `argocd app sync registry` → `Synced`, метка вернулась в `homelab`;
+повторный sync идемпотентен (resourceVersion Gateway `monitoring-gateway` не
+меняется). Автосинка нет (`syncPolicy` пуст). Наблюдение: **лишние** поля в
+живом объекте (метка `drift-check=true`, аннотация, `spec.minReadySeconds`)
+Argo CD расхождением не считает (predicted-live) — не дают `OutOfSync` и не
+удаляются sync'ом; удаление ресурса
+(`servicemonitor victoriametrics-vmagent`) — `OutOfSync: Missing` и
+восстанавливается sync'ом. Лишние поля после проверки убраны вручную.
+
+Клиент `argocd` в живом realm `homelab` добавлен через Admin REST (временный
+администратор в realm `master` создан/удалён, учётные записи `thefish`/`rupreht`
+не менялись); секрет клиента записан в `argocd-secret`
+(`oidc.keycloak.clientSecret`) и в git не попал. `argocd-secret` переживает
+`helm upgrade` (шаблон чарта без `data`-секции). OIDC-редирект проверен
+(`/auth/login` → 303 на Keycloak с `client_id=argocd`).
+
+Откат проверен 21.12.2026 и повторная раскатка выполнена: Applications удалены
+без каскада (`kubectl -n argocd delete applications.argoproj.io --all`) —
+пилотные объекты живы; `helm uninstall argo-cd -n argocd` — CRD
+`applications/appprojects/applicationsets.argoproj.io` остались (`crds.keep:
+true`); namespace `argocd` удалён. Остатки отката (tracking-аннотации
+`argocd.argoproj.io/tracking-id` на управлявшихся объектах, PrometheusRule
+`argocd-alerts`, A-запись DNS, клиент `argocd` в Keycloak, образы/чарт) описаны
+в `k8s/argocd/README.md` («Удаление»). Чистая повторная раскатка по README
+(8 шагов) прошла: 5 подов на `nuc2`, `argocd.homelab.lan` 200/301, OIDC-редирект
+на Keycloak, все 5 Applications `Synced`/`Healthy`, `count(argocd_app_info)=6`.
+Идемпотентность: повторный `helm upgrade --install` — `STATUS: deployed` без
+пересоздания подов; повторный `kubectl apply -f k8s/argocd/argocd-gateway.yaml`
+— `unchanged`.
+
+Образ обновлён до `v3.6.7` (`helm upgrade --install` с новым `global.image.tag`):
+5 подов перекатились на `argoproj/argocd:v3.6.7@sha256:a7a33ec4…`, `argocd
+version --client` → v3.6.7, `/` → 200, `/auth/login` → 303 на Keycloak, все 5
+Applications `Synced`/`Healthy`; `count(argocd_app_info)` — 6.
+
+Ветка `feat/gitops-argocd`, PR #27; на время проверки ветки root Application
+смотрит `targetRevision: feat/gitops-argocd`; после merge PR — применить
+`apps/root/application.yaml` (targetRevision `main`) и `argocd app sync
+homelab-root`, затем архивировать change.
 
 ## 5. Как проверить самому
 

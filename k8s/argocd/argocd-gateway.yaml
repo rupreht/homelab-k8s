@@ -1,0 +1,133 @@
+# LAN-вход Argo CD: Cilium Gateway argocd-gateway + HTTPRoute
+# (openspec/changes/gitops-argocd, design.md D4).
+#
+# Назначение: доступ к Argo CD UI/API из LAN по адресу https://argocd.homelab.lan
+# на ОТДЕЛЬНОМ LB-IP 192.168.88.213 (пул 192.168.88.200–240; .210 registry,
+# .211 keycloak, .212 monitoring, .220 public-gateway заняты). Маршрутизация по
+# hostname/SNI, TLS-сертификат argocd-tls от лабораторного CA homelab-ca
+# (Secret создаёт оператор вне git: k8s/monitoring/tls/issue-cert.sh
+# argocd.homelab.lan). HTTP :80 → HTTPS 301.
+#
+# Почему отдельный Gateway, а не listener в monitoring-gateway:
+#   * UI Argo CD — control plane кластера: отдельный LB-IP/неймспейс — чёткая
+#     граница доступа и простое удаление (retire Argo CD не трогает .212);
+#   * allowedRoutes monitoring-gateway ограничены namespace monitoring
+#     (from: Same), Argo CD живёт в argocd — потребовался бы ReferenceGrant.
+#
+# В WAN не публикуется: dst-nat на MikroTik для .213 не настраивается
+# (mikrotik/public-ingress.rsc ведёт только на .220). UI доступен только из LAN.
+#
+# Почему TLS терминируется на Gateway: до argocd-server:80 идёт plaintext внутри
+# кластера (configs.params."server.insecure": true в k8s/argocd/values.yaml) —
+# сервер за TLS Gateway не редиректит бесконечно и не требует сертификата.
+#
+# Предусловия (порядок — в k8s/argocd/README.md):
+#   1) namespace argocd (k8s/argocd/namespace.yaml);
+#   2) релиз argo-cd (Service argocd-server:80, k8s/argocd/values.yaml);
+#   3) Secret argocd/argocd-tls (argocd.homelab.lan, homelab-ca);
+#   4) A-запись argocd.homelab.lan → 192.168.88.213 в LAN DNS
+#      (mikrotik/dns-static-argocd.rsc).
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/argocd/argocd-gateway.yaml
+#
+# Проверка (из LAN):
+#   kubectl -n argocd get gateway argocd-gateway -o jsonpath='{.status.addresses[0].value}'   # 192.168.88.213
+#   curl -s -o /dev/null -w '%{http_code}\n' --resolve argocd.homelab.lan:443:192.168.88.213 https://argocd.homelab.lan/   # 302
+#   curl -s -o /dev/null -w '%{http_code}\n' --resolve argocd.homelab.lan:80:192.168.88.213 http://argocd.homelab.lan/    # 301
+#   echo | openssl s_client -connect 192.168.88.213:443 -servername argocd.homelab.lan 2>/dev/null \
+#     | openssl x509 -noout -subject -issuer   # CN=argocd.homelab.lan, issuer CN=homelab-ca
+#
+# CLI: gRPC через HTTP-маршрут Gateway не проксируется, поэтому
+#   argocd login argocd.homelab.lan --grpc-web
+# (либо kubectl -n argocd port-forward svc/argocd-server 8080:80).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: argocd-gateway
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  gatewayClassName: cilium
+  infrastructure:
+    annotations:
+      lbipam.cilium.io/ips: "192.168.88.213"
+    labels:
+      bgp: advertise
+  listeners:
+    - name: http-argocd
+      protocol: HTTP
+      port: 80
+      hostname: argocd.homelab.lan
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-argocd
+      protocol: HTTPS
+      port: 443
+      hostname: argocd.homelab.lan
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: argocd-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+# Редирект HTTP :80 → HTTPS :443 (301) для argocd.homelab.lan.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: argocd-http-redirect
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: argocd-gateway
+      sectionName: http-argocd
+  hostnames:
+    - argocd.homelab.lan
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+      matches:
+        - path:
+            type: PathPrefix
+            value: /
+---
+# HTTPS-маршрут: argocd.homelab.lan → Service argocd-server:80 (UI, API, OIDC).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: argocd
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: argocd-gateway
+      sectionName: https-argocd
+  hostnames:
+    - argocd.homelab.lan
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: argocd-server
+          port: 80
+          weight: 1

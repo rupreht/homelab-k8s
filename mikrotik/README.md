@@ -28,6 +28,11 @@
   (`server 192.168.88.1`); по умолчанию на RouterOS выключен.
 - `dns-static.rsc` — статическая A-запись `sso.homelab.lan` → `192.168.88.211`
   (LB-IP IdP Keycloak из пула `.200–240`).
+- `dns-static-grafana.rsc`, `dns-static-alertmanager.rsc`, `dns-static-hubble.rsc`
+  — статические A-записи `*.homelab.lan` → `192.168.88.212` (LAN-вход мониторинга:
+  один Cilium Gateway `monitoring-gateway`).
+- `dns-static-argocd.rsc` — статическая A-запись `argocd.homelab.lan` → `192.168.88.213`
+  (LAN-вход Argo CD, Cilium Gateway `argocd-gateway`; в WAN не публикуется).
 - `public-ingress.rsc` — публичный вход: dst-nat `WAN:443 → 192.168.88.220:443`
   (Cilium Gateway `public-gateway`, `sso.homelab.rupreht.ru`) + forward accept.
 - `kube-api-public-ingress.rsc` — публичный Kubernetes API: dst-nat

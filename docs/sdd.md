@@ -1,6 +1,6 @@
 # Spec-Driven Development (OpenSpec) — регламент изменений через спецификации
 
-Процесс на базе **OpenSpec 2.3.0** (`openspec` CLI, версия пиннится): изменение
+Процесс на базе **OpenSpec 2.4.1** (`openspec` CLI, версия пиннится): изменение
 инфраструктуры сначала описывается как change в `openspec/changes/<name>/`
 (предложение → дельта требований → решения → задачи), затем реализуется, а после
 приёмки архивируется — требования переезжают в `openspec/specs/<capability>/`.
@@ -51,8 +51,8 @@
 ## Предварительные требования
 
 1. `git` — репозиторий с `openspec/` (каталог в git).
-2. `openspec` CLI **2.3.0** (глобально: `npm install -g @fission-ai/openspec@2.3.0`).
-   Проверка: `openspec --version` → `2.3.0`.
+2. `openspec` CLI **2.4.1** (глобально: `npm install -g @fission-ai/openspec@2.4.1`).
+   Проверка: `openspec --version` → `2.4.1`.
 3. Агент с поддержкой скиллов (Cline): скиллы `openspec-*` лежат глобально в
    `~/.agents/skills` — Cline видит их без копирования в проект.
 4. Интернет — только на установку/обновление CLI и доставку образов/чартов на
@@ -67,9 +67,9 @@
 
 ```bash
 # 1. CLI с пином версии
-npm install -g @fission-ai/openspec@2.3.0
+npm install -g @fission-ai/openspec@2.4.1
 openspec --version
-# ожидаемо: 2.3.0
+# ожидаемо: 2.4.1
 
 # 2. Глобальный профиль workflow (какие скиллы агента установлены)
 openspec config profile core          # базовый набор: propose, explore, apply, update, sync, archive
@@ -82,7 +82,7 @@ openspec init --tools cline --language ru
 
 # 4. После смены профиля или обновления CLI — обновить скиллы
 openspec update
-# ожидаемо: «Updated the N skills for this machine in ~/.agents/skills (v2.3.0)»
+# ожидаемо: «Updated the N skills for this machine in ~/.agents/skills (v2.4.1)»
 ```
 
 После `openspec init` в `openspec/config.yaml` вместо комментариев-примеров должны
@@ -92,7 +92,7 @@ openspec update
 
 ```bash
 # 1. CLI и профиль
-openspec --version                              # 2.3.0
+openspec --version                              # 2.4.1
 openspec config list                            # profile + список workflows
 
 # 2. Корень OpenSpec найден, ссылки целы
@@ -159,7 +159,7 @@ change (после архивации — пусто); `openspec validate --all 
 
 | Параметр | Где задаётся | Значение в репозитории |
 | --- | --- | --- |
-| Версия CLI | `npm install -g` | `@fission-ai/openspec@2.3.0` |
+| Версия CLI | `npm install -g` | `@fission-ai/openspec@2.4.1` |
 | Профиль workflow | `~/.config/openspec/config.json` | `custom`: все 12 workflow (propose, explore, apply, update, verify, sync, archive, new, continue, ff, bulk-archive, onboard) |
 | Схема процесса | `openspec/config.yaml` → `schema` | `spec-driven` (proposal → specs → design → tasks) |
 | Ограничения для агента | `openspec/config.yaml` → `context`, `rules`, `operations` | IaC-адаптация: язык, пины, контур, DoD |

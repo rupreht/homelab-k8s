@@ -1,0 +1,44 @@
+# Root Application homelab-root — app-of-apps (openspec/changes/gitops-argocd,
+# design.md D8).
+#
+# Назначение: единственное, что оператор применяет руками (после AppProject и
+# регистрации репозитория): синхронизация homelab-root создаёт/обновляет
+# AppProject homelab и дочерние Applications из каталога apps/ (каждый
+# apps/<app>/application.yaml).
+#
+# Почему так:
+#   * source.path: apps + directory.recurse: true — дочерние Applications
+#     обычные YAML-манифесты в git, никаких ApplicationSet (один кластер);
+#   * syncPolicy.automated НЕ задаётся: синхронизация только вручную
+#     (`argocd app sync homelab-root` / кнопка Sync в UI) — ни selfHeal, ни
+#     prune (design.md D8, TopoLVM без репликации: prune PVC/CNPG недопустим
+#     случайно);
+#   * destination.namespace: argocd — Applications и AppProject живут рядом с
+#     контроллером; сами объекты дочерних приложений разложит их destination.
+#
+# Применение (идемпотентно, после k8s/argocd/README.md, «Установка»):
+#   kubectl apply -f apps/homelab-project.yaml -f apps/root/application.yaml
+#   argocd login argocd.homelab.lan --grpc-web
+#   argocd app sync homelab-root
+#
+# Проверка:
+#   kubectl -n argocd get application homelab-root -o jsonpath='{.status.sync.status}{" "}{.status.health.status}'
+#   kubectl -n argocd get applications.argoproj.io
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: homelab-root
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: apps
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
