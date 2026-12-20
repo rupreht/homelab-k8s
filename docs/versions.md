@@ -5,9 +5,11 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **20.12.2026** (рассинхрон реплик Alertmanager —
-VMAlert отправляет алерты в обе реплики по per-pod DNS-именам; новых пинов
-нет; ранее 20.12.2026 — LAN-вход Alertmanager
+Дата последней проверки: **20.12.2026** (ссылка «Source» алертов в Alertmanager
+ведёт в Grafana Explore — VMAlert `extraArgs` `external.url`/
+`external.alert.source`; новых пинов нет; ранее 20.12.2026 — рассинхрон
+реплик Alertmanager — VMAlert отправляет алерты в обе реплики по per-pod
+DNS-именам, новых пинов нет; ранее 20.12.2026 — LAN-вход Alertmanager
 `https://alertmanager.homelab.lan` на общем LB-IP `.212` с Grafana, единый
 Gateway `monitoring-gateway` — новых пинов нет; ранее
 19.12.2026 — патч-апгрейд Kubernetes на нодах
@@ -706,6 +708,53 @@ diff /tmp/am-19093.txt /tmp/am-19094.txt && echo identical
 — `unchanged` (кроме первого apply — `vmalert ruler configured`). Откат:
 вернуть в `spec.notifiers` один ClusterIP URL
 `http://monitoring-kube-prometheus-alertmanager.monitoring.svc:9093`.
+
+### 2026-12-20 — Ссылка Source алертов в Grafana Explore (`vmalert-grafana-alert-source`)
+
+Новых пинов нет: используются закреплённые vmalert v1.158.0 и Grafana 13.4.0.
+В `VMAlert ruler` (`k8s/monitoring/victoriametrics.yaml`) добавлены
+`spec.extraArgs`: `external.url: https://grafana.homelab.lan` и
+`external.alert.source` с шаблоном Grafana Explore из документации vmalert
+(«Link to alert source»: `datasource: prometheus` — `uid` датасорса VMSelect,
+выражение алерта `{{ .Expr|jsonEscape|queryEscape }}`, `from` =
+`{{ .ActiveAt.UnixMilli }}`). До изменения `generatorURL` активных алертов
+был локальным `http://vmalert-ruler-<hash>:8080/vmalert/alert?...` и из LAN
+не открывался; теперь ссылка «Source» в UI Alertmanager ведёт в Grafana
+Explore (только из LAN, сертификат `homelab-ca`). Alertmanager, правила
+алертов и доставка в Telegram не менялись.
+
+Проверено 20.12.2026:
+
+```bash
+kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.extraArgs}'
+# {"external.alert.source":"explore?left={\"datasource\":\"prometheus\",...","external.url":"https://grafana.homelab.lan"}
+kubectl -n monitoring get pod -l app.kubernetes.io/name=vmalert -o wide
+# vmalert-ruler-758f459bf8-lkhkf 2/2 Running nuc1; vmalert-ruler-758f459bf8-wdwqd 2/2 Running nuc2
+kubectl -n monitoring get pod -l app.kubernetes.io/name=vmalert -o json \
+  | jq -r '.items[].spec.containers[0].args[] | select(test("external"))'
+# -external.alert.source=explore?left={"datasource":"prometheus",...}
+# -external.url=https://grafana.homelab.lan
+curl -sk https://alertmanager.homelab.lan/api/v2/alerts | jq -r '.[].generatorURL' \
+  | sort -u | head -2
+# https://grafana.homelab.lan/explore?left={"datasource":"prometheus","queries":[{"expr":%22...%22,"refId":"A"}],"range":{"from":"1797644280000","to":"now"}}
+curl -sk https://alertmanager.homelab.lan/api/v2/alerts \
+  | jq -r '.[].generatorURL' | rg -c 'vmalert-ruler|:8080/vmalert/alert' || echo 0
+# 0 (все 12 алертов — ссылки на grafana.homelab.lan/explore)
+curl -sk -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  --resolve grafana.homelab.lan:443:192.168.88.212 'https://grafana.homelab.lan/explore?orgId=1'
+# 302 https://grafana.homelab.lan/login?redirectTo=%2Fexplore%3ForgId%3D1 (маршрут есть, не 404)
+kubectl -n monitoring get pod -l app.kubernetes.io/name=alertmanager
+# alertmanager-...-0/1 Running 2/2, RESTARTS 0, возраст без изменений (не перезапускались)
+```
+
+Перевыкат vmalert — rolling (`maxUnavailable: 1`): 2 пода `Running 2/2`
+(`nuc1`/`nuc2`), оценка правил и доставка алертов не прерывались; fingerprint
+алертов в Alertmanager считается по меткам, поэтому повторных уведомлений из-за
+смены URL не было. Идемпотентность: повторный
+`kubectl apply -f k8s/monitoring/victoriametrics.yaml` → `vmalert ... unchanged`,
+новые поды не создаются. Откат: удалить `external.url` и
+`external.alert.source` из `VMAlert.spec.extraArgs` и применить манифест —
+`generatorURL` вернётся к локальному адресу vmalert; остаточных объектов нет.
 
 ## 5. Как проверить самому
 

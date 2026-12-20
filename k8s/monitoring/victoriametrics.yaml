@@ -227,6 +227,17 @@ metadata:
 spec:
   replicaCount: 2
   evaluationInterval: 30s
+  # Ссылка «Source» (generatorURL) алертов в Alertmanager ведёт в Grafana
+  # Explore, а не на локальный адрес vmalert
+  # (http://vmalert-ruler-...:8080/vmalert/alert, недоступен из LAN): выражение
+  # алерта и диапазон от момента его активации. Датасорс — по uid `prometheus`
+  # (VMSelect, см. datasource Grafana); `external.url` задаёт схему/хост, путь —
+  # шаблон из документации vmalert «Link to alert source». Grafana доступна
+  # только из LAN (https://grafana.homelab.lan, сертификат homelab-ca).
+  extraArgs:
+    external.url: https://grafana.homelab.lan
+    external.alert.source: >-
+      explore?left={"datasource":"prometheus","queries":[{"expr":{{ .Expr|jsonEscape|queryEscape }},"refId":"A"}],"range":{"from":"{{ .ActiveAt.UnixMilli }}","to":"now"}}
   # Hard podAntiAffinity + nodeAffinity (nuc1/nuc2) при дефолтном RollingUpdate
   # (maxSurge 25% → 1, maxUnavailable 25% → 0) даёт дедлок: новый под ждёт
   # свободную ноду, а старые не удаляются до Ready нового. maxUnavailable: 1
