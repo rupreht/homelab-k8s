@@ -43,7 +43,7 @@ http:
 # Внешняя БД — кластер CloudNativePG keycloak-db (не встроенная H2):
 database:
   vendor: postgres
-  hostname: keycloak-db-rw.keycloak.svc.cluster.local
+  hostname: keycloak-db-rw
   port: 5432
   database: keycloak
   username: keycloak
