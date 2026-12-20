@@ -1106,10 +1106,11 @@ true`); namespace `argocd` удалён. Остатки отката (tracking-�
 version --client` → v3.6.7, `/` → 200, `/auth/login` → 303 на Keycloak, все 5
 Applications `Synced`/`Healthy`; `count(argocd_app_info)` — 6.
 
-Ветка `feat/gitops-argocd`, PR #27; на время проверки ветки root Application
-смотрит `targetRevision: feat/gitops-argocd`; после merge PR — применить
-`apps/root/application.yaml` (targetRevision `main`) и `argocd app sync
-homelab-root`, затем архивировать change.
+PR #27 смержен в `main` (squash, `de8f6aa`); `kubectl apply -f
+apps/root/application.yaml` → root на `targetRevision: main`, `argocd app sync
+homelab-root` → все 6 Applications `Synced`/`Healthy` на ревизии `de8f6aab…`;
+change заархивирован: спека `openspec/specs/cluster/gitops-delivery/spec.md`,
+запись — `openspec/changes/archive/2026-12-21-gitops-argocd/`.
 
 ## 5. Как проверить самому
 

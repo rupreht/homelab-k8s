@@ -344,8 +344,15 @@
 - [x] 9.3 Зафиксировать в `tasks.md` фактические выводы команд (в формате
   `**Выполнено**: ...`, как в закрытых change'ах) и закрыть все пункты
   `- [x]` (трассировка: DoD).
-- [ ] 9.4 `openspec validate --all --strict` → без ошибок; затем
+- [x] 9.4 `openspec validate --all --strict` → без ошибок; затем
   `openspec archive gitops-argocd` (спека `openspec/specs/cluster/gitops-delivery/spec.md`
   обновлена, change перенесён в `openspec/changes/archive/`) (трассировка: DoD).
   Проверка: `openspec validate --all --strict` → `All changes are valid`;
   `ls openspec/changes/archive | rg gitops-argocd` → каталог присутствует.
+  **Выполнено**: `openspec validate --all --strict` — 13/13 (до архивации);
+  PR #27 смержен в `main` (squash, `de8f6aa`), `kubectl apply -f
+  apps/root/application.yaml` → root переключён на `main` и синхронизирован:
+  `homelab-root` и все 5 Applications — `Synced`/`Healthy`, `targetRevision: main`,
+  ревизия `de8f6aab…`; `openspec archive gitops-argocd` → спека
+  `openspec/specs/cluster/gitops-delivery/spec.md`, change перенесён в
+  `openspec/changes/archive/2026-12-21-gitops-argocd/`.
