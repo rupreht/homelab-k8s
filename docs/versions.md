@@ -1074,6 +1074,25 @@ Argo CD расхождением не считает (predicted-live) — не �
 `helm upgrade` (шаблон чарта без `data`-секции). OIDC-редирект проверен
 (`/auth/login` → 303 на Keycloak с `client_id=argocd`).
 
+Откат проверен 21.12.2026 и повторная раскатка выполнена: Applications удалены
+без каскада (`kubectl -n argocd delete applications.argoproj.io --all`) —
+пилотные объекты живы; `helm uninstall argo-cd -n argocd` — CRD
+`applications/appprojects/applicationsets.argoproj.io` остались (`crds.keep:
+true`); namespace `argocd` удалён. Остатки отката (tracking-аннотации
+`argocd.argoproj.io/tracking-id` на управлявшихся объектах, PrometheusRule
+`argocd-alerts`, A-запись DNS, клиент `argocd` в Keycloak, образы/чарт) описаны
+в `k8s/argocd/README.md` («Удаление»). Чистая повторная раскатка по README
+(8 шагов) прошла: 5 подов на `nuc2`, `argocd.homelab.lan` 200/301, OIDC-редирект
+на Keycloak, все 5 Applications `Synced`/`Healthy`, `count(argocd_app_info)=6`.
+Идемпотентность: повторный `helm upgrade --install` — `STATUS: deployed` без
+пересоздания подов; повторный `kubectl apply -f k8s/argocd/argocd-gateway.yaml`
+— `unchanged`.
+
+Ветка `feat/gitops-argocd`, PR #27; на время проверки ветки root Application
+смотрит `targetRevision: feat/gitops-argocd`; после merge PR — применить
+`apps/root/application.yaml` (targetRevision `main`) и `argocd app sync
+homelab-root`, затем архивировать change.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
