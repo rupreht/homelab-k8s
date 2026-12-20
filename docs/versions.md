@@ -5,7 +5,9 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **20.12.2026** (kube-vip static pod — ресурсы
+Дата последней проверки: **20.12.2026** (cilium-operator HA — 2 реплики,
+PDB `minAvailable: 1`, requests `100m/128Mi`, limits `500m/256Mi` — change
+`cilium-operator-ha`, новых пинов нет; ранее 20.12.2026 — kube-vip static pod — ресурсы
 `requests 20m/64Mi`, `limits 200m/128Mi` и `priorityClassName:
 system-node-critical` — новых пинов нет; ранее 20.12.2026 — ссылка «Source» алертов в Alertmanager
 ведёт в Grafana Explore — VMAlert `extraArgs` `external.url`/
@@ -843,6 +845,54 @@ kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentit
 предыдущий блок `resources`/убрать `priorityClassName` и раскатать тем же
 порядком (standby → лидер) либо восстановить `/root/kube-vip.yaml.bak-20261220`;
 остаточных объектов нет.
+
+### 2026-12-20 — HA `cilium-operator` (`cilium-operator-ha`)
+
+Новых пинов версий/образов/чартов нет: Helm-чарт `cilium/cilium` 1.20.5,
+образ `quay.io/cilium/operator-generic:v1.20.5@sha256:c6e7de66…` и
+`images/common/images.list` не меняются.
+
+Проблема: `cilium-operator` был в одной реплике (`replicas: 1`), с
+`requests 50m/64Mi` · `limits 200m/128Mi` (наблюдаемое потребление 84Mi выше
+requests) и без PDB; при недоступности API 20.12.2026 терял leader election и
+перезапускался 5 раз, оставляя IPAM/BGP/Gateway API без лидера.
+
+Изменено: в `k8s/cilium/values.yaml` — `operator.replicas: 2`,
+`operator.podDisruptionBudget` (`enabled: true`, `minAvailable: 1`,
+`maxUnavailable: null`), `operator.resources` → requests `cpu: 100m`,
+`memory: 128Mi`, limits `cpu: 500m`, `memory: 256Mi`; применено
+`helm upgrade --install cilium cilium/cilium --version 1.20.5 -n kube-system
+-f k8s/cilium/values.yaml` (revision 3 → при идемпотентности 4 → откат 5 →
+повторное применение 6). README компонента — `k8s/cilium/README.md`.
+
+Проверено 20.12.2026:
+
+```bash
+kubectl -n kube-system get deploy cilium-operator -o jsonpath='{.spec.replicas}{"\n"}'  # 2
+kubectl -n kube-system get pods -l io.cilium/app=operator -o wide
+# два пода cilium-operator-* Running 1/1 на разных нодах (nuc1+nuc3, затем nuc2+nuc3)
+kubectl -n kube-system get pdb cilium-operator \
+  -o custom-columns='NAME:.metadata.name,MIN:.spec.minAvailable,ALLOWED:.status.disruptionsAllowed'
+# cilium-operator   1   1
+kubectl -n kube-system get deploy cilium-operator \
+  -o jsonpath='{.spec.template.spec.containers[0].resources}{"\n"}'
+# {"limits":{"cpu":"500m","memory":"256Mi"},"requests":{"cpu":"100m","memory":"128Mi"}}
+cilium bgp peers   # 3/3 established, ipv4/unicast 4 advertised
+kubectl get gateway -A   # keycloak/monitoring/public-gateway — PROGRAMMED=True
+```
+
+Failover: удалён под `cilium-operator-554c784b68-njmll` (лидер на `nuc1`) →
+`kubectl -n kube-system wait --for=condition=Ready pod -l io.cilium/app=operator`
+→ оба пода `1/1` (пересозданный на `nuc2`), lease
+`cilium-operator-resource-lock` перешёл с `nuc1-5mq4ftdlx2` на
+`nuc3-4nmsvs4msw`, `cilium status` → `Operator: OK`.
+
+Идемпотентность: повторный `helm upgrade --install` с теми же values поднял
+revision 3 → 4, но поды не перезапускались (creationTimestamp/AGE совпали).
+Откат (проверен): `operator.replicas: 1`, `podDisruptionBudget.enabled: false`,
+resources `50m/64Mi` · `200m/128Mi` через временный `-f` → `replicas=1`,
+PDB `NotFound`, поды 1; затем возвращён целевой values (revision 6) — снова
+`replicas=2` и PDB `minAvailable: 1`. Остаточных объектов нет.
 
 ## 5. Как проверить самому
 

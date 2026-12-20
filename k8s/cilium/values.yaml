@@ -94,16 +94,30 @@ resources:
     memory: 512Mi
 
 # cilium-operator — Deployment, критичен для IPAM/BGP/Gateway API.
+#
+# 2 реплики (active/standby через leader election lease
+# cilium-operator-resource-lock): кратковременный blip API или отказ ноды
+# перезапускает максимум один под, второй остаётся Ready и перехватывает
+# лидерство. podAntiAffinity по kubernetes.io/hostname уже в чарте Cilium.
+# PDB minAvailable: 1 не даёт drain/добровольному вытеснению убрать оба пода
+# (maxUnavailable должен быть null — требование чарта при заданном minAvailable).
+# resources: факт до изменения — 11m CPU / 84Mi memory (usage выше прежних
+# requests 64Mi); 128Mi requests — выше факта, limits 256Mi ≈3× до пика,
+# cpu limit 500m убирает троттлинг реконсиляции/leader election.
 operator:
-  replicas: 1
+  replicas: 2
   priorityClassName: system-cluster-critical
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+    maxUnavailable: null
   resources:
     requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 200m
+      cpu: 100m
       memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
 # cilium-envoy — L7-прокси Gateway API (gatewayAPI.enabled=true).
 envoy:
