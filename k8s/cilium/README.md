@@ -12,6 +12,7 @@
 | `l2-announcement-policy.yaml` | `CiliumL2AnnouncementPolicy` — ARP-ответы на LB-IP для клиентов в той же L2-сети (`wl*`) |
 | `bgp-node-config-overrides.yaml` | `CiliumBGPNodeConfigOverride` для `nuc1`–`nuc3`: `routerID` и `localAddress` пира `mikrotik` = LAN-адреса `192.168.88.11–13` (BGP остаётся на Wi-Fi при приватных InternalIP `10.10.200.11–13`) |
 | `dns-visibility-policy.yaml` | `CiliumClusterwideNetworkPolicy` `dns-visibility`: L7-видимость DNS для метрик Hubble (`hubble_dns_*`) без ограничения доступа (`enableDefaultDeny: false`, wildcard DNS на `kube-dns:53`) |
+| `cilium-gateway-class-config.yaml` | `CiliumGatewayClassConfig` `cilium-homelab` (`kube-system`): `httpOptions.grpcWebTranslation.enabled: false` — gRPC-web-запросы не транслируются Envoy'ем в gRPC и проксируются в бэкенд как есть (иначе `argocd login --grpc-web` через Gateway получает `404 page not found`) |
 
 ## Установка
 
@@ -240,6 +241,74 @@ Gateway с классом `cilium` получает `Service` типа `LoadBala
 называется `cilium-gateway-<имя-gateway>`); IP выдаёт LB IPAM, BGP-анонс —
 по метке `bgp: advertise` на этом Service (в примере она задаётся через
 `spec.infrastructure.labels`).
+
+### gRPC-web через Gateway (`CiliumGatewayClassConfig`)
+
+Change `argocd-grpc-web-gateway`. По умолчанию `cilium-envoy` включает фильтр
+`envoy.filters.http.grpc_web` — он транслирует gRPC-web в gRPC
+(`content-type: application/grpc`), а кластеры бэкендов Cilium строит по
+`useDownstreamProtocolConfig`; TLS-листенер Cilium не анонсирует ALPN `h2`,
+поэтому до бэкенда запрос идёт по HTTP/1.1, и бэкенды с gRPC-обработчиком
+(`argocd-server`) отвечают `404 page not found`. Из-за этого
+`argocd login argocd.homelab.lan --grpc-web` не работал и CLI ходил только
+через `kubectl port-forward`.
+
+Манифест [`cilium-gateway-class-config.yaml`](cilium-gateway-class-config.yaml)
+— `CiliumGatewayClassConfig` `cilium-homelab` (`kube-system`) с
+`httpOptions.grpcWebTranslation.enabled: false`: gRPC-web-запрос уходит в
+бэкенд без изменений и обрабатывается родным gRPC-web-обработчиком
+`argocd-server` по HTTP/1.1. Опция действует на весь `GatewayClass cilium`
+(все Gateway лаборатории); остальные LAN-входы отдают HTTP/1.1 UI/REST и не
+затрагиваются. Чарт `cilium-1.20.5` `parametersRef` не поддерживает (проверено
+по `/opt/offline/charts/cilium-1.20.5.tgz`), поэтому привязка — отдельным
+идемпотентным патчем:
+
+```bash
+kubectl apply -f cilium-gateway-class-config.yaml
+kubectl patch gatewayclass cilium --type merge -p \
+  '{"spec":{"parametersRef":{"group":"cilium.io","kind":"CiliumGatewayClassConfig","name":"cilium-homelab","namespace":"kube-system"}}}'
+```
+
+При пересоздании `GatewayClass` (переустановка релиза Cilium) `parametersRef`
+теряется — `patch` нужно повторить (сам `CiliumGatewayClassConfig` и
+`kubectl apply` переживут).
+
+Проверка:
+
+```bash
+kubectl -n kube-system get ciliumgatewayclassconfig cilium-homelab \
+  -o jsonpath='{.spec.httpOptions.grpcWebTranslation.enabled}{"\n"}{.status.conditions[?(@.type=="Accepted")].status}'
+# false
+# True
+kubectl get gatewayclass cilium \
+  -o jsonpath='{.spec.parametersRef.name}{"\n"}{.status.conditions[?(@.type=="Accepted")].status}'
+# cilium-homelab
+# True
+kubectl -n argocd get ciliumenvoyconfig cilium-gateway-argocd-gateway -o json \
+  | jq -r '[.spec.resources[]|select(.["@type"]|test("Listener"))|.filterChains[].filters[0].typedConfig.httpFilters[].name]|unique|join(",")'
+# envoy.filters.http.grpc_stats,envoy.filters.http.router
+curl -s -D - -o /dev/null -X POST https://argocd.homelab.lan/session.SessionService/Create \
+  -H 'Content-Type: application/grpc-web+proto' --data-binary '' | grep -iE '^HTTP|^grpc'
+# HTTP/1.1 200 OK
+# grpc-status: 13
+# grpc-message: cardinality violation: received no request message from non-client-streaming RPC
+```
+
+Ожидаемо: `false`/`True`, в списке HTTP-фильтров Envoy нет
+`envoy.filters.http.grpc_web`, gRPC-web-запрос получает `200` и `grpc-status`
+(не `404 page not found`). Envoy подхватывает конфиг через несколько секунд
+после патча — при первом прогоне проверку повторить через 5–10 с.
+
+Откат (возвращает дефолт — трансляцию gRPC-web в Envoy):
+
+```bash
+kubectl patch gatewayclass cilium --type json -p '[{"op":"remove","path":"/spec/parametersRef"}]'
+kubectl delete -f cilium-gateway-class-config.yaml --ignore-not-found
+```
+
+После отката `envoy.filters.http.grpc_web` возвращается в конфиг Envoy,
+gRPC-web через Gateway снова отвечает `404`; Argo CD, Gateway/HTTPRoute, DNS
+и сертификаты не затрагиваются (проверено 21.12.2026).
 
 ## Hubble (потоковая видимость, метрики и UI)
 

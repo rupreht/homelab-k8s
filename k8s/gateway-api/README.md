@@ -188,6 +188,7 @@ spec:
 | `Gateway.spec.listeners[].protocol/port` | `HTTP`/`80` | для HTTPS добавьте `TLS`-listener и `certificateRefs` |
 | `Gateway.spec.addresses` | `IPAddress` из пула | фиксирует LB-IP (иначе LB IPAM выдаст свободный) |
 | `Gateway.spec.infrastructure.labels` | `bgp: advertise` | переносится на сгенерированный Service → BGP-анонс |
+| `CiliumGatewayClassConfig.spec.httpOptions.grpcWebTranslation.enabled` | `false` | `GatewayClass cilium` → `parametersRef` `cilium-homelab` (`k8s/cilium/cilium-gateway-class-config.yaml`): gRPC-web-запросы идут в бэкенд как есть (без трансляции в gRPC), нужны для `argocd login --grpc-web` — [`../cilium/README.md`](../cilium/README.md) → «gRPC-web через Gateway» |
 | `HTTPRoute.spec.hostnames` | FQDN | без него маршрут матчит любой Host |
 | `HTTPRoute.spec.rules[].backendRefs` | `Service:port` | backend должен существовать, иначе `ResolvedRefs=False` |
 
@@ -203,6 +204,7 @@ spec:
 | `curl`/`ping` на LB-IP **висит** (`curl: (28)` timeout), `arp -n 192.168.88.200` → `(incomplete)` | клиент в той же L2-сети ARP-ит LB-IP напрямую, а **L2-анонсы выключены** — BGP-анонс `/32` видит только MikroTik и тут не помогает. Сначала убедитесь, что дело в ARP: `curl http://192.168.88.11:<nodePort>/` (порт — из `kubectl -n gateway-demo get svc cilium-gateway-http-gateway`) → `200` значит Envoy/HTTPRoute/backend исправны. Решение: `l2announcements.enabled: true` в [`../cilium/values.yaml`](../cilium/values.yaml) + `helm upgrade` + `kubectl apply -f k8s/cilium/l2-announcement-policy.yaml` — [`../cilium/README.md`](../cilium/README.md) → «L2-анонсы LB-IP»; лидер виден в `kubectl -n kube-system get leases \| grep cilium-l2announce` |
 | `curl` отдаёт страницу, а `ping` на LB-IP — нет | норма: ICMP до LB-IP не проксируется через `cilium-envoy`; проверяйте `curl` (и ARP-запись), а не ICMP |
 | `404` от Envoy | маршрут не совпал по host/path: `kubectl -n gateway-demo describe httproute nginx-route`, сверьте `hostnames` и `matches` |
+| `404 page not found` в ответ на gRPC-web (`Content-Type: application/grpc-web+proto`) через Gateway | `cilium-envoy` транслирует gRPC-web в gRPC, а до бэкенда идёт HTTP/1.1 (TLS-листенер Cilium не согласует ALPN `h2`) — бэкенд не понимает `application/grpc` по HTTP/1.1. Решение: `CiliumGatewayClassConfig` с `httpOptions.grpcWebTranslation.enabled: false` + `GatewayClass.spec.parametersRef` — [`../cilium/README.md`](../cilium/README.md) → «gRPC-web через Gateway» |
 | Под nginx `ImagePullBackOff` | образ не залит в registry — см. [`../../k8s/registry/README.md`](../../k8s/registry/README.md) или замените `image` |
 | `Gateway API is not enabled` в логах агента | `gatewayAPI.enabled` не применился: `helm -n kube-system get values cilium \| grep -A2 gatewayAPI` |
 
@@ -216,6 +218,12 @@ kubectl delete namespace gateway-demo --ignore-not-found
 # CRD Gateway API — удалит ВСЕ Gateway/HTTPRoute в кластере
 kubectl delete -f /opt/offline/gateway-api/standard-install.yaml --ignore-not-found
 ```
+
+Откат `CiliumGatewayClassConfig` (вернуть трансляцию gRPC-web по умолчанию):
+`kubectl patch gatewayclass cilium --type json -p
+'[{"op":"remove","path":"/spec/parametersRef"}]'` и `kubectl delete -f
+k8s/cilium/cilium-gateway-class-config.yaml --ignore-not-found` —
+[`../cilium/README.md`](../cilium/README.md).
 
 Чтобы полностью выключить Gateway API в Cilium, уберите
 `gatewayAPI.enabled: true` из [`../cilium/values.yaml`](../cilium/values.yaml),

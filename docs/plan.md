@@ -150,8 +150,11 @@
 > `victoriametrics`, `keycloak`, `public-gateway`, `registry`; метрики — по
 > ServiceMonitor'ам `release=monitoring`, алерты `argocd.rules`
 > (`k8s/monitoring/argocd-alerts.yaml`). Вне GitOps: Helm-релизы, bootstrap,
-> CR Cilium (BGP/LB IPAM/L2), MikroTik, образы нод. Change `gitops-argocd`,
-> runbook — [`../k8s/argocd/README.md`](../k8s/argocd/README.md).
+> CR Cilium (BGP/LB IPAM/L2, `CiliumGatewayClassConfig cilium-homelab`), MikroTik, образы нод. Change `gitops-argocd`,
+> runbook — [`../k8s/argocd/README.md`](../k8s/argocd/README.md). CLI — `argocd
+> login argocd.homelab.lan --grpc-web --skip-test-tls` (через gateway; трансляция
+> gRPC-web в Envoy отключена в `CiliumGatewayClassConfig cilium-homelab`, change
+> `argocd-grpc-web-gateway`).
 
 > **Метрики control-plane без ошибок скрейпа (20.12.2026):** устранены 11
 > штатных алертов `kube-system` (`TargetDown` ×3, `etcdMembersDown`,
@@ -203,7 +206,7 @@
 | Pod / Service CIDR | `10.42.0.0/16` / `10.96.0.0/12` |
 | BGP | Cilium (ASN 64513) ↔ MikroTik (ASN 64512), eBGP |
 | Внутренняя сеть кластера | Приватная сеть `10.10.200.0/24` на `eno1` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без DHCP/шлюза/DNS, `IPv4Forwarding=yes` (трафик подов к `InternalIP` других нод); Wi-Fi (`wlp0s20f3`/`wlo1`) — единственный uplink: LAN, VIP, BGP, LB-IP, L2-анонсы — [`../k8s/private-network/README.md`](../k8s/private-network/README.md) |
-| Ingress / L7 | Cilium Gateway API v1.6.3 (`GatewayClass cilium`; CRD — в офлайн-наборе preseed) — [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md); ingress-nginx — по необходимости |
+| Ingress / L7 | Cilium Gateway API v1.6.3 (`GatewayClass cilium`, `parametersRef` → `CiliumGatewayClassConfig cilium-homelab` в `kube-system`: `httpOptions.grpcWebTranslation.enabled: false` — gRPC-web проксируется без трансляции Envoy, нужен для CLI `argocd`; CRD — в офлайн-наборе preseed) — [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md), [`../k8s/cilium/README.md`](../k8s/cilium/README.md); ingress-nginx — по необходимости |
 | CSI | TopoLVM 0.43.0 (Storage на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
 | LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
@@ -459,7 +462,7 @@ homelab/
 │   └── common/            #   images.list, nuc-setup.sh (общее для обеих сборок)
 ├── cache/                 # общий кэш сборки (gitignore)
 ├── k8s/
-│   ├── cilium/            # helm values + CRD (IPPool, BGP*, Advertisement, Gateway API)
+│   ├── cilium/            # helm values + CRD (IPPool, BGP*, Advertisement, Gateway API, CiliumGatewayClassConfig)
 │   ├── kube-vip/          # static pod + RBAC
 │   ├── gateway-api/       # Cilium Gateway API: пример Gateway/HTTPRoute + README
 │   ├── priority-classes/  # PriorityClass (high/medium/low) + защита high-priority
