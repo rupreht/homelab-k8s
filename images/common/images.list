@@ -32,6 +32,10 @@ registry.k8s.io/pause:3.10.2
 quay.io/cilium/cilium:v1.20.5@sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526
 quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359@sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7
 quay.io/cilium/operator-generic:v1.20.5@sha256:c6e7de6665aa9701db86c4fe46828a75a0d167afe084a9ffb5bce34b2c4fa8c4
+# Hubble (relay/UI) из чарта Cilium 1.20.5 (openspec/changes/hubble-observability)
+quay.io/cilium/hubble-relay:v1.20.5@sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538
+quay.io/cilium/hubble-ui:v0.13.6@sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0
+quay.io/cilium/hubble-ui-backend:v0.13.6@sha256:83b3fc763f3d49948c306bf49b08277383e195904b9ca5c0c0022b2112628787
 
 # --- TopoLVM (chart 17.4.0, app 0.43.0) ----------------------------------
 ghcr.io/topolvm/topolvm-with-sidecar:0.43.0@sha256:a64761f0f070d9f2f4f20358c7e2b2eb59cbfbdc02815fb6398dd4393a940984

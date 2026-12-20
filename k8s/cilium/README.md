@@ -4,13 +4,14 @@
 
 | Файл | Назначение |
 | --- | --- |
-| `values.yaml` | Helm values (LB IPAM, kube-proxy replacement, BGP Control Plane, Gateway API) |
+| `values.yaml` | Helm values (LB IPAM, kube-proxy replacement, BGP Control Plane, Gateway API, Hubble: relay×2/UI/метрики/дашборды) |
 | `lb-ipam-pool.yaml` | `CiliumLoadBalancerIPPool` — пул `192.168.88.200–240` |
 | `bgp-cluster-config.yaml` | `CiliumBGPClusterConfig` — ASN 64513, пир на MikroTik |
 | `bgp-peer-config.yaml` | `CiliumBGPPeerConfig` — таймеры, graceful restart, families |
 | `bgp-advertisement.yaml` | `CiliumBGPAdvertisement` — анонс LB-IP сервисов |
 | `l2-announcement-policy.yaml` | `CiliumL2AnnouncementPolicy` — ARP-ответы на LB-IP для клиентов в той же L2-сети (`wl*`) |
 | `bgp-node-config-overrides.yaml` | `CiliumBGPNodeConfigOverride` для `nuc1`–`nuc3`: `routerID` и `localAddress` пира `mikrotik` = LAN-адреса `192.168.88.11–13` (BGP остаётся на Wi-Fi при приватных InternalIP `10.10.200.11–13`) |
+| `dns-visibility-policy.yaml` | `CiliumClusterwideNetworkPolicy` `dns-visibility`: L7-видимость DNS для метрик Hubble (`hubble_dns_*`) без ограничения доступа (`enableDefaultDeny: false`, wildcard DNS на `kube-dns:53`) |
 
 ## Установка
 
@@ -239,3 +240,69 @@ Gateway с классом `cilium` получает `Service` типа `LoadBala
 называется `cilium-gateway-<имя-gateway>`); IP выдаёт LB IPAM, BGP-анонс —
 по метке `bgp: advertise` на этом Service (в примере она задаётся через
 `spec.infrastructure.labels`).
+
+## Hubble (потоковая видимость, метрики и UI)
+
+Change `hubble-observability`. `hubble.enabled` и mTLS (`auto.method: helm`)
+были включены дефолтами чарта; `values.yaml` дополнительно включает
+`hubble.relay` (2 реплики на `nuc1`/`nuc2`, PDB `minAvailable: 1`, requests
+`50m/64Mi`, limits `200m/128Mi`, anti-affinity между репликами),
+`hubble.ui` (1 реплика, `nuc1`/`nuc2`, requests `20m/32Mi`, limits
+`100m/64Mi`), метрики `dns:query;ignoreAAAA drop tcp flow icmp http` на
+`:9965` и метрики relay на `:9966`, ServiceMonitor'ы с `release=monitoring`
+(их скрейпит VMAgent в VictoriaMetrics) и 4 дашборда Hubble в
+`monitoring` (`grafana_dashboard=1`, sidecar Grafana).
+
+Образы Hubble — дефолты чарта 1.20.5 (`hubble-relay:v1.20.5`,
+`hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6`); они добавлены в
+[`../../images/common/images.list`](../../images/common/images.list) и должны
+быть в containerd на нодах (в закрытом контуре — `crane pull` по тегу,
+`ctr -n k8s.io images import` и алиасы `repo@sha256:…`/`repo:tag@sha256:…
+до `helm upgrade`, иначе `ImagePullBackOff`).
+
+Метрика `dns` (и алерт `HubbleDNSFailureRateHigh` в
+[`../monitoring/hubble-alerts.yaml`](../monitoring/hubble-alerts.yaml)) без
+L7-видимости не эмитится: `dns-visibility-policy.yaml` — неограничивающая
+`CiliumClusterwideNetworkPolicy` с `enableDefaultDeny: false`, которая
+направляет DNS к `kube-dns:53` через L7-прокси Cilium (доступ не сужается,
+остальные политики действуют как раньше).
+
+```bash
+# Образы Hubble на нодах (повторить для nuc1/nuc2/nuc3), затем Cilium
+sudo ctr -n k8s.io images ls -q | grep 'quay.io/cilium/hubble-'
+helm upgrade --install cilium images/onprem/assets/offline/charts/cilium-1.20.5.tgz \
+  --version 1.20.5 --namespace kube-system -f values.yaml
+kubectl -n kube-system rollout status ds/cilium
+kubectl -n kube-system rollout status deploy/hubble-relay
+kubectl -n kube-system rollout status deploy/hubble-ui
+kubectl apply -f dns-visibility-policy.yaml
+```
+
+Проверка:
+
+```bash
+cilium status | rg 'Hubble|Cilium:'
+# Hubble Relay: OK, Cilium: OK
+kubectl -n kube-system get deploy hubble-relay -o jsonpath='{.spec.replicas}{"\n"}'  # 2
+kubectl -n kube-system get pods -l k8s-app=hubble-relay \
+  -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase
+kubectl -n kube-system get pods -l k8s-app=hubble-ui \
+  -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase
+kubectl -n kube-system get pdb hubble-relay -o jsonpath='{.spec.minAvailable}{"\n"}'  # 1
+kubectl -n kube-system get secret hubble-server-certs hubble-relay-client-certs \
+  -o jsonpath='{range .items[*]}{.metadata.name}:{.type}{"\n"}{end}'
+# оба kubernetes.io/tls (mTLS relay↔agent, сертификаты генерирует чарт и переиспользует lookup)
+kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.hubble-metrics}{"\n"}'
+# dns:query;ignoreAAAA drop tcp flow icmp http
+kubectl get servicemonitors -A -l release=monitoring | rg hubble
+# kube-system/hubble, kube-system/hubble-relay
+kubectl -n monitoring get cm -l grafana_dashboard=1 | rg hubble
+# 4 дашборда Hubble в monitoring
+```
+
+LAN-вход `https://hubble.homelab.lan` (Gateway `.212`, `hubble-tls`,
+HTTPRoute `hubble` + ReferenceGrant в `kube-system`, DNS MikroTik),
+алерты Hubble и дашборды — в [`../monitoring/README.md`](../monitoring/README.md).
+Полный откат Hubble — там же в разделе «Удаление» (вернуть `values.yaml` без
+блока `hubble`, `helm upgrade`, удалить `dns-visibility-policy.yaml`, Secret'ы
+`hubble-*-certs` и образы по желанию).

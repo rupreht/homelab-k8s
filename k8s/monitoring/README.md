@@ -18,6 +18,10 @@ Change: `openspec/changes/centralized-observability/`,
 VictoriaMetrics и отказоустойчивость алертов),
 `openspec/changes/tempo-stable-upgrade/` (Tempo переведён на стабильный чарт
 `grafana-community/tempo` 3.2.2 / Tempo 3.1.2).
+**Hubble** (Cilium 1.20.5): relay ×2 + UI + метрики `dns/drop/tcp/flow/icmp/http`
+→ VMAgent → VictoriaMetrics, правила алертов `hubble.rules` → VMAlert →
+Alertmanager → Telegram, UI — LAN `https://hubble.homelab.lan` на общем `.212`;
+change `openspec/changes/hubble-observability/`.
 
 ## Файлы
 
@@ -33,14 +37,19 @@ VictoriaMetrics и отказоустойчивость алертов),
 | `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
 | `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
-| `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для обоих LAN-входов: listener'ы `http-grafana`/`http-alertmanager`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`); HTTPRoute `grafana` (→ `grafana:80`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`) и оба редиректа 80→443 (заменяет прежние `grafana-gateway.yaml` и `alertmanager-gateway.yaml`) |
+| `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для LAN-входов: listener'ы `http-grafana`/`http-alertmanager`/`http-hubble`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`), `https-hubble` (TLS `hubble-tls`); HTTPRoute'ы `grafana` (→ `grafana:80`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`), редиректы 80→443; HTTPRoute `hubble` и `hubble-http-redirect` — в `hubble-ui-route.yaml` |
+| `hubble-ui-route.yaml` | LAN-вход Hubble UI: HTTPRoute `hubble-http-redirect` (301 → https) и `hubble` (`https-hubble` → Service `kube-system/hubble-ui:80`) + `ReferenceGrant` `kube-system/hubble-ui-monitoring` (разрешает HTTPRoute из `monitoring` ссылаться на Service `hubble-ui`) |
+| `hubble-alerts.yaml` | `PrometheusRule` `monitoring/hubble-alerts` (`release: monitoring`, группа `hubble.rules`): `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh` (severity `warning`); метрики Hubble — ServiceMonitor'ы Cilium `kube-system/hubble` (9965) и `kube-system/hubble-relay` (9966) с `release=monitoring` |
 | `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
-| `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
+| `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`, `hubble.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
 | `README.md` | этот файл |
 
 Связанные файлы: `mikrotik/dns-static-grafana.rsc` (A-запись
 `grafana.homelab.lan → 192.168.88.212`), `mikrotik/dns-static-alertmanager.rsc`
 (A-запись `alertmanager.homelab.lan → 192.168.88.212`),
+`mikrotik/dns-static-hubble.rsc` (A-запись `hubble.homelab.lan → 192.168.88.212`),
+`k8s/cilium/values.yaml` (Hubble relay/UI/metrics/дашборды),
+`k8s/cilium/dns-visibility-policy.yaml` (L7-видимость DNS для метрик Hubble),
 `k8s/metrics-server/values.yaml`
 (`metrics.enabled`/`serviceMonitor.enabled`), `images/common/images.list`
 (образы с дайджестами), `images/onprem/build.sh` и
@@ -59,6 +68,8 @@ VictoriaMetrics и отказоустойчивость алертов),
                     └── traces  → Tempo :4317
 
  VMAgent scraper (×2) ── scrape ServiceMonitor/PodMonitor (release=monitoring)
+        │  в т.ч. kube-system/hubble :9965 (cilium-agent) и hubble-relay :9966
+        │  (метрики Hubble: dns/drop/tcp/flow/icmp/http + relay)
         │  remote_write (dedup.minScrapeInterval=30s)
         ▼
  VMCluster metrics: vmstorage ×3 (nuc1/nuc2/nuc3, RF=2, PVC 10Gi)
@@ -76,7 +87,8 @@ VictoriaMetrics и отказоустойчивость алертов),
  LAN-вход мониторинга: один LB-IP 192.168.88.212 → Cilium Gateway
  monitoring-gateway (SNI/Host): grafana.homelab.lan → grafana:80 → datasources
  Prometheus (VMSelect) / Loki / Tempo (declarative); alertmanager.homelab.lan →
- monitoring-kube-prometheus-alertmanager:9093
+ monitoring-kube-prometheus-alertmanager:9093; hubble.homelab.lan →
+ kube-system/hubble-ui:80 (ReferenceGrant hubble-ui-monitoring)
 ```
 
 Хранилище (TopoLVM, StorageClass `topolvm-thin-retain`, локальные LV без
@@ -106,6 +118,12 @@ Stateless-компоненты VictoriaMetrics (`vminsert`, `vmselect`, `vmagent
 6. Для доставки алертов в Telegram — Telegram-бот, добавленный в чат дежурного,
    и аккаунт Cloudflare с зоной `rupreht.ru` (Worker `tg-relay`); порядок —
    [`alert-delivery/README.md`](alert-delivery/README.md).
+7. Для Hubble UI/алертов: в `k8s/cilium/values.yaml` включён Hubble
+   (`relay` ×2, `ui`, метрики, дашборды) и на нодах есть образы
+   `hubble-relay:v1.20.5`, `hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6`
+   (`images/common/images.list`; доставка — `k8s/cilium/README.md`);
+   применена `CiliumClusterwideNetworkPolicy` `dns-visibility`
+   (`k8s/cilium/dns-visibility-policy.yaml`) — без неё нет метрик `hubble_dns_*`.
 
 ## Установка
 
@@ -193,6 +211,20 @@ kubectl apply -f k8s/monitoring/monitoring-gateway.yaml
 # скопировать на роутер (Winbox/файлы) и импортировать:
 #   /import file=dns-static-grafana.rsc
 #   /import file=dns-static-alertmanager.rsc
+
+# 11b) Hubble UI (LAN https://hubble.homelab.lan на том же .212) и правила
+#      алертов Hubble (нужны Hubble relay/UI/метрики из k8s/cilium/README.md):
+#      сертификат hubble.homelab.lan → Secret hubble-tls → Gateway + HTTPRoute/
+#      ReferenceGrant → DNS MikroTik → PrometheusRule алертов
+k8s/monitoring/tls/issue-cert.sh hubble.homelab.lan
+kubectl -n monitoring create secret tls hubble-tls \
+  --cert="$HOME/.homelab-ca/hubble/tls.crt" \
+  --key="$HOME/.homelab-ca/hubble/tls.key" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/monitoring/monitoring-gateway.yaml
+kubectl apply -f k8s/monitoring/hubble-ui-route.yaml
+# на MikroTik: /import file=dns-static-hubble.rsc (A-запись hubble.homelab.lan → .212)
+kubectl apply -f k8s/monitoring/hubble-alerts.yaml
 
 # 12) metrics-server: ServiceMonitor в VMAgent (образ и чарт не меняются)
 helm upgrade --install metrics-server metrics-server/metrics-server \
@@ -449,6 +481,90 @@ ResolvedRefs=True`; `grafana.homelab.lan/login` — `200` (`/` → `302` на л
 сервисов); доставка алертов не менялась.
 
 ```bash
+# Hubble: метрики, алерты и LAN-вход UI
+kubectl -n kube-system get deploy hubble-relay -o jsonpath='{.spec.replicas}{"\n"}'  # 2
+kubectl -n kube-system get pods -l k8s-app=hubble-relay \
+  -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase
+# два пода Running на nuc1/nuc2
+kubectl -n kube-system get pods -l k8s-app=hubble-ui \
+  -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase
+# один под Running на nuc1/nuc2
+kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.hubble-metrics}{"\n"}'
+# dns:query;ignoreAAAA drop tcp flow icmp http
+kubectl get servicemonitors -A -l release=monitoring | rg hubble
+# kube-system/hubble, kube-system/hubble-relay
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up%7Bnamespace%3D%22kube-system%22%2Cservice%3D~%22hubble-metrics%7Chubble-relay-metrics%22%7D' \
+  | jq -r '.data.result[] | "\(.metric.service) \(.metric.instance) \(.value[1])"' | sort
+# 3× hubble-metrics (10.10.200.11-13:9965) и 2× hubble-relay-metrics (...:9966), все 1
+for q in hubble_flows_processed_total hubble_dns_queries_total hubble_drop_total \
+         hubble_tcp_flags_total hubble_icmp_total hubble_http_requests_total; do
+  curl -sG 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+    --data-urlencode "query=count($q)" | jq -r '"\(.status) \(.data.result[0].value[1] // "none")"'
+done
+kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
+curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] | select(.name=="hubble.rules") | .rules[].name' | sort
+# 5 алертов: HubbleDNSFailureRateHigh, HubbleDropRateHigh, HubbleHTTP5xxRateHigh,
+#            HubbleMetricsAbsent, HubbleMetricsTargetDown
+curl -sk --resolve alertmanager.homelab.lan:443:192.168.88.212 \
+  'https://alertmanager.homelab.lan/api/v2/alerts?active=true' \
+  | jq -r '.[].labels.alertname' | rg '^Hubble' || echo 'no active Hubble alerts'
+# UI из LAN
+curl -sk -o /dev/null -w '%{http_code}\n' \
+  --resolve hubble.homelab.lan:443:192.168.88.212 https://hubble.homelab.lan/   # 200
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  --resolve hubble.homelab.lan:80:192.168.88.212 http://hubble.homelab.lan/
+# 301 https://hubble.homelab.lan:443/
+echo | openssl s_client -connect 192.168.88.212:443 -servername hubble.homelab.lan 2>/dev/null \
+  | openssl x509 -noout -subject -issuer   # CN=hubble.homelab.lan, issuer CN=homelab-ca
+getent hosts hubble.homelab.lan            # 192.168.88.212 (LAN DNS MikroTik)
+kubectl -n monitoring get cm -l grafana_dashboard=1 | rg hubble   # 4 дашборда
+curl -sk -u admin:<пароль> --resolve grafana.homelab.lan:443:192.168.88.212 \
+  'https://grafana.homelab.lan/api/search?query=Hubble' | jq -r '.[].title'  # ≥4
+```
+
+Ожидаемо (проверено `21.12.2026`): `hubble-relay` ×2 (`nuc1`/`nuc2`), `hubble-ui`
+×1, `Hubble Relay: OK` в `cilium status`; цели `hubble-metrics`/`hubble-relay-metrics`
+все `up=1`; в VictoriaMetrics есть серии `hubble_flows_processed_total`,
+`hubble_dns_queries_total`/`hubble_dns_responses_total`, `hubble_drop_total`,
+`hubble_tcp_flags_total`, `hubble_icmp_total`, `hubble_http_requests_total`,
+`hubble_http_responses_total`; группа `hubble.rules` — 5 правил, активных
+алертов Hubble нет; UI отвечает `200` с сертификатом `homelab-ca`, HTTP
+редиректит `301` на `https://hubble.homelab.lan:443/`; 4 дашборда Hubble видны
+в Grafana. Тестовый алерт по метрике Hubble (удалить после проверки):
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hubble-smoke-test
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: hubble-smoke-test
+      rules:
+        - alert: HubblePipelineTest
+          expr: sum(hubble_flows_processed_total) * 0 + 1
+          for: 1m
+          labels:
+            severity: warning
+```
+
+```bash
+kubectl apply -f hubble-smoke-test.yaml
+# через ~2–3 минуты (VMRule, оценка 30s, for 1m, group_wait 30s):
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-alertmanager 9093:9093 &
+curl -s localhost:9093/api/v2/alerts | jq -r '.[].labels.alertname' | sort -u | rg HubblePipelineTest
+kubectl -n monitoring delete prometheusrule hubble-smoke-test
+```
+
+Проверено `21.12.2026`: алерт `HubblePipelineTest` появился в Alertmanager,
+`alertmanager_notifications_total{integration="telegram"}` = 70, ошибок
+Telegram-доставки нет; после удаления правила алерт резолвится по `resolve_timeout` 5m.
+
+```bash
 # Метрики переживают перезапуск пода хранилища
 kubectl -n monitoring delete pod vmstorage-metrics-0
 kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s
@@ -640,9 +756,10 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Tempo 3.x | `tempo-values.yaml` | чарт `grafana-community/tempo` **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (digest в `images.list`), monolithic (live-store + backend worker/scheduler, без Kafka), PVC 10Gi `nuc3`, лимит 512Mi; `memBallastSizeMbs` удалён в Tempo 3.0, `metricsGenerator`/`tempoQuery` выключены |
 | Grafana | `kube-prometheus-stack-values.yaml` | PVC 1Gi `nuc2`, Secret `grafana-admin`, datasources Loki/Tempo + VMSelect |
 | OTel Collector | `otel-collectors.yaml` | contrib 0.165.0 (digest), агент DaemonSet `otel-agent`, шлюз Deployment `otel-gateway`, `remote_write` → `vminsert-metrics` |
-| LB-IP / DNS | `monitoring-gateway.yaml`, `mikrotik/dns-static-grafana.rsc`, `mikrotik/dns-static-alertmanager.rsc` | `192.168.88.212` — оба hostname (`grafana.homelab.lan`, `alertmanager.homelab.lan`), `homelab-ca`, Secret'ы `grafana-tls`/`alertmanager-tls`, только LAN |
+| LB-IP / DNS | `monitoring-gateway.yaml`, `hubble-ui-route.yaml`, `mikrotik/dns-static-{grafana,alertmanager,hubble}.rsc` | `192.168.88.212` — три hostname (`grafana.homelab.lan`, `alertmanager.homelab.lan`, `hubble.homelab.lan`), `homelab-ca`, Secret'ы `grafana-tls`/`alertmanager-tls`/`hubble-tls`, только LAN |
+| Hubble | `k8s/cilium/values.yaml`, `hubble-alerts.yaml`, `hubble-ui-route.yaml`, `k8s/cilium/dns-visibility-policy.yaml` | relay ×2 (`nuc1`/`nuc2`, PDB `minAvailable: 1`), UI ×1 (`nuc1`/`nuc2`), метрики `dns:query;ignoreAAAA drop tcp flow icmp http` (:9965) и relay (:9966), ServiceMonitor'ы `release: monitoring`, 4 дашборда Hubble (`grafana_dashboard=1`), правила `hubble.rules` (warning), `dns-visibility` — L7 DNS без default-deny |
 | PVC | все бэкенды | `topolvm-thin-retain`; при переполнении — `allowVolumeExpansion: true` (расширить PVC) или сократить retention |
-| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/alertmanager-telegram`; в git только команды/placeholder |
+| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/hubble-tls`, `monitoring/alertmanager-telegram`; в git только команды/placeholder |
 | Мониторинг kube-proxy | `kube-prometheus-stack-values.yaml` (`kubeProxy.enabled`) | `false`: в кластере Cilium с `kubeProxyReplacement=true`, kube-proxy нет — правила `KubeProxyDown`/`KubeProxyInstanceUnreachable`, ServiceMonitor и дашборд kube-proxy отключены |
 
 ## Диагностика
@@ -666,6 +783,10 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Loki `/ready` отдаёт `503` сразу после старта | нормально: readiness-проба до готовности ingester; поднимается за 1–2 минуты |
 | Grafana `/login` → 404/503 | Gateway ещё не запрограммирован (`kubectl -n monitoring get gateway monitoring-gateway` — `PROGRAMMED True`) или не создан Secret `grafana-tls`/`alertmanager-tls`; смотрите `kubectl -n monitoring describe gateway monitoring-gateway` |
 | `getent hosts grafana.homelab.lan` пусто | не импортирован `mikrotik/dns-static-grafana.rsc` на роутере (запись только в LAN DNS) |
+| `hubble-relay`/`hubble-ui` в `ImagePullBackOff` | образы Hubble не загружены в containerd нод (внешний `quay.io` из кластера недоступен): импортировать `hubble-relay:v1.20.5`, `hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6` и алиасы digest (см. `k8s/cilium/README.md`) |
+| `hubble_dns_queries_total`/`hubble_dns_responses_total` пусты | нет L7-видимости DNS: применить `kubectl apply -f k8s/cilium/dns-visibility-policy.yaml` (`enableDefaultDeny: false`, wildcard DNS на `kube-dns:53`) — без неё метрика `dns` не эмитится |
+| Hubble UI `500`/`503` или `ResolvedRefs=False` у HTTPRoute `hubble` | нет `ReferenceGrant` `kube-system/hubble-ui-monitoring` (или `hubble.ui.enabled=false`): применить `kubectl apply -f k8s/monitoring/hubble-ui-route.yaml` и проверить Service `kube-system/hubble-ui` |
+| Алерты Hubble не активны/не приходят | проверить `kubectl -n monitoring get prometheusrule hubble-alerts -o jsonpath='{.metadata.labels.release}'` (`monitoring`), `kubectl get vmrule -A | rg hubble`, `curl -s localhost:8080/api/v1/rules` (группа `hubble.rules`); метрики — ServiceMonitor'ы `kube-system/hubble`/`hubble-relay` с `release=monitoring` |
 | `helm upgrade` падает `another operation is in progress` | прерванный `helm ... --wait` (например, долгая загрузка образа): `helm -n monitoring uninstall <release>` (PVC `Retain` сохранится) и установить заново |
 | Grafana datasource `alertmanager`: `Plugin unavailable` | плагин alertmanager не входит в образ Grafana 13; на сценарии VM/Loki/Tempo не влияет (VMAlert сам шлёт алерты в Alertmanager) |
 | В Alertmanager/Telegram срабатывает `KubeProxyDown` | в кластере нет kube-proxy (Cilium `kubeProxyReplacement=true`): проверить `kubeProxy.enabled: false` в values и отсутствие PrometheusRule `monitoring-kube-prometheus-kubernetes-system-kube-proxy` |
@@ -739,6 +860,38 @@ kubectl delete -f k8s/monitoring/victoriametrics.yaml --ignore-not-found
 helm -n monitoring uninstall victoria-metrics-operator
 kubectl -n monitoring get pvc | rg vmstorage && kubectl -n monitoring delete pvc -l app.kubernetes.io/name=vmstorage
 ```
+
+### Откат Hubble (openspec/changes/hubble-observability, design «Migration Plan»)
+
+Проверено `21.12.2026`: удаление правил/маршрутов Hubble и возврат Gateway без
+listener'ов Hubble не задевает `grafana.homelab.lan` (`/login` `200`) и
+`alertmanager.homelab.lan` (`200`). Полный откат Cilium (без relay/ui/metrics)
+описан ниже и **не выполнялся** (вернёт Hubble-сервер к исходному состоянию,
+потребует перевыката cilium-agent; причина — проверка отката конфигурационных
+объектов достаточна, полный откат — отдельное окно).
+
+```bash
+# 1) Убрать правила алертов и LAN-маршрут Hubble
+kubectl delete -f k8s/monitoring/hubble-alerts.yaml --ignore-not-found
+kubectl delete -f k8s/monitoring/hubble-ui-route.yaml --ignore-not-found
+# вернуть monitoring-gateway.yaml без listener'ов http-hubble/https-hubble
+# (git checkout <база> -- k8s/monitoring/monitoring-gateway.yaml && kubectl apply -f ...)
+# 2) DNS/секрет/сертификат
+# на MikroTik: /ip/dns/static/remove [find where name="hubble.homelab.lan"]
+kubectl -n monitoring delete secret hubble-tls --ignore-not-found
+# 3) Отключить Hubble в Cilium (вернуть values без блока hubble) и применить:
+# helm upgrade --install cilium /opt/offline/charts/cilium-1.20.5.tgz \
+#   --version 1.20.5 --namespace kube-system -f k8s/cilium/values.yaml
+kubectl delete -f k8s/cilium/dns-visibility-policy.yaml --ignore-not-found
+kubectl -n kube-system delete secret hubble-server-certs hubble-relay-client-certs \
+  hubble-relay-server-certs hubble-ui-client-certs hubble-metrics-server-certs --ignore-not-found
+# Остаются: образы Hubble в containerd нод (удалить вручную при необходимости),
+# дашборды Hubble в Grafana исчезнут после helm upgrade; VMServiceScrape/VMRule
+# Hubble удалятся оператором после исчезновения ServiceMonitor/PrometheusRule.
+```
+
+Остаётся после отката: образы `hubble-*` в containerd на нодах (безвредны),
+ключи `~/.homelab-ca/hubble/` на рабочей машине; PVC не создавались.
 
 ### Полное удаление стека
 
