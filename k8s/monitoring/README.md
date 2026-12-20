@@ -27,6 +27,8 @@ VictoriaMetrics и отказоустойчивость алертов),
 | `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false` |
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
 | `victoriametrics.yaml` | CR `VMCluster` `metrics` (3× vmstorage по 10Gi, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
+| `patch-kubeadm-config-metrics.py` | Идемпотентный патч `kube-system/kubeadm-config` (`ClusterConfiguration`): `scheduler.extraArgs`/`controllerManager.extraArgs` `bind-address=0.0.0.0`, `etcd.local.extraArgs` `listen-metrics-urls=http://0.0.0.0:2381` (сохраняется при `kubeadm upgrade`); бэкап в `/tmp/kubeadm-config-<timestamp>.yaml` |
+| `enable-control-plane-metrics.sh` | Пер-нодовый скрипт (root, по одной ноде) — бэкапит и патчит static-манифесты `kube-scheduler`/`kube-controller-manager`/`etcd` на `0.0.0.0`, ждёт etcd healthy/3 `started` и порты `10257`/`10259`/`2381`; `--rollback [BACKUP_DIR]` возвращает `127.0.0.1` |
 | `loki-values.yaml` | Values чарта `grafana/loki` **7.7.0** (single-binary, filesystem, PVC 10Gi, retention 168h, лимиты, OTLP-маппинг labels) |
 | `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
@@ -195,6 +197,19 @@ kubectl apply -f k8s/monitoring/monitoring-gateway.yaml
 # 12) metrics-server: ServiceMonitor в VMAgent (образ и чарт не меняются)
 helm upgrade --install metrics-server metrics-server/metrics-server \
   --version 3.14.0 -n kube-system -f k8s/metrics-server/values.yaml
+
+# 13) Метрики control-plane на 0.0.0.0 (kube-scheduler :10259,
+#     kube-controller-manager :10257, etcd :2381): kubeadm-config + static-манифесты.
+#     Строго по одной ноде nuc1 → nuc2 → nuc3 с гейтом (Nodes Ready, etcd 3 started);
+#     рестарт etcd может на 2–3 минуты уронить локальный kube-apiserver (см. «Диагностика»).
+python3 k8s/monitoring/patch-kubeadm-config-metrics.py
+for n in 11 12 13; do
+  scp k8s/monitoring/enable-control-plane-metrics.sh 192.168.88.$n:/tmp/
+done
+ssh 192.168.88.11 'sudo bash /tmp/enable-control-plane-metrics.sh'
+# гейт: kubectl get nodes (все Ready), etcd 3 started → затем nuc2, затем nuc3:
+# ssh 192.168.88.12 'sudo bash /tmp/enable-control-plane-metrics.sh'
+# ssh 192.168.88.13 'sudo bash /tmp/enable-control-plane-metrics.sh'
 ```
 
 Замечания:
@@ -214,6 +229,15 @@ helm upgrade --install metrics-server metrics-server/metrics-server \
 - Control-plane ServiceMonitor'ы чарта авторизуются токеном Secret
   `victoriametrics-scrape-token` (SA/RBAC — в `victoriametrics.yaml`), так как
   при `prometheus.enabled: false` SA/Secret/ClusterRole Prometheus удаляются.
+- Метрики control-plane (`kube-scheduler`/`kube-controller-manager`/`etcd`)
+  в kubeadm по умолчанию слушают `127.0.0.1`, а ServiceMonitor'ы чарта скрейпят
+  `InternalIP` нод (`10.10.200.11–13`) — без шага 13 в `vmagent` `connection
+  refused`, а в Alertmanager 11 штатных алертов `kube-system` (`TargetDown`,
+  `etcdMembersDown`, `etcdInsufficientMembers`,
+  `KubeSchedulerInstanceUnreachable`, `KubeControllerManagerInstanceUnreachable`).
+  Скрипт `enable-control-plane-metrics.sh` идемпотентен (повторный запуск —
+  «уже применено (изменений нет)», static-поды не перезапускаются) и делает
+  staged-патч (сначала scheduler/controller-manager, затем etcd).
 
 ## Проверка
 
@@ -263,6 +287,28 @@ VM-объектов (`VMRule`/`VMServiceScrape`) не меньше исходн�
 `status: success`; в списке job'ов есть `node-exporter`, `kube-state-metrics`,
 `metrics-server`, `otel-agent`, `otel-gateway`, `apiserver`, `coredns`,
 `kubelet`, `grafana`.
+
+```bash
+# Метрики control-plane: все 9 целей up=1, в Alertmanager нет алертов kube-system
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up%7Bnamespace%3D%22kube-system%22%2Cjob%3D~%22kube-scheduler%7Ckube-controller-manager%7Ckube-etcd%22%7D' \
+  | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.value[1])"' | sort
+curl -sk 'https://alertmanager.homelab.lan/api/v2/alerts?active=true&silenced=false&inhibited=false&muted=false&filter=namespace%3D%22kube-system%22' | jq 'length'
+for n in 11 12 13; do ssh 192.168.88.$n "sudo ss -ltn | grep -E ':(10257|10259|2381)\s'"; done
+curl -sk -o /dev/null -w 'cm=%{http_code}\n' https://192.168.88.11:10257/metrics   # без токена: 403
+curl -sk -o /dev/null -w 'sched=%{http_code}\n' https://192.168.88.11:10259/metrics # без токена: 403
+curl -s -o /dev/null -w 'etcd=%{http_code}\n' http://192.168.88.11:2381/metrics   # 200
+kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' \
+  | rg -A2 'bind-address|listen-metrics-urls'
+```
+
+Ожидаемо (`20.12.2026`): 9 строк `kube-scheduler`/`kube-controller-manager`/`kube-etcd`
+для `10.10.200.11–13` со значением `1`; `0` активных алертов `kube-system` в
+Alertmanager; на всех нодах `*:10257`, `*:10259`, `*:2381`; без bearer-токена
+`kube-controller-manager`/`kube-scheduler` отдают `403` (delegated authn/authz
+сохранена), etcd `/metrics` — `200`; в `kubeadm-config` — `bind-address: 0.0.0.0`
+(`scheduler`, `controllerManager`) и `listen-metrics-urls: http://0.0.0.0:2381`
+(`etcd.local`).
 
 ```bash
 # VMAlert: правила и отправка в Alertmanager
@@ -585,7 +631,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Конвертация CRD | `victoria-metrics-operator-values.yaml` | `operator.enable_converter_ownership: true` — `ServiceMonitor`/`PodMonitor`/`PrometheusRule` → `VMServiceScrape`/`VMPodScrape`/`VMRule` с ownerReferences |
 | Prometheus | `kube-prometheus-stack-values.yaml` | `prometheus.enabled: false` (Prometheus выведен; CRD, правила, дашборды, ServiceMonitor'ы сохранены) |
 | Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов) |
-| Скрейп control-plane | `victoriametrics.yaml` + values чарта | SA/Secret/ClusterRole `victoriametrics-scrape` / `victoriametrics-scrape-token` (kubelet, apiserver, controller-manager, scheduler, etcd, coredns) |
+| Скрейп control-plane | `victoriametrics.yaml` + values чарта | SA/Secret/ClusterRole `victoriametrics-scrape` / `victoriametrics-scrape-token` (kubelet, apiserver, controller-manager, scheduler, etcd, coredns); метрики компонентов слушают `0.0.0.0` (`10257`/`10259`/`2381`) через `kubeadm-config` (`patch-kubeadm-config-metrics.py`) и static-манифесты (`enable-control-plane-metrics.sh`) |
 | Grafana datasource | `kube-prometheus-stack-values.yaml` | `grafana.sidecar.datasources.url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, `defaultDatasourceScrapeInterval: 30s` |
 | Retention логов | `loki-values.yaml` (`loki.limits_config` / `compactor`) | `168h`, compactor `retention_enabled: true`, `delete_request_store: filesystem` |
 | Лимиты Loki | `loki-values.yaml` | `ingestion_rate_mb: 10`, `ingestion_burst_size_mb: 20`, `max_streams_per_user: 5000` |
@@ -607,7 +653,8 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | `helm upgrade victoria-metrics-operator` → `no matches for kind "VMServiceScrape" ... ensure CRDs are installed first` | CRD ставятся из шаблонов того же релиза раньше CR; в values должно быть `crds.plain: true` (CRD из subchart `crds/` применяются Helm до шаблонов) |
 | `kubectl rollout status statefulset/vmstorage-metrics` → `only available for RollingUpdate` | StatefulSet VictoriaMetrics создаётся с `OnDelete`-стратегией; готовность проверять `kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s` |
 | В логах `vmagent`/`vmalert` старта `lookup vminsert-metrics ... no such host` | оператор создаёт `vminsert` последним (после готовности `vmstorage`/`vmselect`); предупреждения временные, исчезают после создания сервиса; если остаются — проверить `kubectl -n monitoring get svc vminsert-metrics` и статус `VMCluster` |
-| В логах `vmalert`/`vmagent` ошибки скрейпа `kube-scheduler`/`kube-controller-manager`/`kube-etcd` `connection refused` | в kubeadm эти компоненты слушают метрики на localhost; ServiceMonitor'ы чарта остаются, ошибки ожидаемы (алерты `TargetDown`/`...InstanceUnreachable` могут быть активны — как и до миграции на VictoriaMetrics) |
+| В логах `vmalert`/`vmagent` ошибки скрейпа `kube-scheduler`/`kube-controller-manager`/`kube-etcd` `connection refused`, алерты `TargetDown`/`...InstanceUnreachable`/`etcd*` в `kube-system` | метрики control-plane слушают `127.0.0.1` (kubeadm-дефолт), а ServiceMonitor'ы скрейпят `InternalIP` `10.10.200.11–13`; проверить `sudo ss -ltn | rg ':(10257|10259|2381)\s'` на нодах — должно быть `0.0.0.0`/`*`; применить `python3 k8s/monitoring/patch-kubeadm-config-metrics.py` и `sudo bash enable-control-plane-metrics.sh` по одной ноде (`nuc1` → `nuc2` → `nuc3`) |
+| После запуска `enable-control-plane-metrics.sh` нода на 2–3 минуты `NotReady`, `kube-apiserver` в `CrashLoopBackOff`, в `kubectl -n kube-system get pods` `etcd`/`kube-scheduler`/`kube-controller-manager` временно `Pending`/`0/1` | рестарт etcd из-за смены манифеста временно лишает локальный `kube-apiserver` etcd на `127.0.0.1:2379`: liveness-проба `500` → kubelet перезапускает apiserver → kubelet не может обновить lease/статусы; кворум etcd 2/3 сохраняется (остальные ноды `Ready`), нода восстанавливается сама за 2–3 минуты (наблюдалось на `nuc2`/`nuc3` 20.12.2026). Скрипт ждёт до 360 с (`etcd healthy`, 3 `started`, порты на `0.0.0.0`); дождаться `Node Ready` перед следующей нодой, не прерывать на середине |
 | Рассинхрон: `/api/v2/alerts` у реплик Alertmanager разный (одна с алертами, вторая пустая; в LAN-UI то N алертов, то 0) | gossip-кластер Alertmanager реплицирует только silences и notification log, не сами алерты; VMAlert должен слать в каждую реплику. Проверить `kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.notifiers[*].url}'` — должны быть оба per-pod URL `...-{0,1}.alertmanager-operated:9093` (не ClusterIP `monitoring-kube-prometheus-alertmanager:9093`); см. «Проверка» |
 | Запрос `vmselect` возвращает `isPartial: true` | одна из `vmstorage` недоступна (нормально при потере ноды); с `replicationFactor: 2` данные сохранены на второй ноде; после возврата ноды `isPartial` пропадает |
 | В логах Alertmanager `message length exceeds Telegram limits` / в чате fallback «Alertmanager notification could not be sent…» | при `parse_mode: HTML` Alertmanager v0.35.1 не усекает длинный текст; должен использоваться ограниченный шаблон `message: '{{ template "telegram.bounded.message" . }}'` и `alertmanager.templateFiles.telegram.tmpl` (до 5 firing + 5 resolved) — проверить сгенерированный конфиг и секрет `alertmanager-monitoring-kube-prometheus-alertmanager-generated` |
@@ -631,6 +678,27 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | `nuc3` под memory pressure / OOM | на `nuc3` только `vmstorage` (limit 768Mi), Tempo (limit 512Mi) и DaemonSet'ы; stateless-компоненты VM/Alertmanager закреплены на `nuc1`/`nuc2`; при давлении — снизить limits Tempo/`vmstorage` |
 
 ## Удаление
+
+### Откат метрик control-plane на `127.0.0.1`
+
+**Проверено 20.12.2026 на `nuc3`** (откат → `127.0.0.1:10257/10259/2381`, etcd
+healthy, затем повторное применение). При откате 11 алертов `kube-system`
+возвращаются (прежнее поведение), кворум etcd 2/3 сохраняется.
+
+```bash
+# На каждой ноде по одной (nuc3 → nuc2 → nuc1): восстановить манифесты из бэкапа
+ssh 192.168.88.13 'sudo bash /tmp/enable-control-plane-metrics.sh --rollback'
+# опционально явный бэкап: ... --rollback /var/backups/control-plane-metrics-<timestamp>
+
+# Вернуть kubeadm-config из бэкапа, напечатанного скриптом
+# (/tmp/kubeadm-config-<timestamp>.yaml — исходная ClusterConfiguration до патча):
+kubectl -n kube-system patch cm kubeadm-config --type merge \
+  -p "$(jq -n --rawfile c /tmp/kubeadm-config-<timestamp>.yaml '{data:{ClusterConfiguration:$c}}')"
+```
+
+Остаются только бэкапы `/var/backups/control-plane-metrics-*` на нодах и
+`/tmp/kubeadm-config-*.yaml` на рабочей машине (можно удалить); ServiceMonitor'ы,
+RBAC, правила алертов и PVC не затрагиваются.
 
 ### Откат Tempo 3.1.2 на 2.9.0 (чарт grafana/tempo 1.24.4)
 
