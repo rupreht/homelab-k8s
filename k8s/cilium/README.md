@@ -135,7 +135,7 @@ LB-IP не проксируется через `cilium-envoy` — проверя
 | Компонент | `priorityClassName` | `resources` (requests / limits) |
 | --- | --- | --- |
 | cilium-agent (`k8s-app=cilium`) | `system-node-critical` | 100m/256Mi · 500m/512Mi |
-| cilium-operator | `system-cluster-critical` | 50m/64Mi · 200m/128Mi |
+| cilium-operator | `system-cluster-critical` | 100m/128Mi · 500m/256Mi |
 | cilium-envoy | `system-node-critical` | 100m/128Mi · 500m/256Mi |
 
 Почему так:
@@ -149,8 +149,14 @@ LB-IP не проксируется через `cilium-envoy` — проверя
 - `priorityClassName` без `requests` не спасает: BestEffort-под вытесняется
   первым даже с высоким приоритетом. `requests` переводят под в Burstable, и пока
   потребление ниже `requests`, он вытесняется в последнюю очередь.
-- `PodDisruptionBudget` здесь не поможет: он защищает только от добровольных
-  вытеснений (`kubectl drain`, autoscaler), а не от node-pressure eviction.
+- `PodDisruptionBudget` не спасает от node-pressure eviction (он защищает только
+  от добровольных вытеснений: `kubectl drain`, autoscaler). Поэтому у
+  `cilium-operator` одновременно 2 реплики (active/standby через leader election,
+  `podAntiAffinity` по `kubernetes.io/hostname` из чарта) и PDB
+  `minAvailable: 1` — отказ одного пода/ноды или drain не оставляет IPAM/BGP/
+  Gateway API без лидера. `resources` подняты с 50m/64Mi · 200m/128Mi до
+  100m/128Mi · 500m/256Mi: наблюдаемое потребление 84Mi было выше прежних
+  requests 64Mi, а cpu limit 200m давал троттлинг на реконсиляции.
 
 Применяется тем же `helm upgrade --install` (см. «Установка»). Проверка:
 
@@ -164,6 +170,26 @@ kubectl -n kube-system get pods -l io.cilium/app=operator \
 
 Ожидаемо: у `cilium-*` `PRIORITY=system-node-critical`, у `cilium-operator-*` —
 `system-cluster-critical`, `QOS=Burstable` (requests/limits заполнены).
+
+Проверка HA оператора (2 реплики на разных нодах, PDB и failover):
+
+```bash
+kubectl -n kube-system get deploy cilium-operator -o jsonpath='{.spec.replicas}{"\n"}'
+# 2
+kubectl -n kube-system get pods -l io.cilium/app=operator -o wide
+# два пода cilium-operator-* Running 1/1 на разных нодах
+kubectl -n kube-system get pdb cilium-operator \
+  -o custom-columns='NAME:.metadata.name,MIN:.spec.minAvailable,ALLOWED:.status.disruptionsAllowed'
+# cilium-operator   1   1
+kubectl -n kube-system get lease cilium-operator-resource-lock \
+  -o jsonpath='{.spec.holderIdentity}{"\n"}'
+# идентификатор лидера (например, nuc1-xxxx); при удалении пода лидера переходит к живому
+```
+
+Ожидаемо при удалении одного пода оператора (`kubectl -n kube-system delete pod
+<один-из-подов-оператора>`): под пересоздаётся, второй остаётся `Running 1/1`,
+lease `cilium-operator-resource-lock` переходит на живой под,
+`cilium status` показывает `Operator: OK`.
 
 > Если фактическое потребление агента выше `memory.requests` — увеличьте
 > `requests` (а не только `limits`): иначе под снова попадёт в группу
