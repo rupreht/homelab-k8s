@@ -1143,8 +1143,10 @@ apply -f k8s/cilium/cilium-gateway-class-config.yaml` (`unchanged`) и `kubectl
 patch gatewayclass cilium …` (`patched (no change)`). Откат проверен: `remove
 /spec/parametersRef` → фильтр `grpc_web` возвращается в `CiliumEnvoyConfig`,
 gRPC-web снова `404`; повторный `patch` → `200` (Envoy применяет конфиг через
-несколько секунд). Запись в спеку — при архивации change
-(`openspec/specs/cluster/gitops-delivery/spec.md`).
+несколько секунд). PR #29 смержен в `main` (squash, `7b38e7b`); change
+заархивирован: спека `openspec/specs/cluster/gitops-delivery/spec.md`
+дополнена требованием «CLI-доступ к Argo CD через LAN-gateway по gRPC-web»,
+запись — `openspec/changes/archive/2026-12-21-argocd-grpc-web-gateway/`.
 
 ## 5. Как проверить самому
 

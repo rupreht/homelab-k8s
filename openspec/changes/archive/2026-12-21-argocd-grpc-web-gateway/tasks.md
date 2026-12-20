@@ -114,6 +114,9 @@
   `fix/argocd-grpc-web-gateway`, коммит `322e706` (7 файлов: change,
   манифест, README, docs), PR #29
   https://github.com/rupreht/homelab-k8s/pull/29.
-- [ ] 4.3 После merge PR — `openspec archive argocd-grpc-web-gateway`
+- [x] 4.3 После merge PR — `openspec archive argocd-grpc-web-gateway`
   (обновить `openspec/specs/cluster/gitops-delivery/spec.md`, перенести
-  change в `archive/`), отдельный commit/PR (трассировка: DoD).
+  change в `archive/`), отдельный commit/PR (трассировка: DoD). **Выполнено**:
+  PR #29 смержен в `main` (squash, `7b38e7b`); спека `cluster/gitops-delivery`
+  дополнена требованием «CLI-доступ к Argo CD через LAN-gateway по gRPC-web»,
+  change перенесён в `openspec/changes/archive/2026-12-21-argocd-grpc-web-gateway/`.
