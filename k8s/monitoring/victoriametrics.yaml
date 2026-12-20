@@ -227,10 +227,25 @@ metadata:
 spec:
   replicaCount: 2
   evaluationInterval: 30s
+  # Hard podAntiAffinity + nodeAffinity (nuc1/nuc2) при дефолтном RollingUpdate
+  # (maxSurge 25% → 1, maxUnavailable 25% → 0) даёт дедлок: новый под ждёт
+  # свободную ноду, а старые не удаляются до Ready нового. maxUnavailable: 1
+  # разрешает сначала удалить один старый под и перевыкатиться без залипания.
+  rollingUpdate:
+    maxUnavailable: 1
   datasource:
     url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus
+  # Каждая реплика Alertmanager получает все алерты: vmalert шлёт в каждый
+  # перечисленный URL (notifiers), а Alertmanager по gossip реплицирует только
+  # silences и notification log, не сами алерты. Поэтому здесь стабильные
+  # per-pod DNS-имена подов StatefulSet через headless-сервис
+  # alertmanager-operated (publishNotReadyAddresses: true), а не ClusterIP
+  # Service monitoring-kube-prometheus-alertmanager:9093 — он балансирует
+  # keep-alive соединения vmalert и «пришпиливает» алерты к одной реплике.
+  # При изменении alertmanagerSpec.replicas список нужно обновить.
   notifiers:
-    - url: http://monitoring-kube-prometheus-alertmanager.monitoring.svc:9093
+    - url: http://alertmanager-monitoring-kube-prometheus-alertmanager-0.alertmanager-operated:9093
+    - url: http://alertmanager-monitoring-kube-prometheus-alertmanager-1.alertmanager-operated:9093
   # Сохранение состояния алертов (ALERTS/ALERTS_FOR_STATE) после рестарта.
   remoteWrite:
     url: http://vminsert-metrics.monitoring.svc:8480/insert/0/prometheus

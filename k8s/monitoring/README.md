@@ -63,7 +63,7 @@ VictoriaMetrics и отказоустойчивость алертов),
         │  vmselect (×2) — Grafana datasource, запросы
         ▼
  VMAlert ruler (×2) ── правила PrometheusRule → VMRule (конвертация оператором)
-        │  notifiers → monitoring-kube-prometheus-alertmanager:9093 (2 реплики)
+        │  notifiers → alertmanager-...-{0,1}.alertmanager-operated:9093 (обе реплики)
         ▼
  Alertmanager (×2) ── Telegram → tg-relay (Cloudflare) → чат дежурного
                    ├─ Watchdog → /heartbeat tg-relay (dead-man switch, Durable Object)
@@ -275,6 +275,26 @@ curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[].name' | sort -u | he
 `kube-prometheus-*`, `kubernetes-*`, `k8s.rules.*`, `node-exporter.rules` и др.);
 в логах VMAlert нет ошибок загрузки правил (предупреждения периода старта
 `lookup vminsert-metrics ... no such host` исчезают после создания `vminsert`).
+
+```bash
+# Синхронность реплик Alertmanager: VMAlert шлёт алерты в обе реплики (не ClusterIP)
+kubectl -n monitoring get pod -l app.kubernetes.io/name=vmalert \
+  -o jsonpath='{.items[0].spec.containers[0].args}' | tr ',' '\n' | rg 'notifier.url'
+# -notifier.url=http://alertmanager-monitoring-kube-prometheus-alertmanager-0.alertmanager-operated:9093,http://...-1.alertmanager-operated:9093
+# (в аргументах два URL; ClusterIP monitoring-kube-prometheus-alertmanager:9093 в notifiers отсутствует)
+kubectl -n monitoring port-forward pod/alertmanager-monitoring-kube-prometheus-alertmanager-0 19093:9093 &
+kubectl -n monitoring port-forward pod/alertmanager-monitoring-kube-prometheus-alertmanager-1 19094:9093 &
+for p in 19093 19094; do
+  curl -s http://127.0.0.1:$p/api/v2/alerts \
+    | jq -r '.[] | [.labels.alertname, (.labels.namespace // "")] | @tsv' | sort > /tmp/am-$p.txt
+done
+diff /tmp/am-19093.txt /tmp/am-19094.txt && echo 'alerts identical'
+```
+
+Ожидаемо (`20.12.2026`): `alerts identical` — обе реплики Alertmanager
+отдают одинаковый набор активных алертов (`/api/v2/alerts`), а уведомления в
+Telegram не дублируются (nflog gossip: `alertmanager_notifications_total` растёт
+только у одной реплики).
 
 ```bash
 # Loki
@@ -537,7 +557,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 |---|---|---|
 | Хранилище метрик | `victoriametrics.yaml` (`VMCluster` `metrics`) | `replicationFactor: 2`, `retentionPeriod: 15d`, `vmstorage` ×3 (PVC 10Gi `topolvm-thin-retain`, anti-affinity), `vminsert`/`vmselect` ×2 (`nuc1`/`nuc2`), `dedup.minScrapeInterval: 30s` |
 | Сбор метрик | `victoriametrics.yaml` (`VMAgent` `scraper`) | 2 реплики, `scrapeInterval: 30s`, селекторы `release: monitoring` во всех namespace, `remoteWrite` → `vminsert-metrics:8480/insert/0/prometheus` |
-| Правила алертов | `victoriametrics.yaml` (`VMAlert` `ruler`) | 2 реплики, `evaluationInterval: 30s`, `datasource` → `vmselect-metrics:8481/select/0/prometheus`, правило-селектор `release: monitoring`, notifier → `monitoring-kube-prometheus-alertmanager:9093` |
+| Правила алертов | `victoriametrics.yaml` (`VMAlert` `ruler`) | 2 реплики, `evaluationInterval: 30s`, `datasource` → `vmselect-metrics:8481/select/0/prometheus`, правило-селектор `release: monitoring`, `rollingUpdate.maxUnavailable: 1` (иначе hard anti-affinity + `maxSurge: 1` дают дедлок выката), notifiers → обе реплики `alertmanager-...-{0,1}.alertmanager-operated:9093` (не ClusterIP: Alertmanager не gossip-ит сами алерты; при смене `replicas` обновить список) |
 | Конвертация CRD | `victoria-metrics-operator-values.yaml` | `operator.enable_converter_ownership: true` — `ServiceMonitor`/`PodMonitor`/`PrometheusRule` → `VMServiceScrape`/`VMPodScrape`/`VMRule` с ownerReferences |
 | Prometheus | `kube-prometheus-stack-values.yaml` | `prometheus.enabled: false` (Prometheus выведен; CRD, правила, дашборды, ServiceMonitor'ы сохранены) |
 | Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов) |
@@ -564,6 +584,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | `kubectl rollout status statefulset/vmstorage-metrics` → `only available for RollingUpdate` | StatefulSet VictoriaMetrics создаётся с `OnDelete`-стратегией; готовность проверять `kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s` |
 | В логах `vmagent`/`vmalert` старта `lookup vminsert-metrics ... no such host` | оператор создаёт `vminsert` последним (после готовности `vmstorage`/`vmselect`); предупреждения временные, исчезают после создания сервиса; если остаются — проверить `kubectl -n monitoring get svc vminsert-metrics` и статус `VMCluster` |
 | В логах `vmalert`/`vmagent` ошибки скрейпа `kube-scheduler`/`kube-controller-manager`/`kube-etcd` `connection refused` | в kubeadm эти компоненты слушают метрики на localhost; ServiceMonitor'ы чарта остаются, ошибки ожидаемы (алерты `TargetDown`/`...InstanceUnreachable` могут быть активны — как и до миграции на VictoriaMetrics) |
+| Рассинхрон: `/api/v2/alerts` у реплик Alertmanager разный (одна с алертами, вторая пустая; в LAN-UI то N алертов, то 0) | gossip-кластер Alertmanager реплицирует только silences и notification log, не сами алерты; VMAlert должен слать в каждую реплику. Проверить `kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.notifiers[*].url}'` — должны быть оба per-pod URL `...-{0,1}.alertmanager-operated:9093` (не ClusterIP `monitoring-kube-prometheus-alertmanager:9093`); см. «Проверка» |
 | Запрос `vmselect` возвращает `isPartial: true` | одна из `vmstorage` недоступна (нормально при потере ноды); с `replicationFactor: 2` данные сохранены на второй ноде; после возврата ноды `isPartial` пропадает |
 | В логах Alertmanager `message length exceeds Telegram limits` / в чате fallback «Alertmanager notification could not be sent…» | при `parse_mode: HTML` Alertmanager v0.35.1 не усекает длинный текст; должен использоваться ограниченный шаблон `message: '{{ template "telegram.bounded.message" . }}'` и `alertmanager.templateFiles.telegram.tmpl` (до 5 firing + 5 resolved) — проверить сгенерированный конфиг и секрет `alertmanager-monitoring-kube-prometheus-alertmanager-generated` |
 | Упал скрейп `apiserver`/`kubelet` (`up=0`, 401/403) | ServiceMonitor'ы чарта ссылаются на Secret `victoriametrics-scrape-token`; проверить SA/Secret/ClusterRole `victoriametrics-scrape` в `victoriametrics.yaml` (`kubectl -n monitoring get secret victoriametrics-scrape-token`) и значения `authorization.credentials.name` в values чарта |

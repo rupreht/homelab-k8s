@@ -5,7 +5,9 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **20.12.2026** (LAN-вход Alertmanager
+Дата последней проверки: **20.12.2026** (рассинхрон реплик Alertmanager —
+VMAlert отправляет алерты в обе реплики по per-pod DNS-именам; новых пинов
+нет; ранее 20.12.2026 — LAN-вход Alertmanager
 `https://alertmanager.homelab.lan` на общем LB-IP `.212` с Grafana, единый
 Gateway `monitoring-gateway` — новых пинов нет; ранее
 19.12.2026 — патч-апгрейд Kubernetes на нодах
@@ -664,6 +666,46 @@ Secret'ы `monitoring/grafana-tls`, `monitoring/alertmanager-tls`.
 Доставка алертов не менялась: тестовый `ObservabilitySmokeTestAlert` виден в
 `https://alertmanager.homelab.lan/api/v2/alerts`, `alertmanager_notifications_total
 {integration="telegram"}` растёт, `failed_total` отсутствует.
+
+### 2026-12-20 — Синхронность алертов между репликами Alertmanager (`alertmanager-ha-alerts-sync`)
+
+Новых пинов нет: используются закреплённые vmalert v1.158.0 и Alertmanager
+v0.35.1. Исправлен рассинхрон реплик Alertmanager: `VMAlert ruler` шёл в
+ClusterIP Service `monitoring-kube-prometheus-alertmanager:9093`, и обе
+реплики vmalert по keep-alive «прилипли» к pod-0 (pod-0 — 12 активных алертов,
+pod-1 — 0). Alertmanager по gossip реплицирует только silences и notification
+log, не сами алерты, поэтому `spec.notifiers` теперь перечисляет обе реплики по
+стабильным per-pod DNS-именам `<под>.alertmanager-operated:9093` (headless
+сервис с `publishNotReadyAddresses: true`). Попутно в `VMAlert` добавлено
+`rollingUpdate.maxUnavailable: 1`: при hard anti-affinity (nuc1/nuc2) и
+дефолтном `maxSurge: 1` / `maxUnavailable: 0` перевыкат vmalert залипал в
+Pending без свободной ноды.
+
+Проверено 20.12.2026:
+
+```bash
+kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.notifiers[*].url}'
+# http://alertmanager-monitoring-kube-prometheus-alertmanager-0.alertmanager-operated:9093
+# http://alertmanager-monitoring-kube-prometheus-alertmanager-1.alertmanager-operated:9093
+kubectl -n monitoring get pod -l app.kubernetes.io/name=vmalert -o wide
+# vmalert-ruler-7cf569cd4b-* ×2 — Running 2/2 на nuc1 и nuc2
+# args: -notifier.url=http://...-0.alertmanager-operated:9093,http://...-1.alertmanager-operated:9093
+for p in 19093 19094; do   # port-forward pod/...-0 и pod/...-1 на 19093/19094
+  curl -s http://127.0.0.1:$p/api/v2/alerts | jq -r '.[] | [.labels.alertname, (.labels.namespace // "")] | @tsv' | sort > /tmp/am-$p.txt
+done
+diff /tmp/am-19093.txt /tmp/am-19094.txt && echo identical
+# identical (14 алертов на каждой реплике; до фикса: pod-0 — 12, pod-1 — 0)
+# alertmanager_alerts_received_total{status="firing"} растёт у обеих реплик
+```
+
+Тестовое правило `ObservabilitySmokeTestAlert` (`expr: vector(1)`, удалено
+после проверки): алерт виден в `/api/v2/alerts` обеих реплик, в Telegram
+пришло одно сообщение — `alertmanager_notifications_total{integration="telegram"}`
+у pod-0 61 → 62, у pod-1 — 0 (nflog gossip), `failed_total` всех reason'ов 0.
+Идемпотентность: повторный `kubectl apply -f k8s/monitoring/victoriametrics.yaml`
+— `unchanged` (кроме первого apply — `vmalert ruler configured`). Откат:
+вернуть в `spec.notifiers` один ClusterIP URL
+`http://monitoring-kube-prometheus-alertmanager.monitoring.svc:9093`.
 
 ## 5. Как проверить самому
 
