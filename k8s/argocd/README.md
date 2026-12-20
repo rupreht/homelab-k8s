@@ -210,16 +210,23 @@ HTTPS отвечает `200`/`302`, HTTP — `301` на HTTPS, сертифик�
 
 ### Проверка drift-детекта (ручное изменение)
 
+Менять надо **существующее** поле манифеста (или удалить объект): добавление в
+живой объект лишних полей, которых нет в git (лишние метки/аннотации,
+`minReadySeconds`), Argo CD расхождением не считает (predicted-live: live +
+desired) — такие поля не дают `OutOfSync` и не удаляются sync'ом.
+
 ```bash
-kubectl -n registry label deploy registry drift-check=true --overwrite
-# подождать ≤5 мин (timeout.reconciliation 120s)
+kubectl -n registry label deploy registry app.kubernetes.io/part-of=homelab-drift --overwrite
+# подождать ≤5 мин (timeout.reconciliation 120s) или argocd app get registry --refresh
 argocd app get registry        # Sync Status: OutOfSync
 argocd app sync registry       # Sync Status: Synced
-kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.drift-check}'   # пусто
+kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}'   # homelab
 ```
 
-Автосинхронизации нет: метка `drift-check=true` сама не исчезнет (см. «Полезные
-параметры» — `syncPolicy` не задан).
+Автосинхронизации нет: метка `homelab-drift` сама не исчезнет (см. «Полезные
+параметры» — `syncPolicy` не задан). Удаление объекта (например,
+`kubectl -n monitoring delete servicemonitor victoriametrics-vmagent`) даёт
+`OutOfSync` (`Missing`) и восстанавливается `argocd app sync victoriametrics`.
 
 ## Как добавить приложение
 
@@ -265,7 +272,9 @@ kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.drift-che
 | OIDC-кнопка не ведёт на Keycloak / `oidc: invalid client secret` | секрет клиента в `argocd-secret` не совпадает с Keycloak (Clients → argocd → Credentials) → поправить `oidc.keycloak.clientSecret` и `kubectl -n argocd rollout restart deploy/argocd-server`; проверить `oidc.config` в `argocd-cm` |
 | `x509: certificate signed by unknown authority` при OIDC | в `oidc.config.rootCA` устаревший/неверный CA: перенести `k8s/keycloak/tls/homelab-ca.crt` в `values.yaml` (`oidc.config.rootCA`) и обновить релиз |
 | Вход по Keycloak прошёл, но «нет приложений» | пользователь не в группе `k8s-admins` (claim `groups`) или `argocd-rbac-cm` без строки `g, k8s-admins, role:admin`; проверить группы в Keycloak |
-| Application `OutOfSync` сразу после sync | операторы дописывают поля в CR (`VMCluster`/`VMAgent`/`VMAlert`, CNPG `Cluster`) — шумные поля закрываются `spec.ignoreDifferences` в `apps/<app>/application.yaml`; до этого — `argocd app diff <app>` показывает конкретные пути |
+| Application `OutOfSync` сразу после sync | операторы дописывают поля в CR (`VMCluster`/`VMAgent`/`VMAlert`, CNPG `Cluster`) — шумные поля закрываются `spec.ignoreDifferences` в `apps/<app>/application.yaml`; до этого — `argocd app diff <app>` показывает конкретные пути. Факт 21.12.2026: после sync шумных диффов нет, `ignoreDifferences` не понадобились |
+| Лишняя метка/аннотация в живом объекте не даёт `OutOfSync` | штатное поведение Argo CD: сравнение идёт по полям манифеста (predicted-live); лишние поля live не считаются расхождением и не удаляются sync'ом — убрать вручную или добавить в манифест |
+| Sync падает: `namespace kube-system is not permitted in project 'homelab'` | `AppProject homelab` → `spec.destinations` не содержит namespace объекта (например, `ReferenceGrant` для `hubble-ui` живёт в `kube-system`); добавить namespace в `apps/homelab-project.yaml` и `kubectl apply -f apps/homelab-project.yaml` |
 | Под `argocd-*` в `Pending` | `nodeSelector` жёстко на `nuc2`, а на ноде не хватает ресурсов/она NotReady (`kubectl -n argocd describe pod ...`); при уходе `nuc2` Argo CD недоступен до её возврата — это осознанный компромисс (control plane, не data plane): можно снять `global.nodeSelector` в `values.yaml` и выполнить `helm upgrade --install` |
 | `ImagePullBackOff` | образы не залиты в `192.168.88.210:5000` (см. шаг 4 «Установки», дайджесты — `values.yaml`) или registry недоступен |
 | 503/404 на `https://argocd.homelab.lan` | Gateway не запрограммирован (`kubectl -n argocd get gateway argocd-gateway -o yaml` → `status.listeners`), Secret `argocd-tls` отсутствует/неверное имя, или A-запись DNS не на `.213` |

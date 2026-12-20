@@ -135,13 +135,18 @@ Argo CD SHALL переводить Application в `OutOfSync`, если живо
 
 #### Scenario: Ручное изменение ресурса приводит к OutOfSync
 
-- **WHEN** вручную меняют управляемый ресурс (например,
-  `kubectl -n registry label deploy registry drift-check=true --overwrite`) и
-  ждут не более 5 минут
-- **THEN** `argocd app get <app>` (или
+Изменение существующего поля управляемого объекта (или удаление объекта)
+приводит к `OutOfSync`; добавление в живой объект лишних полей, которых нет в
+манифесте (лишние метки/аннотации), Argo CD расхождением не считает
+(normalize predicted-live) — это проверяется отдельно.
+
+- **WHEN** вручную меняют существующее поле управляемого ресурса, например
+  `kubectl -n registry label deploy registry app.kubernetes.io/part-of=homelab-drift --overwrite`,
+  и ждут не более 5 минут (или делают refresh приложения)
+- **THEN** `argocd app get registry` (или
   `kubectl -n argocd get applications.argoproj.io -o custom-columns='NAME:.metadata.name,SYNC:.status.sync.status'`)
-  показывает `OutOfSync` для приложения этого компонента, а после
-  `argocd app sync <app>` метка исчезает и статус возвращается в `Synced`
+  показывает `OutOfSync`, а после `argocd app sync registry` метка снова
+  `homelab` и статус возвращается в `Synced`
 
 #### Scenario: Политика синхронизации не автоматическая
 

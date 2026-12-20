@@ -191,17 +191,34 @@
   «Дифф-шум OutOfSync от операторов»).
   Проверка: `argocd app get <app> -o json | jq -r '.status.sync.status'` →
   `Synced` после повторного `argocd app get --refresh` (ожидание ≥3 мин).
+  **Факт 21.12.2026**: после синхронизации всех 5 Applications повторный
+  `argocd app get <app> --refresh` через ≥3 мин — у всех `Synced`, шумных
+  диффов от операторов нет; `ignoreDifferences` не понадобились. До синхронизации
+  обнаружен дрейф «живой кластер ≠ git» (Keycloak `--hostname-strict=false`,
+  HTTPRoute `Forwarded`) — приведён в git (design D11) до sync, чтобы не
+  откатить рабочую настройку публичного входа.
 
 ## 6. Drift-детект и политика синхронизации
 
 - [ ] 6.1 Проверить обнаружение расхождения (трассировка: спека «Ручное
   изменение ресурса приводит к OutOfSync»).
-  Проверка: `kubectl -n registry label deploy registry drift-check=true --overwrite`
+  Проверка: `kubectl -n registry label deploy registry app.kubernetes.io/part-of=homelab-drift --overwrite`
   → через ≤5 мин `argocd app get registry` → `Sync Status: OutOfSync`;
-  `argocd app sync registry` → `Synced`, `kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.drift-check}'`
-  → пусто.
+  `argocd app sync registry` → `Synced`,
+  `kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}'`
+  → `homelab`.
+  **Факт 21.12.2026**: метка `app.kubernetes.io/part-of=homelab-drift` →
+  `Status: OutOfSync` (после `argocd.argoproj.io/refresh=normal`), `argocd app
+  sync registry` → `Phase: Succeeded`, метка вернулась к `homelab`, `Synced`.
+  Побочно установлено: добавление в живой объект **лишних** полей (метка
+  `drift-check=true`, аннотация, `spec.minReadySeconds`) Argo CD расхождением не
+  считает (predicted-live) — они не дают `OutOfSync` и не удаляются sync'ом
+  (design D11); удаление ресурса (`servicemonitor victoriametrics-vmagent`) —
+  даёт `OutOfSync: Missing` и восстанавливается sync'ом. Лишние поля после
+  проверки убраны вручную.
 - [ ] 6.2 Проверить, что автосинхронизации нет: ручное изменение не
-  исправляется само (та же метка `drift-check=true` держится ≥10 минут)
+  исправляется само (разноска `app.kubernetes.io/part-of=homelab-drift` держится
+  ≥10 минут без sync)
   (трассировка: спека «Политика синхронизации не автоматическая»).
   Проверка:
   `kubectl -n argocd get applications.argoproj.io -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.syncPolicy.automated}{"\n"}{end}'`

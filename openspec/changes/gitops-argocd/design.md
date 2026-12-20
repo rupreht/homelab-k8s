@@ -301,8 +301,13 @@ stringData:
 
 - `sourceRepos: ["https://github.com/rupreht/homelab-k8s.git"]`;
 - `destinations`: перечень namespace, куда разрешён деплой — `monitoring`,
-  `keycloak`, `registry`, `public-gateway`, `argocd` (для будущих приложений
-  namespace добавляется правкой AppProject — «второй ключ»);
+  `keycloak`, `registry`, `public-gateway`, `argocd`, **`kube-system`** (только
+  ради `ReferenceGrant hubble-ui-monitoring`: Gateway API требует его в
+  namespace backend-Service'а `hubble-ui`; других манифестов Argo CD в
+  `kube-system` не несёт — проверено синхронизацией: без `kube-system` Argo CD
+  отклоняет sync `monitoring-gateway` с «namespace kube-system is not permitted
+  in project 'homelab'»); для будущих приложений namespace добавляется правкой
+  AppProject — «второй ключ»;
   `server: https://kubernetes.default.svc`;
 - `clusterResourceWhitelist`: только то, что реально создают пилотные
   манифесты (иначе Argo CD откажет синхронизации):
@@ -400,6 +405,32 @@ bootstrap-слой.
   локальный `admin` (break-glass, пароль вне git).
 - `.213` не анонсируется BGP (нода с Gateway недоступна) → UI/CLI недоступны,
   кластер работает; CLI-путь через `kubectl port-forward` сохраняется.
+
+### D11. Дрейф живого кластера, обнаруженный при переходе (факты 21.12.2026)
+
+Первое сравнение Argo CD (`argocd app diff` до синхронизации) выявило два
+расхождения «живой объект ≠ git», не задокументированных в репозитории
+(правки внесены в кластер вручную 16–17.12.2026):
+
+1. `k8s/keycloak/deployment.yaml`: живой Deployment (revision 2) запущен с
+   `--hostname-strict=false` вместо `--hostname=https://sso.homelab.lan` —
+   Keycloak строит issuer/redirect по `Forwarded`/`Host`, что нужно для двух
+   входов (LAN `sso.homelab.lan` и публичный `sso.homelab.rupreht.ru`);
+2. `k8s/public-gateway/httproute-keycloak.yaml`: в HTTPRoute добавлен фильтр
+   `RequestHeaderModifier` (`Forwarded: host=sso.homelab.rupreht.ru;proto=https`),
+   парный к п.1.
+
+Решение: привести git к живому состоянию (backfill дрейфа, коммит в ветке
+change'а) — иначе первая же синхронизация откатила бы рабочую настройку
+публичного входа. Комментарии в обоих файлах объясняют «почему»; это и есть
+первый практический эффект drift-детекта Argo CD.
+
+Наблюдение о механике сравнения Argo CD v3.6.6: расхождением считаются
+изменённые/удалённые поля из манифеста (например, метка
+`app.kubernetes.io/part-of`), а **лишние** поля, добавленные в живой объект и
+отсутствующие в манифесте (лишние метки/аннотации, `minReadySeconds`), —
+нет (`predicted live = live + desired`): они не дают `OutOfSync` и не удаляются
+синхронизацией. Поэтому drift-проверка в спеке/README меняет существующее поле.
 
 ## Риски / Trade-offs
 

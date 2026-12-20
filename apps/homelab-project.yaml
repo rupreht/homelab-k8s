@@ -44,6 +44,12 @@ spec:
       namespace: public-gateway
     - server: https://kubernetes.default.svc
       namespace: argocd
+    # kube-system — только ради ReferenceGrant hubble-ui-monitoring (нужен
+    # Gateway API, потому что backend Service hubble-ui живёт в kube-system:
+    # k8s/monitoring/hubble-ui-route.yaml). Других манифестов в kube-system у
+    # Applications нет — расширение списка без review не допускается.
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
