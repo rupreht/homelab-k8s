@@ -106,6 +106,12 @@ sudo ctr run --rm --net-host ghcr.io/kube-vip/kube-vip:v1.3.2 vip \
 Проверьте в выводе: `vip_interface` — ваше имя интерфейса, `address` —
 `192.168.88.2`, `svc_enable` **отсутствует** (LB — у Cilium).
 
+> **Важно:** официальный генератор kube-vip v1.3.2 печатает `resources: {}` и не
+> выводит `priorityClassName`. После перегенерации вручную верните блок
+> `resources` (`requests: cpu: 20m, memory: 64Mi`; `limits: cpu: 200m,
+> memory: 128Mi`) и `priorityClassName: system-node-critical` в `spec` — иначе
+> под снова станет `BestEffort` с приоритетом `0` (см. «Полезные параметры»).
+
 ### 2. Положить манифест на первую control-plane ноду (`nuc1`)
 
 ```bash
@@ -222,11 +228,19 @@ kubectl cluster-info
 
 # 5. На MikroTik ARP-запись VIP указывает на MAC лидера:
 #    /ip/arp/print where address=192.168.88.2
+
+# 6. Ресурсы, QoS и приоритет static-подов kube-vip
+kubectl -n kube-system get pods \
+  -o custom-columns='NAME:.metadata.name,REQ:.spec.containers[0].resources.requests,LIM:.spec.containers[0].resources.limits,QOS:.status.qosClass,PRIO:.spec.priorityClassName,PRIORITY:.spec.priority' \
+  | grep '^kube-vip-'
 ```
 
 Ожидаемо: `192.168.88.2/32` есть **ровно на одной** ноде, `holderIdentity`
 совпадает с её hostname, все kube-vip-поды в `Running`, `livez` → `ok`,
-на MikroTik MAC в ARP-записи VIP = MAC интерфейса лидера.
+на MikroTik MAC в ARP-записи VIP = MAC интерфейса лидера; у каждого
+`kube-vip-nuc*`: `REQ` = `map[cpu:20m memory:64Mi]`, `LIM` =
+`map[cpu:200m memory:128Mi]`, `QOS` = `Burstable`, `PRIO` =
+`system-node-critical`, `PRIORITY` = `2000001000`.
 
 ### Сверка `vip_interface` с реальным интерфейсом
 
@@ -391,6 +405,8 @@ users:
 | `vip_leasename` | `plndr-cp-lock` | имя Lease в `kube-system` |
 | `vip_leaseduration` / `vip_renewdeadline` / `vip_retryperiod` | `15` / `10` / `2` | тайминги аренды (сек): скорость failover и чувствительность к сетевым сбоям |
 | `prometheus_server` | `:2112` | метрики kube-vip |
+| `resources.requests` / `resources.limits` | `cpu: 20m, memory: 64Mi` / `cpu: 200m, memory: 128Mi` | QoS `Burstable` (не `BestEffort`): при давлении на ноду kube-vip с VIP не вытесняется первым; наблюдаемое потребление 1–5m CPU / 17–40Mi |
+| `priorityClassName` | `system-node-critical` | приоритет `2000001000` — как у остальных control-plane static-подов (etcd, kube-apiserver, kube-controller-manager, kube-scheduler); PriorityClass встроен в Kubernetes |
 | `svc_enable` | **отсутствует** | Service LB — у Cilium; не включать, пока LB IPAM/BGP активны |
 | `kubernetes_addr` | (не задан) | адрес локального API; по умолчанию kube-vip использует `kubernetes:6443` → `127.0.0.1` (hostAliases) |
 
@@ -413,6 +429,29 @@ curl -k https://192.168.88.2:6443/livez
 При переходе на другой минор манифест перегенерируют (шаг 1 «Установка») — набор
 env-переменных мог измениться. После обновления сверьте `rbac.yaml` с
 `https://kube-vip.io/manifests/rbac.yaml`, если в release notes есть изменения прав.
+
+### Раскатка изменений манифеста на существующие ноды
+
+Файл в `/etc/kubernetes/manifests/` — копия, сделанная `nuc-kube-vip` из шаблона
+`/opt/offline/kube-vip/kube-vip.yaml` (с подставленным `vip_interface`). Чтобы
+обновить общие поля манифеста (например, `resources`/`priorityClassName`), на
+каждой ноде обновите шаблон и перегенерируйте под, **standby первыми, лидер
+последним** (лидера узнайте по `holderIdentity`):
+
+```bash
+kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentity}{"\n"}'
+
+scp kube-vip.yaml 192.168.88.12:/tmp/kube-vip.yaml
+ssh 192.168.88.12 \
+  'sudo cp -a /etc/kubernetes/manifests/kube-vip.yaml /root/kube-vip.yaml.bak && \
+   sudo install -m 0644 /tmp/kube-vip.yaml /opt/offline/kube-vip/kube-vip.yaml && \
+   sudo nuc-kube-vip'
+```
+
+`nuc-kube-vip` сам определит `vip_interface` по default route и перезапишет
+манифест; kubelet перезапустит под. На лидере при рестарте пода VIP штатно
+переезжает на другую ноду (10–20 с), проверить: `curl -k
+https://192.168.88.2:6443/livez` → `ok`.
 
 ## Диагностика
 
