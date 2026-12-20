@@ -1,0 +1,215 @@
+# LAN-вход мониторинга: единый Cilium Gateway monitoring-gateway + HTTPRoute
+# (openspec/changes/alertmanager-lan-gateway, design.md D1–D3).
+#
+# Назначение: доступ к Grafana и Alertmanager из LAN на ОДНОМ LB-IP
+# 192.168.88.212 (пул 192.168.88.200–240) с маршрутизацией по hostname/SNI:
+#   * https://grafana.homelab.lan      → Service grafana:80 (TLS grafana-tls);
+#   * https://alertmanager.homelab.lan → Service
+#     monitoring-kube-prometheus-alertmanager:9093 (TLS alertmanager-tls).
+# Оба сертификата — от лабораторного CA homelab-ca (Secret'ы создаются
+# оператором вручную, ключи вне git); HTTP :80 → HTTPS 301. В WAN не
+# публикуется: dst-nat на MikroTik для .212 не настраивается
+# (mikrotik/dns-static-grafana.rsc, mikrotik/dns-static-alertmanager.rsc —
+# только A-записи в LAN DNS). UI Alertmanager без своей аутентификации, поэтому
+# вход ограничен LAN (как Grafana).
+#
+# Заменяет прежние grafana-gateway.yaml и alertmanager-gateway.yaml: отдельные
+# LB-IP (.213) не выделяются, Gateway один.
+#
+# Предусловия:
+#   1) namespace monitoring и релизы kube-prometheus-stack (Service grafana:80,
+#      Service monitoring-kube-prometheus-alertmanager:9093) — первые шаги
+#      «Установки» в README;
+#   2) Secret'ы monitoring/grafana-tls (grafana.homelab.lan) и
+#      monitoring/alertmanager-tls (alertmanager.homelab.lan) от homelab-ca —
+#      см. README, «Установка»;
+#   3) DNS: A-записи grafana.homelab.lan и alertmanager.homelab.lan →
+#      192.168.88.212 на MikroTik.
+#
+# Применение (порядок важен: старые Gateway должны освободить .212):
+#   kubectl delete -f k8s/monitoring/grafana-gateway.yaml \
+#                  -f k8s/monitoring/alertmanager-gateway.yaml --ignore-not-found
+#   kubectl apply -f k8s/monitoring/monitoring-gateway.yaml
+#
+# Почему так (design.md D1):
+#   * один LB-IP на оба hostname: Cilium LB IPAM не выдаёт адрес двум сервисам,
+#     а Gateway API разрешает несколько listener'ов на одном порту с разными
+#     hostname; Envoy выбирает сертификат по SNI, маршрут — по Host;
+#   * lbipam.cilium.io/ips на Gateway — закреплён LB-IP .212; метка
+#     bgp: advertise переносится Cilium на сервис Gateway и анонсирует /32 в
+#     MikroTik;
+#   * TLS терминируется на Gateway, до backend'ов идёт plaintext внутри кластера;
+#   * HTTP listener'ы + HTTPRoute с RequestRedirect 301 — как было у grafana.
+#
+# Проверка (после применения, из LAN):
+#   kubectl -n monitoring get gateway monitoring-gateway \
+#     -o jsonpath='{.status.addresses[0].value}'   # -> 192.168.88.212
+#   curl -sk -o /dev/null -w '%{http_code}\n' --resolve grafana.homelab.lan:443:192.168.88.212 https://grafana.homelab.lan/login        # 200
+#   curl -sk -o /dev/null -w '%{http_code}\n' --resolve alertmanager.homelab.lan:443:192.168.88.212 https://alertmanager.homelab.lan/   # 200
+#   echo | openssl s_client -connect 192.168.88.212:443 -servername alertmanager.homelab.lan 2>/dev/null \
+#     | openssl x509 -noout -subject -issuer   # CN=alertmanager.homelab.lan, issuer CN=homelab-ca
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: monitoring-gateway
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  gatewayClassName: cilium
+  infrastructure:
+    annotations:
+      lbipam.cilium.io/ips: "192.168.88.212"
+    labels:
+      bgp: advertise
+  listeners:
+    - name: http-grafana
+      protocol: HTTP
+      port: 80
+      hostname: grafana.homelab.lan
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: http-alertmanager
+      protocol: HTTP
+      port: 80
+      hostname: alertmanager.homelab.lan
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-grafana
+      protocol: HTTPS
+      port: 443
+      hostname: grafana.homelab.lan
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: grafana-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-alertmanager
+      protocol: HTTPS
+      port: 443
+      hostname: alertmanager.homelab.lan
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: alertmanager-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+# Редирект HTTP :80 → HTTPS :443 (301) для grafana.homelab.lan.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana-http-redirect
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: monitoring-gateway
+      sectionName: http-grafana
+  hostnames:
+    - grafana.homelab.lan
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+      matches:
+        - path:
+            type: PathPrefix
+            value: /
+---
+# Редирект HTTP :80 → HTTPS :443 (301) для alertmanager.homelab.lan.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: alertmanager-http-redirect
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: monitoring-gateway
+      sectionName: http-alertmanager
+  hostnames:
+    - alertmanager.homelab.lan
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+      matches:
+        - path:
+            type: PathPrefix
+            value: /
+---
+# HTTPS-маршрут: grafana.homelab.lan → Service grafana:80.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: monitoring-gateway
+      sectionName: https-grafana
+  hostnames:
+    - grafana.homelab.lan
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: grafana
+          port: 80
+          weight: 1
+---
+# HTTPS-маршрут: alertmanager.homelab.lan → Service monitoring-kube-prometheus-alertmanager:9093.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: monitoring-gateway
+      sectionName: https-alertmanager
+  hostnames:
+    - alertmanager.homelab.lan
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: monitoring-kube-prometheus-alertmanager
+          port: 9093
+          weight: 1
