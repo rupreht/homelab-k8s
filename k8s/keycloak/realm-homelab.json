@@ -188,6 +188,7 @@
     {
       "clientId": "argocd",
       "name": "Argo CD",
+      "baseUrl": "https://argocd.homelab.lan/",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
