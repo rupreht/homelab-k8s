@@ -5,7 +5,9 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **20.12.2026** (ссылка «Source» алертов в Alertmanager
+Дата последней проверки: **20.12.2026** (kube-vip static pod — ресурсы
+`requests 20m/64Mi`, `limits 200m/128Mi` и `priorityClassName:
+system-node-critical` — новых пинов нет; ранее 20.12.2026 — ссылка «Source» алертов в Alertmanager
 ведёт в Grafana Explore — VMAlert `extraArgs` `external.url`/
 `external.alert.source`; новых пинов нет; ранее 20.12.2026 — рассинхрон
 реплик Alertmanager — VMAlert отправляет алерты в обе реплики по per-pod
@@ -804,6 +806,43 @@ authn/authz сохранены), etcd `/metrics` — `200` (HTTP без ауте
 нодах → «уже применено (изменений нет)», static-поды не перезапускаются. Откат
 проверен на `nuc3`: `--rollback` вернул `127.0.0.1:10257/10259/2381` и etcd
 healthy, затем повторное применение — снова `0.0.0.0` и `up=1`.
+
+### 2026-12-20 — Ресурсы и приоритет kube-vip static pod (`kube-vip-priority-resources`)
+
+Новых пинов версий/образов/чартов нет (kube-vip v1.3.2, образ не меняется).
+
+Проблема: static-поды `kube-vip-nuc1/2/3` в `k8s/kube-vip/kube-vip.yaml` имели
+`resources: {}` (QoS `BestEffort`) и не задавали `priorityClassName`
+(`spec.priority: 0`), в отличие от остальных control-plane static-подов
+(`etcd-*`, `kube-apiserver-*`, `kube-controller-manager-*`, `kube-scheduler-*` —
+`system-node-critical`, `2000001000`): при давлении на ноду kube-vip вытеснялся
+первым, оставляя кластер без VIP `192.168.88.2:6443`.
+
+Изменено: в `k8s/kube-vip/kube-vip.yaml` добавлены `resources.requests`
+(`cpu: 20m`, `memory: 64Mi`) и `resources.limits` (`cpu: 200m`, `memory: 128Mi`),
+`priorityClassName: system-node-critical`. Раскатка на ноды: обновлён шаблон
+`/opt/offline/kube-vip/kube-vip.yaml` и перегенерирован манифест через
+`sudo nuc-kube-vip` — standby (`nuc2`, `nuc3`), затем лидер (`nuc1`, VIP
+штатно переехал на `nuc2`); бэкапы прежних манифестов —
+`/root/kube-vip.yaml.bak-20261220`. Генератор v1.3.2 эти поля не выводит —
+после перегенерации их нужно возвращать вручную (зафиксировано в README).
+
+Проверено 20.12.2026:
+
+```bash
+kubectl -n kube-system get pods -o custom-columns='NAME:.metadata.name,REQ:.spec.containers[0].resources.requests,LIM:.spec.containers[0].resources.limits,QOS:.status.qosClass,PRIO:.spec.priorityClassName,PRIORITY:.spec.priority' | grep '^kube-vip-'
+# kube-vip-nuc1  map[cpu:20m memory:64Mi]  map[cpu:200m memory:128Mi]  Burstable  system-node-critical  2000001000
+# kube-vip-nuc2  map[cpu:20m memory:64Mi]  map[cpu:200m memory:128Mi]  Burstable  system-node-critical  2000001000
+# kube-vip-nuc3  map[cpu:20m memory:64Mi]  map[cpu:200m memory:128Mi]  Burstable  system-node-critical  2000001000
+curl -k https://192.168.88.2:6443/livez   # ok
+kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentity}{"\n"}'   # nuc2
+```
+
+Идемпотентность: повторный `sudo nuc-kube-vip` на `nuc2` → sha256
+`/etc/kubernetes/manifests/kube-vip.yaml` до/после совпадает. Откат: вернуть
+предыдущий блок `resources`/убрать `priorityClassName` и раскатать тем же
+порядком (standby → лидер) либо восстановить `/root/kube-vip.yaml.bak-20261220`;
+остаточных объектов нет.
 
 ## 5. Как проверить самому
 

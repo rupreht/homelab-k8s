@@ -77,7 +77,18 @@ spec:
     image: ghcr.io/kube-vip/kube-vip:v1.3.2
     imagePullPolicy: IfNotPresent
     name: kube-vip
-    resources: {}
+    # Гарантии ресурсов: QoS Burstable, а не BestEffort — при давлении на ноду
+    # kube-vip (держит VIP API-сервера) не вытесняется первым. Фактическое
+    # потребление 1–5m CPU / 17–40Mi, лимиты с запасом на старт/failover.
+    # Внимание: генератор `kube-vip manifest pod` v1.3.2 печатает resources: {}
+    # — после перегенерации блок нужно вернуть вручную (см. README).
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
     securityContext:
       capabilities:
         add:
@@ -93,6 +104,9 @@ spec:
     - kubernetes
     ip: 127.0.0.1
   hostNetwork: true
+  # Приоритет как у остальных control-plane static-подов (etcd, kube-apiserver,
+  # kube-controller-manager, kube-scheduler); PriorityClass встроен в Kubernetes.
+  priorityClassName: system-node-critical
   volumes:
   - hostPath:
       path: /etc/kubernetes/admin.conf
