@@ -10,6 +10,7 @@
 | `bgp-peer-config.yaml` | `CiliumBGPPeerConfig` — таймеры, graceful restart, families |
 | `bgp-advertisement.yaml` | `CiliumBGPAdvertisement` — анонс LB-IP сервисов |
 | `l2-announcement-policy.yaml` | `CiliumL2AnnouncementPolicy` — ARP-ответы на LB-IP для клиентов в той же L2-сети (`wl*`) |
+| `bgp-node-config-overrides.yaml` | `CiliumBGPNodeConfigOverride` для `nuc1`–`nuc3`: `routerID` и `localAddress` пира `mikrotik` = LAN-адреса `192.168.88.11–13` (BGP остаётся на Wi-Fi при приватных InternalIP `10.10.200.11–13`) |
 
 ## Установка
 
@@ -45,11 +46,20 @@ kubectl apply -f lb-ipam-pool.yaml
 kubectl apply -f bgp-cluster-config.yaml
 kubectl apply -f bgp-peer-config.yaml
 kubectl apply -f bgp-advertisement.yaml
+kubectl apply -f bgp-node-config-overrides.yaml
 
 kubectl -n kube-system rollout restart ds/cilium
 ```
 
 Затем поднять BGP на стороне MikroTik (`../mikrotik/bgp.rsc`).
+
+`bgp-node-config-overrides.yaml` обязателен, если внутренние адреса нод
+(Node `InternalIP`) переведены на приватную сеть `10.10.200.0/24` (`eno1`) —
+см. [`../private-network/README.md`](../private-network/README.md). Без override
+Cilium берёт router-id из `InternalIP`, и после смены адреса перестраивает
+BGP-сессию; override закрепляет router-id и source address пира `mikrotik` на
+LAN-адресах `192.168.88.11–13`, поэтому сессия с MikroTik (`192.168.88.1`),
+next-hop анонсируемых `/32` и VIP/LB-IP остаются на Wi-Fi.
 
 ## L2-анонсы LB-IP (клиенты в LAN)
 
@@ -89,6 +99,11 @@ cilium bgp peers
 
 # статус кластерного конфига / advertisement
 kubectl get ciliumbgpclusterconfigs,ciliumbgppeerconfigs,ciliumbgpadvertisements
+
+# BGP закреплён на LAN-адресах (override), сессии established
+kubectl get ciliumbgpnodeconfigoverrides
+kubectl get ciliumbgpnodeconfigs \
+  -o custom-columns='NAME:.metadata.name,STATE:.status.bgpInstances[0].peers[0].peeringState'
 
 # L2-анонсы: политика принята, лидер по каждому LB-IP выбран
 kubectl get ciliuml2announcementpolicies

@@ -1,0 +1,46 @@
+# CiliumBGPNodeConfigOverride — пин router-id и localAddress BGP-сессии на
+# LAN-адресах Wi-Fi (192.168.88.11–13).
+#
+# Зачем: внутренние адреса нод (Node InternalIP) переводятся на приватную
+# проводную сеть 10.10.200.0/24 (`eno1`), а BGP-сессии с MikroTik
+# (192.168.88.1), next-hop анонсируемых LB-IP /32 и VIP остаются на Wi-Fi.
+# Без override Cilium берёт router-id из InternalIP, и после смены адреса
+# сессия/атрибуты BGP перестраиваются. Имя ресурса должно совпадать с именем
+# CiliumBGPNodeConfig (именем ноды).
+#
+# Применение: kubectl apply -f k8s/cilium/bgp-node-config-overrides.yaml
+apiVersion: cilium.io/v2
+kind: CiliumBGPNodeConfigOverride
+metadata:
+  name: nuc1
+spec:
+  bgpInstances:
+    - name: instance-64513
+      routerID: 192.168.88.11
+      peers:
+        - name: mikrotik
+          localAddress: 192.168.88.11
+---
+apiVersion: cilium.io/v2
+kind: CiliumBGPNodeConfigOverride
+metadata:
+  name: nuc2
+spec:
+  bgpInstances:
+    - name: instance-64513
+      routerID: 192.168.88.12
+      peers:
+        - name: mikrotik
+          localAddress: 192.168.88.12
+---
+apiVersion: cilium.io/v2
+kind: CiliumBGPNodeConfigOverride
+metadata:
+  name: nuc3
+spec:
+  bgpInstances:
+    - name: instance-64513
+      routerID: 192.168.88.13
+      peers:
+        - name: mikrotik
+          localAddress: 192.168.88.13
