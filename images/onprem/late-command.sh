@@ -111,6 +111,17 @@ EOF
   log "установлен nuc-wifi + хук для консоли (sudo nuc-wifi)"
 fi
 
+# --- 3d. Приватная сеть кластера (10.10.200.0/24 на eno1) ------------------
+# Скрипт ставит /usr/local/sbin/nuc-private-net (идемпотентно): статический
+# адрес из 10.10.200.0/24 на eno1 без DHCP/шлюза/DNS, IPv4Forwarding=yes,
+# /etc/hosts и --node-ip в /etc/default/kubelet. Автоматически не запускается:
+# адрес зависит от hostname (nuc1/nuc2/nuc3), поэтому после nuc-setup:
+#   sudo nuc-private-net   (см. k8s/private-network/README.md)
+if [ -f /tmp/nuc-scripts/private-net-setup.sh ]; then
+  bash /tmp/nuc-scripts/private-net-setup.sh
+  log "установлен nuc-private-net (sudo nuc-private-net после nuc-setup)"
+fi
+
 # --- 3c. Оболочка пользователя: алиасы и umask -----------------------------
 # Настройки для удобной работы на ноде: алиасы ls и umask 022.
 # Пишем в /home/user (owner user) и /root; повторный запуск не дублирует строки.

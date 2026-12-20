@@ -370,6 +370,7 @@ cp -f "${HERE}/priority-classes-setup.sh" "${ISO_DIR}/preseed/scripts/priority-c
 cp -f "${HERE}/node-bootstrap.sh" "${ISO_DIR}/preseed/scripts/node-bootstrap.sh"
 cp -f "${HERE}/stack-setup.sh" "${ISO_DIR}/preseed/scripts/stack-setup.sh"
 cp -f "${HERE}/wifi-setup.sh" "${ISO_DIR}/preseed/scripts/wifi-setup.sh"
+cp -f "${HERE}/private-net-setup.sh" "${ISO_DIR}/preseed/scripts/private-net-setup.sh"
 chmod 0755 "${ISO_DIR}/preseed/late-command.sh" "${ISO_DIR}/preseed/scripts/"*.sh
 
 # --- 5. Правка загрузочных конфигов (BIOS isolinux + UEFI GRUB) -----------

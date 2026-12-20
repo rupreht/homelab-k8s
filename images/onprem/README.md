@@ -34,6 +34,7 @@ control-plane. VG `nuc-vg`, thin-pool `topolvm_thinpool` и образы в cont
 | `node-bootstrap.sh` | `/usr/local/sbin/nuc-bootstrap`: `kubeadm init` на `nuc1`, join-команда в `/var/lib/nuc-bootstrap/control-plane-join.sh` |
 | `stack-setup.sh` | `/usr/local/sbin/nuc-stack`: CRD Gateway API → Cilium (+ LB IPAM/BGP) → TopoLVM, снятие taint при ≤ 3 нодах |
 | `wifi-setup.sh` | `/usr/local/sbin/nuc-wifi`: интерактивная настройка Wi-Fi (скан, SSID/пароль → `wpa_supplicant` + DHCP) |
+| `private-net-setup.sh` | `/usr/local/sbin/nuc-private-net`: приватная сеть кластера `10.10.200.0/24` на `eno1` (статика, без DHCP/шлюза/DNS, `IPv4Forwarding=yes`, `--node-ip` в `/etc/default/kubelet`) |
 
 ## Схема
 
@@ -200,6 +201,21 @@ sudo nuc-wifi --forget                              # удалить профи�
 Под капотом: `wpa_passphrase` → `/etc/wpa_supplicant/wpa_supplicant-<iface>.conf`
 (0600), `wpa_supplicant@<iface>.service`, DHCP через `10-dhcp-uplink.network`
 (шаблон `wl*`). После подключения `nuc-wifi` вызывает `nuc-kube-vip`.
+
+### Приватная сеть кластера (`eno1`)
+
+Проводной интерфейс `eno1` используется для внутренней сети кластера
+`10.10.200.0/24` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без
+DHCP/шлюза/DNS, `IPv4Forwarding=yes` (поды ходят к InternalIP других нод); Wi-Fi остаётся единственным uplink (LAN, VIP,
+BGP, LB-IP). В образе лежит `/usr/local/sbin/nuc-private-net`, но автоматически
+он не запускается — адрес зависит от hostname:
+
+```bash
+sudo nuc-private-net                 # после nuc-setup (hostname nuc1/nuc2/nuc3)
+sudo nuc-private-net --ip 10.10.200.11 --iface eno1
+```
+
+Полный порядок миграции/подключения нод — [`../../k8s/private-network/README.md`](../../k8s/private-network/README.md).
 
 ### Юниты первого старта
 

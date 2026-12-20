@@ -265,14 +265,20 @@ control-plane нодах:
 kubectl -n kube-system get pods -o wide | grep kube-vip   # ожидаемо 3 пода
 ```
 
-> **Текущее состояние лаборатории (19.12.2026):** static pod развёрнут на всех
-> трёх нодах — `kube-vip-nuc1/2/3` в `Running`, лидер `nuc2`. Дефект `nuc3`
-> снят: `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на
+> **Текущее состояние лаборатории (20.12.2026):** static pod развёрнут на всех
+> трёх нодах — `kube-vip-nuc1/2/3` в `Running`, лидер `nuc1` (VIP штатно переехал
+> с `nuc3` при миграции приватной сети 20.12.2026). Дефект `nuc3` снят:
+> `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на
 > `nuc1`/`nuc2` — `wlp0s20f3`; проверено в change `alerting-fault-tolerance`.
 > При потере `nuc1` (остановка `kubelet`+`containerd`, 19.12.2026) API через VIP
 > `192.168.88.2:6443` оставался доступным (лидер на `nuc2`). Напоминание из
 > теста 02.12.2026: не выводить из строя одновременно две ноды (кворум etcd
 > 2/3), иначе VIP не переедет и API недоступен на всех нодах.
+>
+> VIP `192.168.88.2`, ARP и leader election остаются на Wi-Fi
+> (`wlp0s20f3`/`wlo1`); внутренний трафик кластера с 20.12.2026 идёт по
+> проводной сети `10.10.200.0/24` (`eno1`) — см.
+> [`../private-network/README.md`](../private-network/README.md).
 
 ```bash
 # узнать лидера и перезагрузить именно его
@@ -328,12 +334,14 @@ kubeconfig — адрес не менялся.
    недоступными нодами проверяет отказоустойчивость etcd, а не kube-vip, — и
    падает по определению. Показательный failover: выключить/ребутнуть **только
    лидера**, остальные две ноды живы и отвечают друг другу.
-5. **Ноды сидят на Wi-Fi** (`wlp0s20f3`/`wlo1`, RTT между нодами ~2–5 мс).
-   Для etcd это слабое звено: в логах видны `dropped internal Raft message since
-   sending buffer is full` и `apply request took too long`. Если появится
-   возможность — перевести ноды на провод (у `nuc3` интерфейс `eno1` уже есть,
-   но `DOWN`); до тех пор держите `vip_leaseduration/renewdeadline` как есть и
-   не считайте Wi-Fi-кластер HA «по-настоящему».
+5. **Wi-Fi как слабое звено для etcd устранено (20.12.2026).** Внутренний
+   трафик кластера (etcd peer/client, kube-apiserver, kubelet, overlay Cilium)
+   переведён на проводную приватную сеть `10.10.200.0/24` на `eno1` (RTT
+   ~0.06–0.9 мс); Wi-Fi (`wlp0s20f3`/`wlo1`) остаётся для LAN, VIP, BGP и
+   LB-IP. Подробности и порядок — change `private-cluster-network`,
+   [`../private-network/README.md`](../private-network/README.md); до миграции
+   в логах etcd наблюдались `dropped internal Raft message since sending buffer
+   is full` и `apply request took too long`.
 
 ## Как подключиться к API через VIP
 

@@ -491,6 +491,112 @@ LB-IP `192.168.88.200` не выделен — проверены реальны
 `kubeadm upgrade plan` показывает `Target version: v1.36.8`, повторный
 `apt-get install kubeadm=1.36.8-1.1` — `0 newly installed, 0 upgraded`.
 
+### 2026-12-20 — Приватная сеть кластера на `eno1` (`private-cluster-network`)
+
+Пины не менялись: Kubernetes **v1.36.8**, etcd **3.6.8-0**, Cilium **1.20.5**,
+kube-vip **v1.3.2**, Debian 13.8; новых образов/чартов/пакетов нет (закрытый
+контур). Проблема: весь внутренний трафик кластера (etcd, API, kubelet, overlay)
+шёл по Wi-Fi (RTT 2.5–4.4 мс, в логах etcd — `dropped internal Raft message since
+sending buffer is full`), а `eno1` стихийно получал DHCP `10.10.100.0/24` с
+чужим шлюзом `10.10.100.1` и DNS `1.1.1.1`.
+
+Выполнено (по change `private-cluster-network`, runbook —
+[`../k8s/private-network/README.md`](../k8s/private-network/README.md)):
+
+- `eno1` на всех трёх нодах переведён на статическую приватную сеть
+  `10.10.200.0/24` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`):
+  `/etc/systemd/network/05-private-net.network` (без DHCP/шлюза/DNS,
+  `IPv4Forwarding=no`/`IPv6Forwarding=no`, `RequiredForOnline=no`); устаревший
+  `20-static.network` удалён; `/etc/hosts` и `/etc/default/kubelet`
+  (`--node-ip`) обновлены; Wi-Fi остался единственным uplink.
+- Добавлены `k8s/private-network/migrate-node.sh`,
+  `k8s/private-network/patch-kubeadm-config.py`,
+  `k8s/cilium/bgp-node-config-overrides.yaml`, `images/onprem/private-net-setup.sh`
+  (в образе — `/usr/local/sbin/nuc-private-net`).
+- Сертификаты etcd peer/server и kube-apiserver перегенерированы с SAN приватной
+  сети (LAN-SAN `192.168.88.11–13`, `192.168.88.2`, `kube.homelab.rupreht.ru`
+  сохранены); `kubeadm-config` содержит `apiServer.certSANs` и
+  `etcd.local.{server,peer}CertSANs` = 6 IP.
+- Внутренние адреса переведены по одной ноде (`nuc1` → `nuc2` → `nuc3`):
+  etcd peer/client URL, `kube-apiserver --advertise-address`, `kubelet.conf`,
+  Node `InternalIP`; Cilium BGP закреплён override'ами на LAN
+  (`routerID`/`localAddress` = `192.168.88.11–13`); cilium-agent перезапущен,
+  `CiliumNode` обновлён на приватные `InternalIP`.
+
+Проверено 20.12.2026:
+
+```bash
+kubectl get nodes -o wide
+# nuc1/nuc2/nuc3 Ready control-plane v1.36.8, INTERNAL-IP 10.10.200.11/12/13
+kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o wide
+# ENDPOINTS: 10.10.200.11,10.10.200.12,10.10.200.13
+# на каждой ноде:
+ip -br addr show eno1            # 10.10.200.11/24 (и .12/.13), адресов 10.10.100.x нет
+ip route show default            # default via 192.168.88.1 dev wlp0s20f3 (wlo1 на nuc3)
+cat /proc/sys/net/ipv4/conf/eno1/forwarding   # 0
+# etcd: member list -> peer URL https://10.10.200.11-13:2380, 3 started;
+# endpoint health всех трёх https://10.10.200.1x:2379 is healthy (~12–30 мс)
+echo | openssl s_client -connect 192.168.88.11:6443 2>/dev/null | openssl x509 -noout -ext subjectAltName
+# IP 10.10.200.11-13, 192.168.88.11-13, 192.168.88.2, 10.96.0.1; DNS kube.homelab.rupreht.ru, kubernetes.default.svc
+# etcd peer.crt/server.crt содержат 10.10.200.N (server — также 127.0.0.1)
+kubectl get ciliumnodes -o custom-columns='NAME:.metadata.name,IP:.spec.addresses[0].ip'
+# nuc1 10.10.200.11; nuc2 10.10.200.12; nuc3 10.10.200.13
+# cilium-dbg node list -> все три ноды с приватными IPv4; cilium-dbg status -> Cluster health 3/3
+# busybox-поды на nuc1 и nuc3: wget CoreDNS /health через overlay -> OK; nslookup kubernetes.default -> 10.96.0.1
+kubectl get ciliumbgpnodeconfigs -o custom-columns='NAME:.metadata.name,STATE:.status.bgpInstances[0].peers[0].peeringState'
+# nuc1/nuc2/nuc3 established; cilium-dbg bgp routes advertised -> NextHop 192.168.88.11-13
+kubectl get ciliuml2announcementpolicies lab-l2 -o jsonpath='{.spec.interfaces}'   # ["^wl"]
+curl -s -o /dev/null -w '%{http_code}' http://192.168.88.210:5000/v2/_catalog    # 200
+curl -sk -o /dev/null -w '%{http_code}' https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration  # 200
+curl -sk --max-time 5 --resolve grafana.homelab.lan:443:192.168.88.212 https://grafana.homelab.lan/login -o /dev/null -w '%{http_code}'  # 200
+curl -sk https://192.168.88.2:6443/livez   # ok
+```
+
+Замечания: (1) в systemd 257 `IPForward=no` объявлен устаревшим и не применялся
+— используется `IPv4Forwarding=no`/`IPv6Forwarding=no`; (2) cilium-agent
+записывает `InternalIP` в `CiliumNode` только при старте, поэтому после смены
+Node `InternalIP` pod агента пересоздаётся (`migrate-node.sh`); (3) на `nuc2`
+kubelet принял временный `etcd.yaml.tmp` в `/etc/kubernetes/manifests` за под —
+манифесты переписываются атомарно через временный файл в `/etc/kubernetes/`;
+(4) во время миграции `nuc3` apiserver лидера перезапускался, VIP штатно переехал
+на `nuc1` (лидер `plndr-cp-lock` — `nuc1`, `renewTime` обновляется); (5) откат:
+бэкапы в `/var/backups/private-net-<date>/` на каждой ноде, порядок обратных
+шагов — в `k8s/private-network/README.md` (полный откат на живом кластере не
+проверялся); идемпотентность `nuc-private-net` и `migrate-node.sh` проверена
+повторным запуском на всех трёх нодах.
+
+### 2026-12-20 — Исправление forwarding на `eno1` (`fix-private-network-forwarding`)
+
+Проблема: после миграции приватной сети `IPv4Forwarding=no` на `eno1` отключил
+пересылку трафика подов к `InternalIP` других нод: metrics-server не мог
+опросить kubelet на `10.10.200.12/13:10250`
+(`scraper.go: Failed to scrape node, timeout to access kubelet`), `kubectl top
+nodes` показывал `<unknown>` для `nuc2`/`nuc3`; `nc -w 3 -z 10.10.200.12 10250`
+из пода на `nuc1` завершался отказом, тогда как до `192.168.88.12:10250` —
+успешно. Временное `sysctl -w net.ipv4.conf.eno1.forwarding=1` на `nuc1`
+сразу восстановило доступ к `10.10.200.12/13:10250`.
+
+Исправлено: в `images/onprem/private-net-setup.sh` (`nuc-private-net`) и
+`/etc/systemd/network/05-private-net.network` на всех трёх нодах
+`IPv4Forwarding=yes` (вместо `IPv4Forwarding=no`/`IPv6Forwarding=no`); скрипт
+проверяет `net.ipv4.conf.eno1.forwarding=1`. Изоляция сохранена: статика без
+DHCP/шлюза/DNS, default route только через Wi-Fi; хостовый firewall не
+добавлялся. Пины и версии не менялись.
+
+Проверено 20.12.2026: `cat /proc/sys/net/ipv4/conf/eno1/forwarding` → `1` на
+`nuc1`/`nuc2`/`nuc3`; адреса `10.10.200.11–13/24` и единственный default route
+через Wi-Fi сохранены; `kubectl top nodes` показывает метрики всех трёх нод
+(без `<unknown>`), в логах metrics-server за последнюю минуту ошибок scrape
+нет; `nc -w 3 -z 10.10.200.12 10250` и `10.10.200.13 10250` из пода на `nuc1`
+— `rc=0`; `Cluster health 3/3` на всех нодах, BGP `established`, LB-IP
+`.210`/`.211` → `200`, VIP `.2:6443/livez` → `ok`.
+
+Отдельно (не относится к forwarding): kube-apiserver каждые 30 с пишет
+`oidc authenticator: initializing plugin: Get "https://sso.homelab.rupreht.ru/..."`
+— на нодах публичный hostname резолвится в WAN-IP `92.54.127.201` (нет
+split-horizon DNS `sso.homelab.rupreht.ru → 192.168.88.220`), это незавершённая
+раскатка change `enable-public-oidc-login` (ветка `feat/public-oidc-login`).
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

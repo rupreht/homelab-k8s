@@ -19,19 +19,22 @@
                  VIP API server: 192.168.88.2 (kube-vip)
                  Pods 10.42.0.0/16 | Services 10.96.0.0/12
                  LB-IP pool: 192.168.88.200–240
+                 Приватная сеть 10.10.200.0/24 (eno1): nuc1 .11 | nuc2 .12 | nuc3 .13
 ```
 
 > Схема соответствует текущему состоянию: все три ноды в кластере (проверено
-> 19.12.2026). kube-vip static pod развёрнут на всех трёх нодах, `vip_interface`
-> на `nuc3` исправлен на `wlo1` (дефект снят 19.12.2026).
+> 20.12.2026). kube-vip static pod развёрнут на всех трёх нодах, `vip_interface`
+> на `nuc3` исправлен на `wlo1` (дефект снят 19.12.2026). Внутренний трафик
+> кластера идёт по проводной приватной сети `10.10.200.0/24` (`eno1`), LAN/VIP/
+> BGP/LB-IP — по Wi-Fi (миграция 20.12.2026, change `private-cluster-network`).
 
-## Текущее состояние (на 19.12.2026)
+## Текущее состояние (на 20.12.2026)
 
-| Нода | Адрес | Состояние |
-| --- | --- | --- |
-| `nuc1` | `192.168.88.11` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8`, интерфейс `wlp0s20f3` |
-| `nuc2` | `192.168.88.12` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8`, интерфейс `wlp0s20f3` |
-| `nuc3` | `192.168.88.13` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8`, интерфейс `wlo1` (другой, чем у `nuc1`/`nuc2`) |
+| Нода | LAN-адрес (Wi-Fi) | Приватная сеть (`eno1`) | Состояние |
+| --- | --- | --- | --- |
+| `nuc1` | `192.168.88.11` (`wlp0s20f3`) | `10.10.200.11/24` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8` |
+| `nuc2` | `192.168.88.12` (`wlp0s20f3`) | `10.10.200.12/24` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8` |
+| `nuc3` | `192.168.88.13` (`wlo1`) | `10.10.200.13/24` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8` |
 
 > Первые две ноды при установке получили адреса `.103`/`.105` из динамического пула;
 > они переведены на статические резервации `.11`/`.12` (порядок смены — в
@@ -47,6 +50,20 @@
 > (`bootstrap-nodes.md`, `images/*/build.sh`, `images/common/images.list`) и
 > ноды совпадают — Kubernetes v1.36.8. Полная таблица версий и матрица
 > совместимости — [`versions.md`](versions.md).
+>
+> **Приватная сеть кластера (20.12.2026):** внутренний трафик кластера (etcd,
+> kube-apiserver, kubelet, overlay Cilium) переведён на проводную сеть
+> `10.10.200.0/24` (`eno1`, статика без DHCP/шлюза/DNS,
+> `IPv4Forwarding=yes` — трафик подов к `InternalIP` других нод): `nuc1` `.11`, `nuc2` `.12`, `nuc3`
+> `.13`; Wi-Fi остался единственным uplink (LAN, VIP `192.168.88.2`, BGP с
+> MikroTik, LB-IP `192.168.88.200–240`, L2-анонсы `^wl`). Cilium BGP закреплён
+> на LAN-адресах через `CiliumBGPNodeConfigOverride`
+> (`k8s/cilium/bgp-node-config-overrides.yaml`), next-hop анонсируемых `/32` —
+> `192.168.88.11–13`. Миграция выполнена по одной ноде (`nuc1` → `nuc2` →
+> `nuc3`), без потери кворума etcd; во время миграции `nuc3` VIP штатно
+> переехал на `nuc1` (failover kube-vip), сейчас лидер `nuc1`. Runbook —
+> [`../k8s/private-network/README.md`](../k8s/private-network/README.md), change
+> `private-cluster-network`.
 >
 > **Наблюдаемость (18.12.2026):** развёрнут централизованный контур
 > (OpenTelemetry + Grafana-стек: kube-prometheus-stack, Loki, Tempo, OTel
@@ -82,14 +99,15 @@
 > Runbook — [`../k8s/access/README.md`](../k8s/access/README.md),
 > IdP — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
 
-### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026)
+### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026)
 
 | Компонент | Фактическое состояние |
 | --- | --- |
 | Ноды / etcd | 3× `Ready control-plane` (v1.36.8, containerd 2.4.2); etcd — 3 участника, все `started` |
+| Внутренняя сеть кластера | `10.10.200.0/24` на `eno1` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без DHCP/шлюза/DNS, `IPv4Forwarding=yes` (поды достигают `InternalIP` других нод); Node `InternalIP`, etcd peer/client, `kube-apiserver --advertise-address`, kubelet `--node-ip` и overlay Cilium — на приватной сети; Wi-Fi — единственный uplink (LAN/VIP/BGP/LB) — [`../k8s/private-network/README.md`](../k8s/private-network/README.md) |
 | Cilium | 1.20.5 (`kubeProxyReplacement=true`), по поду на каждой ноде |
-| BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); пир `192.168.88.1` на `nuc3` — `established`, на MikroTik — 3× `ESTABLISHED`; L2-анонсы (`l2announcements.enabled` + `CiliumL2AnnouncementPolicy lab-l2`) — ARP на LB-IP отвечает лидер (lease `cilium-l2announce-…`) |
-| kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3` `Running`); после патч-апгрейда 19.12.2026 лидер `nuc3` (был `nuc2`). **Дефект `nuc3` снят (19.12.2026):** `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на `nuc1`/`nuc2` — `wlp0s20f3`. Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip; повторять тест только с одной выключенной нодой |
+| BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); BGP-сессии `192.168.88.1` на всех трёх нодах — `established` (router-id/localAddress закреплены на LAN-адресах через `CiliumBGPNodeConfigOverride`, next-hop `/32` — `192.168.88.11–13`), на MikroTik — 3× `ESTABLISHED`; L2-анонсы (`l2announcements.enabled` + `CiliumL2AnnouncementPolicy lab-l2`, интерфейсы `^wl`) — ARP на LB-IP отвечает лидер (lease `cilium-l2announce-…`) |
+| kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3` `Running`); после патч-апгрейда 19.12.2026 лидер был `nuc3`, при миграции приватной сети 20.12.2026 VIP штатно переехал на `nuc1` (лидер `nuc1`). **Дефект `nuc3` снят (19.12.2026):** `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на `nuc1`/`nuc2` — `wlp0s20f3`. Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip; повторять тест только с одной выключенной нодой |
 | TopoLVM | 0.43.0: `lvmd`, `node` и контроллер — 3/3 (по одному на ноду; проверено 19.12.2026) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | Metrics Server | установлен — `kubectl top nodes` работает (values и README — [`../k8s/metrics-server/README.md`](../k8s/metrics-server/README.md), Helm chart 3.14.0 / app 0.9.0) |
 | IdP Keycloak (OIDC) | `keycloak` (Deployment, `codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json); `/admin` только из приватных сетей (`CiliumClusterwideNetworkPolicy keycloak-admin-private-only`, публичным — `403`, change `idp-admin-console-private-ips`) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
@@ -114,6 +132,7 @@
 | LB | Cilium LB IPAM + BGP Control Plane; L2-анонсы (ARP) — для клиентов из LAN `192.168.88.0/24` |
 | Pod / Service CIDR | `10.42.0.0/16` / `10.96.0.0/12` |
 | BGP | Cilium (ASN 64513) ↔ MikroTik (ASN 64512), eBGP |
+| Внутренняя сеть кластера | Приватная сеть `10.10.200.0/24` на `eno1` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без DHCP/шлюза/DNS, `IPv4Forwarding=yes` (трафик подов к `InternalIP` других нод); Wi-Fi (`wlp0s20f3`/`wlo1`) — единственный uplink: LAN, VIP, BGP, LB-IP, L2-анонсы — [`../k8s/private-network/README.md`](../k8s/private-network/README.md) |
 | Ingress / L7 | Cilium Gateway API v1.6.3 (`GatewayClass cilium`; CRD — в офлайн-наборе preseed) — [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md); ingress-nginx — по необходимости |
 | CSI | TopoLVM 0.43.0 (Storage на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
@@ -128,7 +147,8 @@
 | LAN | `192.168.88.0/24` |
 | MikroTik (шлюз) | `192.168.88.1`, ASN 64512 |
 | VIP API server (kube-vip) | `192.168.88.2` |
-| NUC-1 / NUC-2 / NUC-3 | `192.168.88.11` / `.12` / `.13` (все три в кластере) |
+| NUC-1 / NUC-2 / NUC-3 (LAN, Wi-Fi) | `192.168.88.11` / `.12` / `.13` (все три в кластере) |
+| Приватная сеть кластера (`eno1`) | `10.10.200.0/24`: `nuc1` `10.10.200.11`, `nuc2` `10.10.200.12`, `nuc3` `10.10.200.13` (без шлюза/DNS/DHCP; Wi-Fi — единственный uplink) |
 | ASN нод (общий) | ASN 64513 |
 | Pod CIDR | `10.42.0.0/16` |
 | Service CIDR | `10.96.0.0/12` |
