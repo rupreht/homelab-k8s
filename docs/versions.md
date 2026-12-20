@@ -5,9 +5,12 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **20.12.2026** (cilium-operator HA — 2 реплики,
-PDB `minAvailable: 1`, requests `100m/128Mi`, limits `500m/256Mi` — change
-`cilium-operator-ha`, новых пинов нет; ранее 20.12.2026 — kube-vip static pod — ресурсы
+Дата последней проверки: **21.12.2026** (Hubble — `hubble-relay:v1.20.5`,
+`hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6` (digest'ы из чарта Cilium
+1.20.5), метрики/алерты/UI — change `hubble-observability`; ранее 20.12.2026 —
+cilium-operator HA — 2 реплики, PDB `minAvailable: 1`, requests `100m/128Mi`,
+limits `500m/256Mi` — change `cilium-operator-ha`, новых пинов нет; ранее
+20.12.2026 — kube-vip static pod — ресурсы
 `requests 20m/64Mi`, `limits 200m/128Mi` и `priorityClassName:
 system-node-critical` — новых пинов нет; ранее 20.12.2026 — ссылка «Source» алертов в Alertmanager
 ведёт в Grafana Explore — VMAlert `extraArgs` `external.url`/
@@ -35,6 +38,8 @@ tempo 1.24.4).
 | containerd.io | `2.4.2-4~debian.13~trixie` | [`bootstrap-nodes.md`](bootstrap-nodes.md), `images/cloud/scripts/02-containerd.sh`, `images/onprem/build.sh` | `download.docker.com/linux/debian` (trixie) |
 | Cilium | **1.20.5** (образы + чарт `cilium-1.20.5.tgz`) | [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/common/images.list` | `helm.cilium.io`, `quay.io/cilium` |
 | cilium-envoy | `v1.39.6-1794557904-dee711f…` (пин по digest) | `images/common/images.list` | чарт Cilium 1.20.5 |
+| Hubble relay | `quay.io/cilium/hubble-relay:v1.20.5@sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538` | `images/common/images.list`, [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml) (дефолт чарта) | дефолт чарта Cilium 1.20.5 (`hubble.relay.image`, `useDigest: true`), проверено в локальном `cilium-1.20.5.tgz` 21.12.2026; `crane digest` 21.12.2026 совпал |
+| Hubble UI | `quay.io/cilium/hubble-ui:v0.13.6@sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0`, `quay.io/cilium/hubble-ui-backend:v0.13.6@sha256:83b3fc763f3d49948c306bf49b08277383e195904b9ca5c0c0022b2112628787` | `images/common/images.list`, [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml) (дефолт чарта) | дефолт чарта Cilium 1.20.5 (`hubble.ui.frontend/backend.image`, `useDigest: true`), проверено в локальном `cilium-1.20.5.tgz` 21.12.2026; `crane digest` 21.12.2026 совпал |
 | Gateway API (CRD) | **v1.6.3** | `images/onprem/build.sh` (`GATEWAY_API_VERSION`), [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md) | `github.com/kubernetes-sigs/gateway-api` |
 | TopoLVM | чарт **17.4.0** / app **0.43.0** | [`../k8s/storage/topolvm/values.yaml`](../k8s/storage/topolvm/values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh` | `github.com/topolvm/topolvm` |
 | metrics-server | чарт **3.14.0** / app **0.9.0** | [`../k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | `metrics-server/metrics-server` |
@@ -893,6 +898,76 @@ revision 3 → 4, но поды не перезапускались (creationTim
 resources `50m/64Mi` · `200m/128Mi` через временный `-f` → `replicas=1`,
 PDB `NotFound`, поды 1; затем возвращён целевой values (revision 6) — снова
 `replicas=2` и PDB `minAvailable: 1`. Остаточных объектов нет.
+
+### 2026-12-21 — Hubble: relay/UI, метрики и алерты (`hubble-observability`)
+
+Новые пины (дефолты чарта Cilium 1.20.5, сверены с локальным
+`images/onprem/assets/offline/charts/cilium-1.20.5.tgz` и `crane digest`
+21.12.2026):
+
+| Компонент | Пин | Где |
+| --- | --- | --- |
+| `hubble-relay` | `v1.20.5` (`sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538`) | `images/common/images.list`, дефолт `k8s/cilium/values.yaml` |
+| `hubble-ui` | `v0.13.6` (`sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0`) | `images/common/images.list` |
+| `hubble-ui-backend` | `v0.13.6` (`sha256:83b3fc763f3d49948c306bf49b08277383e195904b9ca5c0c0022b2112628787`) | `images/common/images.list` |
+
+Чарт Cilium не менялся (`cilium-1.20.5.tgz` уже в офлайн-наборе), новых
+Helm-чартов нет. Проблема: Hubble-сервер был включён дефолтом чарта, но
+`hubble.relay`/`hubble.ui`/`hubble.metrics` выключены — оператор не видел
+L3–L7-потоки и не мог строить алерты по метрикам Hubble.
+
+Изменено: в `k8s/cilium/values.yaml` добавлен блок `hubble` (relay ×2 на
+`nuc1`/`nuc2`, PDB `minAvailable: 1`, requests `50m/64Mi`/limits
+`200m/128Mi`; UI ×1, `20m/32Mi`/`100m/64Mi`; метрики
+`dns:query;ignoreAAAA drop tcp flow icmp http` на `:9965` и relay на `:9966`;
+ServiceMonitor'ы `hubble`/`hubble-relay` с `release: monitoring`; 4 дашборда
+Hubble в `monitoring`). Добавлены `k8s/cilium/dns-visibility-policy.yaml`
+(`CiliumClusterwideNetworkPolicy` `dns-visibility`: `enableDefaultDeny: false`,
+wildcard DNS на `kube-dns:53` — без неё `hubble_dns_*` не эмитится),
+`k8s/monitoring/hubble-alerts.yaml` (PrometheusRule, группа `hubble.rules`,
+5 алертов `warning`), `k8s/monitoring/hubble-ui-route.yaml` (HTTPRoute
+`hubble-http-redirect`/`hubble` + `ReferenceGrant` `kube-system/hubble-ui-monitoring`),
+listener'ы `http-hubble`/`https-hubble` в `k8s/monitoring/monitoring-gateway.yaml`,
+`mikrotik/dns-static-hubble.rsc`, сертификат/Secret `hubble-tls`, README
+Cilium/monitoring, `docs/plan.md`.
+
+Проверено 21.12.2026:
+
+```bash
+helm -n kube-system list | rg cilium            # cilium-1.20.5, revision 7
+cilium status | rg 'Hubble|Cilium:'             # Cilium: OK, Hubble Relay: OK
+kubectl -n kube-system get deploy hubble-relay -o jsonpath='{.spec.replicas}{"\n"}'  # 2
+kubectl -n kube-system get pods -l k8s-app=hubble-relay -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase
+# hubble-relay-...   nuc1/nuc2   Running
+kubectl -n kube-system get pdb hubble-relay -o jsonpath='{.spec.minAvailable}{"\n"}'  # 1
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up%7Bnamespace%3D%22kube-system%22%2Cservice%3D~%22hubble-metrics%7Chubble-relay-metrics%22%7D' \
+  | jq -r '.data.result[] | "\(.metric.service) \(.metric.instance) \(.value[1])"' | sort
+# hubble-metrics 10.10.200.11-13:9965 1 (×3); hubble-relay-metrics <pod-ip>:9966 1 (×2)
+# серии: hubble_flows_processed_total 31, hubble_drop_total 3, hubble_tcp_flags_total 12,
+# hubble_icmp_total 11, hubble_http_requests_total 1, hubble_http_responses_total 2,
+# hubble_dns_queries_total/hubble_dns_responses_total 15 каждая (после dns-visibility)
+kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
+curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] | select(.name=="hubble.rules") | .rules[].name' | sort
+# HubbleDNSFailureRateHigh, HubbleDropRateHigh, HubbleHTTP5xxRateHigh,
+# HubbleMetricsAbsent, HubbleMetricsTargetDown
+curl -sk --resolve alertmanager.homelab.lan:443:192.168.88.212 https://alertmanager.homelab.lan/api/v2/alerts?active=true \
+  | jq -r '.[].labels.alertname' | rg '^Hubble' || echo none   # none
+```
+
+Тестовый алерт `HubblePipelineTest` (`expr: sum(hubble_flows_processed_total) * 0 + 1`)
+появился в Alertmanager; `alertmanager_notifications_total{integration="telegram"}`
+= 70, непустых `failed_total` нет; правило удалено.
+
+LAN-вход: `curl` → `200`, сертификат `CN=hubble.homelab.lan` от `homelab-ca`,
+HTTP → `301 https://hubble.homelab.lan:443/`, `getent hosts hubble.homelab.lan` →
+`192.168.88.212`; 4 дашборда Hubble видны в Grafana API; `grafana.homelab.lan`
+(`/login` 200) и `alertmanager.homelab.lan` (200) не затронуты. Образы Hubble
+импортированы в containerd всех трёх нод с digest-алиасами
+(`crane pull` по тегам + `ctr images import` + `ctr images tag`); в git только
+`images/common/images.list`. Полный откат Cilium (без Hubble) не выполнялся —
+порядок в `k8s/monitoring/README.md` и `design.md`; откат конфигурационных
+объектов Hubble (правила/маршрут/слушатели Gateway) проверен.
 
 ## 5. Как проверить самому
 

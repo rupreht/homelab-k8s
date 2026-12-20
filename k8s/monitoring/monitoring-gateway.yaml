@@ -103,6 +103,29 @@ spec:
       allowedRoutes:
         namespaces:
           from: Same
+    # Hubble UI (openspec/changes/hubble-observability, D4): тот же LB-IP .212,
+    # маршрут по hostname до Service kube-system/hubble-ui:80 через HTTPRoute
+    # hubble + ReferenceGrant hubble-ui-monitoring в kube-system.
+    - name: http-hubble
+      protocol: HTTP
+      port: 80
+      hostname: hubble.homelab.lan
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-hubble
+      protocol: HTTPS
+      port: 443
+      hostname: hubble.homelab.lan
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: hubble-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
 ---
 # Редирект HTTP :80 → HTTPS :443 (301) для grafana.homelab.lan.
 apiVersion: gateway.networking.k8s.io/v1

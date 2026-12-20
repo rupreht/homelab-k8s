@@ -112,6 +112,25 @@
 > `mikrotik/dns-static-alertmanager.rsc`), change `alertmanager-lan-gateway`,
 > runbook — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md).
 
+> **Hubble: потоковая видимость, метрики и алерты (21.12.2026):** в релизе
+> Cilium 1.20.5 включены `hubble-relay` ×2 (`nuc1`/`nuc2`, PDB
+> `minAvailable: 1`), `hubble-ui` ×1, метрики `dns:query;ignoreAAAA drop tcp
+> flow icmp http` на агентах (`:9965`) и relay (`:9966`); ServiceMonitor'ы
+> `kube-system/hubble` и `kube-system/hubble-relay` с меткой `release=monitoring`
+> скрейпит VMAgent в VictoriaMetrics (3+2 цели `up=1`, метрики
+> `hubble_flows_processed_total`/`hubble_dns_*`/`hubble_drop_total`/`hubble_tcp_flags_total`/
+> `hubble_icmp_total`/`hubble_http_*`); правила `hubble.rules` (5 алертов,
+> `warning`) загружены VMAlert и доставляются в Telegram существующим
+> маршрутом; для L7-видимости DNS добавлена неограничивающая
+> `CiliumClusterwideNetworkPolicy` `dns-visibility` (`enableDefaultDeny: false`,
+> wildcard DNS на `kube-dns:53`); 4 дашборда Hubble — в Grafana; Hubble UI —
+> `https://hubble.homelab.lan` на общем LB-IP `.212` (listener'ы
+> `http-hubble`/`https-hubble`, TLS `hubble-tls` от `homelab-ca`, HTTPRoute
+> `hubble` + `ReferenceGrant` в `kube-system`, DNS `mikrotik/dns-static-hubble.rsc`),
+> в WAN не публикуется. Change `hubble-observability`, runbook —
+> [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) и
+> [`../k8s/cilium/README.md`](../k8s/cilium/README.md).
+
 > **Метрики control-plane без ошибок скрейпа (20.12.2026):** устранены 11
 > штатных алертов `kube-system` (`TargetDown` ×3, `etcdMembersDown`,
 > `etcdInsufficientMembers`, `KubeSchedulerInstanceUnreachable` ×3,
@@ -127,7 +146,7 @@
 > `k8s/monitoring/enable-control-plane-metrics.sh`, runbook —
 > [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md).
 
-### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026, Alertmanager LAN — 20.12.2026)
+### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026, Alertmanager LAN — 20.12.2026, Hubble — 21.12.2026)
 
 | Компонент | Фактическое состояние |
 | --- | --- |
@@ -143,7 +162,7 @@
 | Публичный вход (public-gateway) | cert-manager v1.21.3 (ns `cert-manager`, `crds.enabled=true`); Cilium Gateway `public-gateway` (ns `public-gateway`, LB-IP `192.168.88.220`, `bgp: advertise`, listener HTTPS/443 `sso.homelab.rupreht.ru`); HTTPRoute `keycloak-public` → `keycloak-http:80` + ReferenceGrant `keycloak-http-public-gateway` (ns `keycloak`); TLS Let's Encrypt prod (DNS-01 Cloudflare, автопродление); MikroTik dst-nat WAN:443 → `.220:443` — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md) |
 | Публичный Kubernetes API (`kube.homelab.rupreht.ru:6443`) | MikroTik dst-nat `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip) + forward accept (`mikrotik/kube-api-public-ingress.rsc`); `apiServer.certSANs` в `kube-system/kubeadm-config` + перевыпуск сертификата apiserver на всех трёх нодах (`kubeadm init phase certs apiserver`, SAN `DNS:kube.homelab.rupreht.ru`); DNS A-запись Cloudflare → WAN-IP (DNS only); аутентификация/аудит без изменений — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md) |
-| Наблюдаемость (Observability) | `monitoring`: **VictoriaMetrics** (оператор 0.76.0 / чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0): `VMCluster` `metrics` — 3× vmstorage по 10Gi на `nuc1`/`nuc2`/`nuc3` (`replicationFactor: 2`, retention 15d), 2× vminsert/vmselect на `nuc1`/`nuc2`; `VMAgent` `scraper` ×2 (scrape 30s, `release: monitoring`), `VMAlert` `ruler` ×2 (правила `PrometheusRule` → `VMRule`, notifier → Alertmanager); `kube-prometheus-stack` 96.8.1 / app v0.96.0 без Prometheus (`prometheus.enabled: false`: Grafana 13.4.0 — 1Gi `nuc2`, Alertmanager v0.35.1 — **2 реплики** PVC 1Gi `nuc1`/`nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0, CRD `ServiceMonitor`/`PrometheusRule`); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 3.2.2 / 3.1.2 (monolithic, 10Gi `nuc3`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318 → `remote_write` в `vminsert-metrics`); Grafana — `https://grafana.homelab.lan` и Alertmanager UI/API — `https://alertmanager.homelab.lan` на одном LB-IP `.212` (единый Cilium Gateway `monitoring-gateway`, SNI/Host, TLS `homelab-ca`, только LAN), datasource Prometheus → `vmselect-metrics:8481/select/0/prometheus`; metrics-server подключён ServiceMonitor'ом; доставка алертов в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`, receiver `alerts`, шаблон `telegram.bounded.message`), `Watchdog` → `/heartbeat` релея (dead-man switch на Durable Object: тревога при молчании > 5 мин, восстановление); мониторинг kube-proxy отключён (`kubeProxy.enabled: false`); метрики control-plane (`kube-scheduler`/`kube-controller-manager`/`etcd`) слушают `0.0.0.0` (`10257`/`10259`/`2381`) — скрейп без ошибок, алертов `kube-system` нет (20.12.2026); дублирующий `lens-metrics` удалён; старый PVC Prometheus 15Gi удалён при отключении Prometheus (ownerRef) — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) |
+| Наблюдаемость (Observability) | `monitoring`: **VictoriaMetrics** (оператор 0.76.0 / чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0): `VMCluster` `metrics` — 3× vmstorage по 10Gi на `nuc1`/`nuc2`/`nuc3` (`replicationFactor: 2`, retention 15d), 2× vminsert/vmselect на `nuc1`/`nuc2`; `VMAgent` `scraper` ×2 (scrape 30s, `release: monitoring`), `VMAlert` `ruler` ×2 (правила `PrometheusRule` → `VMRule`, notifier → Alertmanager); `kube-prometheus-stack` 96.8.1 / app v0.96.0 без Prometheus (`prometheus.enabled: false`: Grafana 13.4.0 — 1Gi `nuc2`, Alertmanager v0.35.1 — **2 реплики** PVC 1Gi `nuc1`/`nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0, CRD `ServiceMonitor`/`PrometheusRule`); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 3.2.2 / 3.1.2 (monolithic, 10Gi `nuc3`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318 → `remote_write` в `vminsert-metrics`); Grafana — `https://grafana.homelab.lan` и Alertmanager UI/API — `https://alertmanager.homelab.lan` на одном LB-IP `.212` (единый Cilium Gateway `monitoring-gateway`, SNI/Host, TLS `homelab-ca`, только LAN), datasource Prometheus → `vmselect-metrics:8481/select/0/prometheus`; metrics-server подключён ServiceMonitor'ом; доставка алертов в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`, receiver `alerts`, шаблон `telegram.bounded.message`), `Watchdog` → `/heartbeat` релея (dead-man switch на Durable Object: тревога при молчании > 5 мин, восстановление); мониторинг kube-proxy отключён (`kubeProxy.enabled: false`); метрики control-plane (`kube-scheduler`/`kube-controller-manager`/`etcd`) слушают `0.0.0.0` (`10257`/`10259`/`2381`) — скрейп без ошибок, алертов `kube-system` нет (20.12.2026); дублирующий `lens-metrics` удалён; старый PVC Prometheus 15Gi удалён при отключении Prometheus (ownerRef); **Hubble** (Cilium 1.20.5): `hubble-relay` ×2 (`nuc1`/`nuc2`, PDB), `hubble-ui` ×1, метрики `hubble_*` (ServiceMonitor'ы `release=monitoring`), правила `hubble.rules` (5 `warning`), 4 дашборда Hubble, UI — LAN `https://hubble.homelab.lan` на `.212` — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), [`../k8s/cilium/README.md`](../k8s/cilium/README.md) |
 | ingress-nginx | не установлен |
 
 ## Ключевые решения
@@ -165,7 +184,7 @@
 | CSI | TopoLVM 0.43.0 (Storage на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |
 | LVM VG под хранилище | `nuc-vg` — **одинаковое имя на всех нодах** (на него ссылается `lvmd.deviceClasses`) |
-| Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; VictoriaMetrics Operator 0.76.0 / VM v1.158.0 (VMCluster RF=2, VMAgent, VMAlert), kube-prometheus-stack 96.8.1 (Grafana/Alertmanager ×2/CRD/экспортёры, Prometheus отключён), доставка алертов в Telegram через Cloudflare Worker `tg-relay.rupreht.ru` (dead-man switch по Watchdog), Loki 7.7.0 (логи), Tempo 3.2.2 / 3.1.2 (трейсы), OpenTelemetry Collector (OTLP 4317/4318, filelog); Grafana — LAN `https://grafana.homelab.lan` и Alertmanager UI — LAN `https://alertmanager.homelab.lan` (общий LB-IP `.212`, единый Gateway `monitoring-gateway`), WAN не публикуется — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) |
+| Observability | metrics-server 0.9.0 (Helm chart 3.14.0) — `kubectl top`/HPA; VictoriaMetrics Operator 0.76.0 / VM v1.158.0 (VMCluster RF=2, VMAgent, VMAlert), kube-prometheus-stack 96.8.1 (Grafana/Alertmanager ×2/CRD/экспортёры, Prometheus отключён), доставка алертов в Telegram через Cloudflare Worker `tg-relay.rupreht.ru` (dead-man switch по Watchdog), Loki 7.7.0 (логи), Tempo 3.2.2 / 3.1.2 (трейсы), OpenTelemetry Collector (OTLP 4317/4318, filelog); **Hubble** (Cilium 1.20.5): relay ×2/UI ×1, метрики `hubble_*`, алерты `hubble.rules`, 4 дашборда; Grafana — LAN `https://grafana.homelab.lan`, Alertmanager UI — LAN `https://alertmanager.homelab.lan`, Hubble UI — LAN `https://hubble.homelab.lan` (общий LB-IP `.212`, единый Gateway `monitoring-gateway`), WAN не публикуется — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md) |
 | Доступ разработчиков | OIDC-вход через IdP Keycloak (`https://sso.homelab.lan`, realm `homelab`), аудит API-сервера `Metadata`, RBAC по группам IdP, тенант — `k8s/access/tenant.sh` — [`../k8s/access/README.md`](../k8s/access/README.md) |
 
 ## IP-план
@@ -183,7 +202,7 @@
 | LB-пул Cilium | `192.168.88.200–240` |
 | IdP Keycloak (`sso.homelab.lan`) | `192.168.88.211` (Service LB `keycloak-http`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static.rsc`) |
 | Public Gateway (`sso.homelab.rupreht.ru`) | `192.168.88.220` (Cilium Gateway `public-gateway`, `bgp: advertise`, исключён из DHCP; dst-nat WAN:443 → `.220:443` только через MikroTik — `mikrotik/public-ingress.rsc`) |
-| Grafana и Alertmanager (`grafana.homelab.lan`, `alertmanager.homelab.lan`) | `192.168.88.212` (единый Cilium Gateway `monitoring-gateway`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`, маршрутизация по hostname/SNI, отдельные TLS-сертификаты `grafana-tls`/`alertmanager-tls` от `homelab-ca`; DNS A-записи на MikroTik — `mikrotik/dns-static-grafana.rsc`, `mikrotik/dns-static-alertmanager.rsc`; только LAN, в WAN не публикуется) |
+| Grafana, Alertmanager и Hubble UI (`grafana.homelab.lan`, `alertmanager.homelab.lan`, `hubble.homelab.lan`) | `192.168.88.212` (единый Cilium Gateway `monitoring-gateway`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`, маршрутизация по hostname/SNI, отдельные TLS-сертификаты `grafana-tls`/`alertmanager-tls`/`hubble-tls` от `homelab-ca`; DNS A-записи на MikroTik — `mikrotik/dns-static-grafana.rsc`, `mikrotik/dns-static-alertmanager.rsc`, `mikrotik/dns-static-hubble.rsc`; только LAN, в WAN не публикуется) |
 | Публичный Kubernetes API (`kube.homelab.rupreht.ru`) | WAN-IP `92.54.127.201`, TCP/6443 (dst-nat WAN:6443 → VIP `192.168.88.2:6443` — `mikrotik/kube-api-public-ingress.rsc`); A-запись Cloudflare (DNS only); новых LB-IP нет |
 | Динамический DHCP | `192.168.88.100–199` |
 
@@ -383,7 +402,9 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
   OpenTelemetry Operator 0.132.0/Collector в `monitoring` (Grafana — LAN
   `https://grafana.homelab.lan`, LB-IP `.212`; чарты в офлайн-наборе:
   `/opt/offline/charts/{kube-prometheus-stack-96.8.1,opentelemetry-operator-0.132.0,loki-7.7.0,tempo-3.2.2}.tgz`
-  — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md)), Hubble.
+  — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md)), Hubble
+  (Cilium: relay ×2/UI, метрики → VMAgent, алерты `hubble.rules`, дашборды,
+  UI — LAN `hubble.homelab.lan` на `.212` — [`../k8s/cilium/README.md`](../k8s/cilium/README.md)).
 
 ### Фаза 8 — Приёмка
 

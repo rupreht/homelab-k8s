@@ -1,0 +1,113 @@
+# Правила алертов по метрикам Hubble (openspec/changes/hubble-observability, D3).
+#
+# Назначение: VMAlert `ruler` (k8s/monitoring/victoriametrics.yaml) загружает
+# PrometheusRule с меткой release=monitoring и отправляет сработавшие алерты в
+# обе реплики Alertmanager → Telegram (маршрут receiver `alerts`).
+#
+# Метрики источник: cilium-agent `:9965/metrics` (ServiceMonitor kube-system/hubble,
+# release=monitoring) и hubble-relay `:9966/metrics` (ServiceMonitor
+# kube-system/hubble-relay, release=monitoring) — собирает VMAgent scraper в
+# VictoriaMetrics (retention 15d).
+#
+# Пороги — стартовые для лаборатории (низкий трафик) и все severity: warning:
+#   * POLICY_DENIED в hubble_drop_total исключён — это намеренные дропы
+#     network policy, а не сбой;
+#   * NXDOMAIN не считается отказом DNS (нормальный ответ); считаются только
+#     SERVFAIL/REFUSED и их доля против общего числа ответов > 20% за 5m;
+#   * 5xx — доля HTTP-ответов 5xx > 20% за 5m (метрика есть только у подов с
+#     L7-видимостью, поэтому при отсутствии трафика алерт не стреляет);
+#   * clamp_min в знаменателе защищает от деления на ноль.
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/monitoring/hubble-alerts.yaml
+#
+# Проверка:
+#   kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080
+#   curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+#     select(.name=="hubble.rules") | .rules[].name' | sort
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hubble-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+    app.kubernetes.io/part-of: homelab
+spec:
+  groups:
+    - name: hubble.rules
+      rules:
+        - alert: HubbleMetricsAbsent
+          expr: absent(up{namespace="kube-system",service="hubble-metrics"})
+          for: 15m
+          labels:
+            severity: warning
+            component: hubble
+          annotations:
+            summary: "Метрики Hubble отсутствуют в VictoriaMetrics"
+            description: >-
+              Нет ни одной цели `up{namespace="kube-system",service="hubble-metrics"}`:
+              проверьте ServiceMonitor kube-system/hubble, VMServiceScrape,
+              cilium-agent `:9965/metrics` и VMAgent.
+
+        - alert: HubbleMetricsTargetDown
+          expr: >-
+            up{namespace="kube-system",service=~"hubble-metrics|hubble-relay-metrics"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            component: hubble
+          annotations:
+            summary: "Цель метрик Hubble недоступна: {{ $labels.service }} ({{ $labels.instance }})"
+            description: >-
+              VMAgent не может скрейпить `{{ $labels.service }}` по адресу
+              `{{ $labels.instance }}` дольше 10 минут; проверьте поды
+              hubble-relay/cilium-agent в kube-system и порты 9965/9966.
+
+        - alert: HubbleDNSFailureRateHigh
+          expr: >-
+            sum(rate(hubble_dns_responses_total{rcode=~"SERVFAIL|REFUSED"}[5m]))
+            /
+            clamp_min(sum(rate(hubble_dns_responses_total[5m])), 0.001)
+            > 0.2
+          for: 10m
+          labels:
+            severity: warning
+            component: hubble
+          annotations:
+            summary: "Доля отказов DNS (SERVFAIL/REFUSED) через Hubble выше 20%"
+            description: >-
+              За последние 5 минут больше 20% DNS-ответов, наблюдаемых Hubble, —
+              SERVFAIL или REFUSED. Проверьте CoreDNS и апстрим-резолверы.
+              Метрика DNS появляется у подов с включённой L7-видимостью DNS.
+
+        - alert: HubbleDropRateHigh
+          expr: >-
+            sum by (node, reason) (rate(hubble_drop_total{reason!="POLICY_DENIED"}[5m])) > 5
+          for: 10m
+          labels:
+            severity: warning
+            component: hubble
+          annotations:
+            summary: "Высокий уровень дропов Hubble на {{ $labels.node }}: {{ $labels.reason }}"
+            description: >-
+              На ноде `{{ $labels.node }}` больше 5 дропов/с с причиной
+              `{{ $labels.reason }}` (кроме намеренных POLICY_DENIED) дольше
+              10 минут. Проверьте `hubble observe --verdict DROPPED` на ноде.
+
+        - alert: HubbleHTTP5xxRateHigh
+          expr: >-
+            sum(rate(hubble_http_responses_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(hubble_http_responses_total[5m])), 0.001)
+            > 0.2
+          for: 10m
+          labels:
+            severity: warning
+            component: hubble
+          annotations:
+            summary: "Доля HTTP 5xx в наблюдаемом Hubble трафике выше 20%"
+            description: >-
+              За последние 5 минут больше 20% HTTP-ответов, наблюдаемых Hubble, —
+              5xx. Проверьте Envoy/Gateway и бэкенды; метрика есть только у
+              подов с включённой L7-видимостью HTTP.

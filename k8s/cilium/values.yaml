@@ -130,6 +130,123 @@ envoy:
       cpu: 500m
       memory: 256Mi
 
+# --- Hubble: потоковая видимость L3–L7 + метрики для алертов ---------------
+# openspec/changes/hubble-observability, design D1–D2/D5.
+# Сервер Hubble в cilium-agent уже включён (enable-hubble=true); здесь
+# включаем relay (2 реплики, PDB, nuc1/nuc2), UI, метрики и дашборды.
+# mTLS relay↔agent — дефолт чарта (hubble.tls.enabled=true, auto.method=helm):
+# секреты hubble-server-certs/hubble-relay-client-certs генерирует чарт и
+# переиспользует через lookup при повторном upgrade (срок 365 дней).
+# ServiceMonitor'ы с меткой release=monitoring подхватывает VMAgent scraper
+# (k8s/monitoring/victoriametrics.yaml, namespaceSelector — все ns), оператор
+# VictoriaMetrics конвертирует их в VMServiceScrape. Сервисы метрик — headless
+# на портах 9965 (агенты) и 9966 (relay), снаружи не публикуются.
+# Образы Hubble — дефолты чарта 1.20.5 (digest'ы в images/common/images.list).
+hubble:
+  enabled: true
+  # Метрики для алертов (k8s/monitoring/hubble-alerts.yaml) и дашбордов:
+  # dns\drop\tcp\flow\icmp\http — минимум для DNS/дропов/HTTP-алертов.
+  metrics:
+    enabled:
+      - dns:query;ignoreAAAA
+      - drop
+      - tcp
+      - flow
+      - icmp
+      - http
+    enableOpenMetrics: true
+    port: 9965
+    serviceMonitor:
+      enabled: true
+      labels:
+        release: monitoring
+      interval: 30s
+      jobLabel: k8s-app
+    # Штатные 4 дашборда Hubble в namespace monitoring — их находит sidecar
+    # Grafana (kube-prometheus-stack: label grafana_dashboard=1,
+    # searchNamespace: ALL).
+    dashboards:
+      enabled: true
+      namespace: monitoring
+  relay:
+    enabled: true
+    # 2 реплики (active/active) на nuc1/nuc2 + PDB minAvailable: 1, как у
+    # cilium-operator: обновление/отказ ноды не оставляет Hubble UI без relay.
+    # nuc3 (4 CPU / ~3.9GiB) не используем — там vmstorage и Tempo.
+    replicas: 2
+    rollOutPods: true
+    priorityClassName: system-cluster-critical
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+      maxUnavailable: null
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+    # nodeAffinity nuc1/nuc2; дефолтный podAffinity чарта к cilium-agent на той
+    # же ноде сохраняется (на nuc1/nuc2 агенты есть), podAntiAffinity не даёт
+    # двум репликам relay оказаться на одной ноде.
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+                - key: k8s-app
+                  operator: In
+                  values:
+                    - hubble-relay
+            topologyKey: kubernetes.io/hostname
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - nuc1
+                    - nuc2
+    prometheus:
+      enabled: true
+      port: 9966
+      serviceMonitor:
+        enabled: true
+        labels:
+          release: monitoring
+        interval: 30s
+  ui:
+    enabled: true
+    replicas: 1
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - nuc1
+                    - nuc2
+    frontend:
+      resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+    backend:
+      resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+
 # Туннельный режим (VXLAN) — безопасный дефолт для одного интерфейса.
 # Для native-routing по BGP раскомментируйте (нужен маршрут pod-сети на MikroTik):
 # routingMode: native

@@ -1,0 +1,109 @@
+# LAN-вход Hubble UI (openspec/changes/hubble-observability, D4).
+#
+# Назначение: https://hubble.homelab.lan → Service kube-system/hubble-ui:80 на
+# общем LB-IP 192.168.88.212 через Gateway monitoring-gateway (listener'ы
+# http-hubble/https-hubble, TLS Secret hubble-tls от homelab-ca). HTTP :80 →
+# HTTPS :443 (301). В WAN не публикуется (dst-nat на .212 отсутствует), UI без
+# аутентификации — вход только из LAN, как у Grafana/Alertmanager.
+#
+# Почему ReferenceGrant в kube-system: hubble-ui живёт в kube-system, а
+# HTTPRoute — в monitoring (все маршруты мониторинга в одном namespace).
+# Gateway API запрещает cross-namespace backendRef без ReferenceGrant в
+# namespace backend'а (паттерн k8s/public-gateway/referencegrant-keycloak.yaml);
+# разрешение минимальное — только Service hubble-ui для HTTPRoute из monitoring.
+#
+# Предусловия:
+#   1) Gateway monitoring-gateway с listener'ами http-hubble/https-hubble
+#      (k8s/monitoring/monitoring-gateway.yaml);
+#   2) Secret monitoring/hubble-tls (k8s/monitoring/tls/issue-cert.sh
+#      hubble.homelab.lan → kubectl -n monitoring create secret tls hubble-tls);
+#   3) релиз Cilium с hubble.ui.enabled=true (Service kube-system/hubble-ui:80,
+#      k8s/cilium/values.yaml);
+#   4) A-запись hubble.homelab.lan → 192.168.88.212 в LAN DNS (mikrotik/dns-static-hubble.rsc).
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/monitoring/monitoring-gateway.yaml \
+#                 -f k8s/monitoring/hubble-ui-route.yaml
+#
+# Проверка:
+#   kubectl -n monitoring get httproute hubble -o \
+#     jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {end}'
+#     # -> Accepted=True ResolvedRefs=True
+#   kubectl -n kube-system get referencegrant hubble-ui-monitoring \
+#     -o jsonpath='{.spec.to[*].name}'   # -> hubble-ui
+#   curl -sk -o /dev/null -w '%{http_code}\n' \
+#     --resolve hubble.homelab.lan:443:192.168.88.212 https://hubble.homelab.lan/  # 200
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hubble-http-redirect
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: monitoring-gateway
+      sectionName: http-hubble
+  hostnames:
+    - hubble.homelab.lan
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+      matches:
+        - path:
+            type: PathPrefix
+            value: /
+---
+# HTTPS-маршрут: hubble.homelab.lan → Service kube-system/hubble-ui:80
+# (ReferenceGrant hubble-ui-monitoring ниже разрешает cross-namespace backendRef).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hubble
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: monitoring-gateway
+      sectionName: https-hubble
+  hostnames:
+    - hubble.homelab.lan
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: hubble-ui
+          namespace: kube-system
+          port: 80
+          weight: 1
+---
+# ReferenceGrant в namespace backend'а (kube-system): разрешить HTTPRoute из
+# monitoring ссылаться только на Service hubble-ui.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: hubble-ui-monitoring
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: monitoring
+  to:
+    - group: ""
+      kind: Service
+      name: hubble-ui

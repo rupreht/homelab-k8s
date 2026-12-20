@@ -1,0 +1,52 @@
+# L7 DNS-видимость для метрик Hubble (openspec/changes/hubble-observability).
+#
+# Назначение: метрика `dns` (hubble_dns_queries_total/hubble_dns_responses_total)
+# и алерт `HubbleDNSFailureRateHigh` появляются только тогда, когда DNS-трафик
+# идёт через L7-прокси Cilium (docs Cilium «Layer 7 Protocol Visibility»:
+# «L7 metrics ... are only emitted for pods that enable Layer 7 Protocol
+# Visibility»). Эта CiliumClusterwideNetworkPolicy включает DNS-видимость для
+# всех подов кластера: DNS-трафик на kube-dns :53 матчится wildcard-правилом
+# `dns: matchPattern "*"` и проксируется L7-прокси Cilium/Hubble.
+#
+# ВАЖНО: доступ НЕ ограничивается — `enableDefaultDeny` для ingress и egress
+# выключен (false), поэтому политика не переводит эндпоинты в default-deny и
+# пропускает весь остальной трафик как раньше; она лишь добавляет DNS L7-правило
+# с разрешением любых DNS-запросов. Существующие политики (например,
+# keycloak-admin-private-only) продолжают действовать независимо: default-deny
+# включается, если его требует любая другая политика.
+#
+# Почему не per-namespace политика: DNS-метрика и алерт должны покрывать весь
+# кластер, а не только один namespace; при этом сам прокси один (cilium-agent
+# на каждой ноде).
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/cilium/dns-visibility-policy.yaml
+#
+# Проверка:
+#   kubectl get ccnp dns-visibility -o jsonpath='{.metadata.name}{"\n"}'
+#   kubectl -n kube-system exec vmagent-... -- getent hosts kubernetes.default.svc.cluster.local
+#   # через 30s: curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=hubble_dns_queries_total' | jq
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: dns-visibility
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  description: "L7 DNS visibility for Hubble metrics (no default-deny)"
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": kube-system
+            "k8s:k8s-app": kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
