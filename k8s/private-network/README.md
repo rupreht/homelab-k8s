@@ -22,7 +22,7 @@ MikroTik 192.168.88.1 ──┬── nuc1 192.168.88.11 ── VIP 192.168.88.2
                         ├── nuc2 192.168.88.12 ── BGP 192.168.88.1 ↔ 192.168.88.11–13
                         └── nuc3 192.168.88.13 ── LB-IP .200–240 + L2-анонсы (^wl)
                                  │ Wi-Fi ~2.5–4.4 мс
-Приватная сеть 10.10.200.0/24 (eno1, 100 Mbps, без шлюза/DNS/DHCP, forwarding=0)
+Приватная сеть 10.10.200.0/24 (eno1, 100 Mbps, без шлюза/DNS/DHCP, forwarding=1)
                         nuc1 10.10.200.11 ── nuc2 10.10.200.12 ── nuc3 10.10.200.13
                         etcd peers/API/kubelet/InternalIP, VXLAN Cilium (~0.1 мс)
 ```
@@ -43,8 +43,9 @@ MikroTik 192.168.88.1 ──┬── nuc1 192.168.88.11 ── VIP 192.168.88.2
    (I219-V умеет 1G; кабель/свитч стоит проверить отдельно).
 3. `eno1` физически подключён к общему L2-сегменту (ранее получал DHCP
    `10.10.100.0/24` от `10.10.100.1`); изоляция логическая: статика без
-   шлюза/DNS/DHCP и `IPv4Forwarding=no`/`IPv6Forwarding=no` на `eno1`. Для
-   физической изоляции нужен отдельный свитч/VLAN (вне области change).
+   шлюза/DNS/DHCP. `IPv4Forwarding=yes` на `eno1` обязателен — иначе поды не
+   могут обращаться к `InternalIP` других нод (kubelet `:10250`, metrics-server).
+   Для физической изоляции нужен отдельный свитч/VLAN (вне области change).
 4. Кворум etcd 2/3: миграция строго по одной ноде, гейты между нодами; лидер
    kube-vip мигрируется последним.
 5. Скрипты применять с рабочей машины/нод из репозитория; секретов и реальных
@@ -95,13 +96,12 @@ Address=10.10.200.11/24   # .12/.13 на nuc2/nuc3
 DHCP=no
 IPv6AcceptRA=no
 LinkLocalAddressing=no
-IPv4Forwarding=no
-IPv6Forwarding=no
+IPv4Forwarding=yes
 ```
 
-> `IPForward=no` в systemd 257 объявлен устаревшим и не применялся
-> (`net.ipv4.conf.eno1.forwarding` оставался `1`) — используются
-> `IPv4Forwarding=no`/`IPv6Forwarding=no`. Файл `05-` сортируется раньше
+> `IPForward=` в systemd 257 объявлен устаревшим; используется
+> `IPv4Forwarding=yes` — forwarding на `eno1` нужен для трафика подов к
+> `InternalIP` других нод (kubelet `:10250`). Файл `05-` сортируется раньше
 > `10-dhcp-uplink.network` и перекрывает DHCP для `eno1`; устаревший
 > `20-static.network` (создан `nuc-setup` с `Name=eno1`) удаляется после бэкапа.
 
@@ -184,7 +184,8 @@ kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -
 ip -br addr show eno1                 # 10.10.200.11/24 (и .12/.13), адресов 10.10.100.x нет
 ip route show default                 # default via 192.168.88.1 dev wlp0s20f3 (wlo1 на nuc3)
 ip route get 1.1.1.1 | head -1        # via 192.168.88.1 dev wlp0s20f3/wlo1
-cat /proc/sys/net/ipv4/conf/eno1/forwarding   # 0
+cat /proc/sys/net/ipv4/conf/eno1/forwarding   # 1 (трафик подов к InternalIP других нод)
+kubectl top nodes                     # метрики nuc1/nuc2/nuc3 без <unknown>
 grep nameserver /etc/resolv.conf      # nameserver 192.168.88.1
 tail -1 /etc/hosts                    # 10.10.200.N nucN
 cat /etc/default/kubelet              # KUBELET_EXTRA_ARGS="--node-ip=10.10.200.N"
@@ -247,7 +248,8 @@ kubectl exec <под-на-nuc3> -- wget -q -O- -T 5 http://10.42.0.183:8080/heal
 | Симптом | Причина / решение |
 | --- | --- |
 | `etcd` не поднимается после правки манифеста | в `/etc/kubernetes/manifests` попал временный файл (`*.tmp`): kubelet читает все файлы каталога. Пишите временный файл в `/etc/kubernetes/.tmp-*` (как в `migrate-node.sh`) |
-| `net.ipv4.conf.eno1.forwarding = 1` | в systemd 257 `IPForward=no` устарел; используйте `IPv4Forwarding=no`/`IPv6Forwarding=no` |
+| `metrics-server`: `timeout to access kubelet` `https://10.10.200.12:10250/...`, `kubectl top nodes` — `<unknown>` для `nuc2`/`nuc3` | `IPv4Forwarding=no` на `eno1` блокирует пересылку трафика подов к `InternalIP` других нод; должно быть `IPv4Forwarding=yes` (исправлено change `fix-private-network-forwarding`) |
+| `IPForward=no` не применяется в systemd 257 | параметр устарел; используйте `IPv4Forwarding=yes` (или `IPv6Forwarding=`) |
 | `CiliumNode` с прежним `InternalIP` | cilium-agent записывает адрес только при старте: пересоздайте pod агента на ноде (`migrate-node.sh` делает это сам) |
 | VIP переехал на другую ноду во время миграции | штатный failover kube-vip при перезапуске apiserver лидера (наблюдалось `nuc3` → `nuc1`); проверьте `lease plndr-cp-lock` и `ip -4 addr show` на Wi-Fi |
 | `sysctl: команда не найдена` в ssh-сессии | `/sbin/sysctl` не в PATH неинтерактивной оболочки; читайте `/proc/sys/net/ipv4/conf/eno1/forwarding` или вызывайте `/sbin/sysctl` |

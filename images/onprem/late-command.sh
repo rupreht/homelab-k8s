@@ -113,7 +113,7 @@ fi
 
 # --- 3d. Приватная сеть кластера (10.10.200.0/24 на eno1) ------------------
 # Скрипт ставит /usr/local/sbin/nuc-private-net (идемпотентно): статический
-# адрес из 10.10.200.0/24 на eno1 без DHCP/шлюза/DNS, IPForward=no,
+# адрес из 10.10.200.0/24 на eno1 без DHCP/шлюза/DNS, IPv4Forwarding=yes,
 # /etc/hosts и --node-ip в /etc/default/kubelet. Автоматически не запускается:
 # адрес зависит от hostname (nuc1/nuc2/nuc3), поэтому после nuc-setup:
 #   sudo nuc-private-net   (см. k8s/private-network/README.md)

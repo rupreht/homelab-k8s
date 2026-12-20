@@ -565,6 +565,38 @@ kubelet принял временный `etcd.yaml.tmp` в `/etc/kubernetes/mani
 проверялся); идемпотентность `nuc-private-net` и `migrate-node.sh` проверена
 повторным запуском на всех трёх нодах.
 
+### 2026-12-20 — Исправление forwarding на `eno1` (`fix-private-network-forwarding`)
+
+Проблема: после миграции приватной сети `IPv4Forwarding=no` на `eno1` отключил
+пересылку трафика подов к `InternalIP` других нод: metrics-server не мог
+опросить kubelet на `10.10.200.12/13:10250`
+(`scraper.go: Failed to scrape node, timeout to access kubelet`), `kubectl top
+nodes` показывал `<unknown>` для `nuc2`/`nuc3`; `nc -w 3 -z 10.10.200.12 10250`
+из пода на `nuc1` завершался отказом, тогда как до `192.168.88.12:10250` —
+успешно. Временное `sysctl -w net.ipv4.conf.eno1.forwarding=1` на `nuc1`
+сразу восстановило доступ к `10.10.200.12/13:10250`.
+
+Исправлено: в `images/onprem/private-net-setup.sh` (`nuc-private-net`) и
+`/etc/systemd/network/05-private-net.network` на всех трёх нодах
+`IPv4Forwarding=yes` (вместо `IPv4Forwarding=no`/`IPv6Forwarding=no`); скрипт
+проверяет `net.ipv4.conf.eno1.forwarding=1`. Изоляция сохранена: статика без
+DHCP/шлюза/DNS, default route только через Wi-Fi; хостовый firewall не
+добавлялся. Пины и версии не менялись.
+
+Проверено 20.12.2026: `cat /proc/sys/net/ipv4/conf/eno1/forwarding` → `1` на
+`nuc1`/`nuc2`/`nuc3`; адреса `10.10.200.11–13/24` и единственный default route
+через Wi-Fi сохранены; `kubectl top nodes` показывает метрики всех трёх нод
+(без `<unknown>`), в логах metrics-server за последнюю минуту ошибок scrape
+нет; `nc -w 3 -z 10.10.200.12 10250` и `10.10.200.13 10250` из пода на `nuc1`
+— `rc=0`; `Cluster health 3/3` на всех нодах, BGP `established`, LB-IP
+`.210`/`.211` → `200`, VIP `.2:6443/livez` → `ok`.
+
+Отдельно (не относится к forwarding): kube-apiserver каждые 30 с пишет
+`oidc authenticator: initializing plugin: Get "https://sso.homelab.rupreht.ru/..."`
+— на нодах публичный hostname резолвится в WAN-IP `92.54.127.201` (нет
+split-horizon DNS `sso.homelab.rupreht.ru → 192.168.88.220`), это незавершённая
+раскатка change `enable-public-oidc-login` (ветка `feat/public-oidc-login`).
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

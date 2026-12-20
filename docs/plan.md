@@ -54,7 +54,7 @@
 > **Приватная сеть кластера (20.12.2026):** внутренний трафик кластера (etcd,
 > kube-apiserver, kubelet, overlay Cilium) переведён на проводную сеть
 > `10.10.200.0/24` (`eno1`, статика без DHCP/шлюза/DNS,
-> `IPv4Forwarding=no`/`IPv6Forwarding=no`): `nuc1` `.11`, `nuc2` `.12`, `nuc3`
+> `IPv4Forwarding=yes` — трафик подов к `InternalIP` других нод): `nuc1` `.11`, `nuc2` `.12`, `nuc3`
 > `.13`; Wi-Fi остался единственным uplink (LAN, VIP `192.168.88.2`, BGP с
 > MikroTik, LB-IP `192.168.88.200–240`, L2-анонсы `^wl`). Cilium BGP закреплён
 > на LAN-адресах через `CiliumBGPNodeConfigOverride`
@@ -104,7 +104,7 @@
 | Компонент | Фактическое состояние |
 | --- | --- |
 | Ноды / etcd | 3× `Ready control-plane` (v1.36.8, containerd 2.4.2); etcd — 3 участника, все `started` |
-| Внутренняя сеть кластера | `10.10.200.0/24` на `eno1` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без DHCP/шлюза/DNS, `IPv4Forwarding=no`; Node `InternalIP`, etcd peer/client, `kube-apiserver --advertise-address`, kubelet `--node-ip` и overlay Cilium — на приватной сети; Wi-Fi — единственный uplink (LAN/VIP/BGP/LB) — [`../k8s/private-network/README.md`](../k8s/private-network/README.md) |
+| Внутренняя сеть кластера | `10.10.200.0/24` на `eno1` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без DHCP/шлюза/DNS, `IPv4Forwarding=yes` (поды достигают `InternalIP` других нод); Node `InternalIP`, etcd peer/client, `kube-apiserver --advertise-address`, kubelet `--node-ip` и overlay Cilium — на приватной сети; Wi-Fi — единственный uplink (LAN/VIP/BGP/LB) — [`../k8s/private-network/README.md`](../k8s/private-network/README.md) |
 | Cilium | 1.20.5 (`kubeProxyReplacement=true`), по поду на каждой ноде |
 | BGP / LB IPAM | CRD применены, пул `lab-pool` (41 IP); BGP-сессии `192.168.88.1` на всех трёх нодах — `established` (router-id/localAddress закреплены на LAN-адресах через `CiliumBGPNodeConfigOverride`, next-hop `/32` — `192.168.88.11–13`), на MikroTik — 3× `ESTABLISHED`; L2-анонсы (`l2announcements.enabled` + `CiliumL2AnnouncementPolicy lab-l2`, интерфейсы `^wl`) — ARP на LB-IP отвечает лидер (lease `cilium-l2announce-…`) |
 | kube-vip | static pod на всех трёх нодах (`kube-vip-nuc1/2/3` `Running`); после патч-апгрейда 19.12.2026 лидер был `nuc3`, при миграции приватной сети 20.12.2026 VIP штатно переехал на `nuc1` (лидер `nuc1`). **Дефект `nuc3` снят (19.12.2026):** `vip_interface` на `nuc3` = `wlo1` (совпадает с интерфейсом ноды), на `nuc1`/`nuc2` — `wlp0s20f3`. Тест 02.12.2026 (выключен `nuc1`) VIP не переехал: одновременно пропал `nuc3`, etcd остался без кворума — разбор в README kube-vip; повторять тест только с одной выключенной нодой |
@@ -132,7 +132,7 @@
 | LB | Cilium LB IPAM + BGP Control Plane; L2-анонсы (ARP) — для клиентов из LAN `192.168.88.0/24` |
 | Pod / Service CIDR | `10.42.0.0/16` / `10.96.0.0/12` |
 | BGP | Cilium (ASN 64513) ↔ MikroTik (ASN 64512), eBGP |
-| Внутренняя сеть кластера | Приватная сеть `10.10.200.0/24` на `eno1` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без DHCP/шлюза/DNS, `IPv4Forwarding=no`; Wi-Fi (`wlp0s20f3`/`wlo1`) — единственный uplink: LAN, VIP, BGP, LB-IP, L2-анонсы — [`../k8s/private-network/README.md`](../k8s/private-network/README.md) |
+| Внутренняя сеть кластера | Приватная сеть `10.10.200.0/24` на `eno1` (`nuc1` `.11`, `nuc2` `.12`, `nuc3` `.13`): статика без DHCP/шлюза/DNS, `IPv4Forwarding=yes` (трафик подов к `InternalIP` других нод); Wi-Fi (`wlp0s20f3`/`wlo1`) — единственный uplink: LAN, VIP, BGP, LB-IP, L2-анонсы — [`../k8s/private-network/README.md`](../k8s/private-network/README.md) |
 | Ingress / L7 | Cilium Gateway API v1.6.3 (`GatewayClass cilium`; CRD — в офлайн-наборе preseed) — [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md); ingress-nginx — по необходимости |
 | CSI | TopoLVM 0.43.0 (Storage на LVM) — локальные тома в thin-pool `nuc-vg/topolvm_thinpool`; репликации нет (том живёт на одной ноде) — [`../k8s/storage/topolvm/README.md`](../k8s/storage/topolvm/README.md) |
 | PriorityClass | `high-priority` (2000000) / `medium-priority` (1005000) / `low-priority` (1000000); `high-priority` ограничен `ResourceQuota` + `ValidatingAdmissionPolicy` — [`../k8s/priority-classes/README.md`](../k8s/priority-classes/README.md) |

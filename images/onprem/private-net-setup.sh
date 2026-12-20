@@ -8,7 +8,8 @@
 #   ssh node sudo nuc-private-net
 #
 # Сеть логически изолирована: статический адрес из 10.10.200.0/24, без DHCP,
-# шлюза и DNS, IPv4Forwarding=no на eno1; Wi-Fi остаётся единственным uplink.
+# шлюза и DNS, IPv4Forwarding=yes на eno1 (трафик подов к InternalIP других
+# нод); Wi-Fi остаётся единственным uplink.
 # Идемпотентность: повторный запуск не меняет уже настроенное состояние
 # (networkd reconfigure выполняется только при изменении файла).
 
@@ -25,7 +26,7 @@ cat > /usr/local/sbin/nuc-private-net <<'RUNTIME'
 #
 # Что делает:
 #   * пишет /etc/systemd/network/05-private-net.network (статика без шлюза/DNS/DHCP,
-#     IPv4Forwarding=no/IPv6Forwarding=no, RequiredForOnline=no) — файл 05- сортируется раньше
+#     IPv4Forwarding=yes, RequiredForOnline=no) — файл 05- сортируется раньше
 #     10-dhcp-uplink.network и перекрывает DHCP для eno1;
 #   * убирает устаревший /etc/systemd/network/20-static.network, если он матчит eno1;
 #   * переводит запись своей hostname в /etc/hosts на приватный адрес (дубликаты
@@ -87,7 +88,8 @@ done
 # --- 1. /etc/systemd/network/05-private-net.network -------------------------
 NEW_CONTENT="$(cat <<EOF
 # Приватная сеть кластера (10.10.200.0/24, ${IFACE}): статика без шлюза/DNS/DHCP,
-# forwarding выключен — Wi-Fi остаётся единственным uplink.
+# forwarding включён (поды обращаются к InternalIP других нод, kubelet:10250);
+# Wi-Fi остаётся единственным uplink.
 # Создано nuc-private-net (k8s/private-network, images/onprem/private-net-setup.sh).
 [Match]
 Name=${IFACE}
@@ -100,8 +102,7 @@ Address=${PRIVATE_IP}/24
 DHCP=no
 IPv6AcceptRA=no
 LinkLocalAddressing=no
-IPv4Forwarding=no
-IPv6Forwarding=no
+IPv4Forwarding=yes
 EOF
 )"
 NET_CHANGED=0
@@ -196,9 +197,10 @@ if ip route show default | grep -q "dev ${IFACE}"; then
   ip route show default >&2
   exit 1
 fi
-fwd="$(cat "/proc/sys/net/ipv4/conf/${IFACE}/forwarding" 2>/dev/null || echo 1)"
-if [ "${fwd}" != "0" ]; then
-  echo "[nuc-private-net] ПРЕДУПРЕЖДЕНИЕ: net.ipv4.conf.${IFACE}.forwarding=${fwd} (ожидался 0; проверьте IPv4Forwarding=no в ${NETFILE})" >&2
+fwd="$(cat "/proc/sys/net/ipv4/conf/${IFACE}/forwarding" 2>/dev/null || echo 0)"
+if [ "${fwd}" != "1" ]; then
+  echo "[nuc-private-net] ОШИБКА: net.ipv4.conf.${IFACE}.forwarding=${fwd} (ожидался 1; проверьте IPv4Forwarding=yes в ${NETFILE})" >&2
+  exit 1
 fi
 log "OK: $(ip -br addr show "${IFACE}" | tr -s ' ')"
 log "default route: $(ip route show default | tr '\n' ' ')"
