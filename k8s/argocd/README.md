@@ -1,6 +1,6 @@
 # Argo CD — GitOps-контур лаборатории (пост-bootstrap манифесты)
 
-Argo CD (чарт `argo-cd` 10.20.12 / Argo CD `v3.6.6`, namespace `argocd`)
+Argo CD (чарт `argo-cd` 10.20.12, образ Argo CD `v3.6.7` — security-патч, namespace `argocd`)
 сверяет живой кластер с манифестами репозитория `homelab-k8s` и показывает
 расхождения (`Synced`/`OutOfSync`). Синхронизация — **вручную** (без
 `selfHeal`/`prune`): Argo CD — «глаза» GitOps, а не автоматический «мозг».
@@ -17,7 +17,7 @@ Argo CD (чарт `argo-cd` 10.20.12 / Argo CD `v3.6.6`, namespace `argocd`)
 - `apps/` — GitOps-манифесты: `homelab-project.yaml` (AppProject), `root/application.yaml` (app-of-apps), `<app>/application.yaml` для `monitoring-gateway`, `victoriametrics`, `keycloak`, `public-gateway`, `registry`;
 - `k8s/monitoring/argocd-alerts.yaml` — `PrometheusRule` (VMRule) алертов Argo CD;
 - `mikrotik/dns-static-argocd.rsc` — A-запись `argocd.homelab.lan → 192.168.88.213`;
-- `images/common/images.list` — образы `argoproj/argocd:v3.6.6` и `docker/library/redis:8.6.4-alpine` (те же дайджесты).
+- `images/common/images.list` — образы `argoproj/argocd:v3.6.7` и `docker/library/redis:8.6.4-alpine` (те же дайджесты).
 
 ## Схема
 
@@ -97,8 +97,8 @@ scp -O mikrotik/dns-static-argocd.rsc 192.168.88.1:/dns-static-argocd.rsc
 ssh 192.168.88.1 '/import file=dns-static-argocd.rsc'
 
 # 4. Образы в приватном registry (если ещё не залиты; дайджесты сохраняются)
-crane copy --insecure quay.io/argoproj/argocd:v3.6.6 \
-  192.168.88.210:5000/argoproj/argocd:v3.6.6
+crane copy --insecure quay.io/argoproj/argocd:v3.6.7 \
+  192.168.88.210:5000/argoproj/argocd:v3.6.7
 crane copy --insecure docker.io/library/redis:8.6.4-alpine \
   192.168.88.210:5000/docker/library/redis:8.6.4-alpine
 
@@ -248,7 +248,7 @@ kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.app\.kube
 
 | Параметр | Значение | Комментарий |
 | --- | --- | --- |
-| Версия | чарт `argo-cd` 10.20.12 / Argo CD `v3.6.6` | `--version 10.20.12`, образы с дайджестами — `values.yaml` |
+| Версия | чарт `argo-cd` 10.20.12 (appVersion `v3.6.6`), образ Argo CD `v3.6.7` (`global.image.tag`) | `--version 10.20.12`, образы с дайджестами — `values.yaml`; тег v3.6.7 переопределён явно: security-релиз (critical GHSA-32j2-vqvw-hj3m / GHSA-43vj-mr2c-f2gw, repo-server RCE, vulnerable 3.6.0–3.6.6), чарта с 3.6.7 ещё нет, CRD 3.6.6 == 3.6.7 |
 | Namespace | `argocd` | отдельный, метка `app.kubernetes.io/part-of: homelab` |
 | LB-IP / домен | `192.168.88.213` / `argocd.homelab.lan` | пул `.200–240`; only LAN, WAN dst-nat не настраивается |
 | Размещение | все поды на `nuc2` | `global.nodeSelector` (`kubernetes.io/os: linux` + `kubernetes.io/hostname: nuc2`) |

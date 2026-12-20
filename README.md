@@ -23,7 +23,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
   - `images/cloud` — Packer + cloud-образ Debian 13 → образ диска (raw/qcow2, ≈5,4 GiB) для облака (OpenStack/Glance) или VM
   - `images/onprem` — Debian 13.8 DVD-1 + preseed → загрузочный ISO, штатный установщик
 - Приватный registry в кластере (`192.168.88.210:5000`): [`k8s/registry/README.md`](k8s/registry/README.md)
-- GitOps-контур Argo CD `v3.6.6` (LAN `https://argocd.homelab.lan` → `192.168.88.213`, OIDC Keycloak, app-of-apps в `apps/`): [`k8s/argocd/README.md`](k8s/argocd/README.md)
+- GitOps-контур Argo CD `v3.6.7` (LAN `https://argocd.homelab.lan` → `192.168.88.213`, OIDC Keycloak, app-of-apps в `apps/`): [`k8s/argocd/README.md`](k8s/argocd/README.md)
 
 ## Кратко
 

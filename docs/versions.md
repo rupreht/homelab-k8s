@@ -5,10 +5,10 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **21.12.2026** (GitOps — чарт `argo-cd` 10.20.12 /
-Argo CD `v3.6.6`, образы `argoproj/argocd:v3.6.6`, `docker/library/redis:8.6.4-alpine`
-(дайджесты manifest list, копии в `192.168.88.210:5000`) — change
-`gitops-argocd`; ранее 21.12.2026 — Hubble — `hubble-relay:v1.20.5`,
+Дата последней проверки: **21.12.2026** (GitOps — чарт `argo-cd` 10.20.12
+(appVersion v3.6.6), образ `argoproj/argocd:v3.6.7` (security-патч, тег
+переопределён явно), `docker/library/redis:8.6.4-alpine` (дайджесты manifest
+list, копии в `192.168.88.210:5000`) — change `gitops-argocd`; ранее 21.12.2026 — Hubble — `hubble-relay:v1.20.5`,
 `hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6` (digest'ы из чарта Cilium
 1.20.5), метрики/алерты/UI — change `hubble-observability`; ранее 20.12.2026 —
 cilium-operator HA — 2 реплики, PDB `minAvailable: 1`, requests `100m/128Mi`,
@@ -48,7 +48,7 @@ tempo 1.24.4).
 | metrics-server | чарт **3.14.0** / app **0.9.0** | [`../k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | `metrics-server/metrics-server` |
 | kube-prometheus-stack (Grafana, Alertmanager, CRD, экспортёры; Prometheus отключён с 19.12.2026) | чарт **96.8.1** / app **v0.96.0** | [`../k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo prometheus-community/kube-prometheus-stack --versions` (18.12.2026) |
 | VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | чарт **victoria-metrics-operator 0.69.0** / оператор **v0.76.0** / VictoriaMetrics **v1.158.0** (образы `victoriametrics/operator:v0.76.0`, `operator:config-reloader-v0.76.0`, `vmagent`/`vmalert:v1.158.0`, `vmselect`/`vminsert`/`vmstorage:v1.158.0-cluster` — дайджесты в `images/common/images.list`) | [`../k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`../k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo vm/victoria-metrics-operator --versions` → 0.69.0 (19.12.2026); releases `VictoriaMetrics/operator` v0.76.0 (27.11.2026), `VictoriaMetrics/VictoriaMetrics` v1.158.0 (07.12.2026); дайджесты сверены `crane digest` 19.12.2026 |
-| Argo CD (GitOps-контур) | чарт **argo-cd 10.20.12** / app **v3.6.6**; образы `192.168.88.210:5000/argoproj/argocd:v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc` (manifest list; linux/amd64 — `sha256:e352a6f0c412cf3ab4cf094abf2f0587aebc944929270d57ada16c8e33465552`) и `192.168.88.210:5000/docker/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763` (linux/amd64 — `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1`) | [`../k8s/argocd/values.yaml`](../k8s/argocd/values.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_ARGOCD`), `images/cloud/scripts/05-assets.sh` | `argoproj/argo-helm` `index.yaml` (21.12.2026): последняя версия чарта 10.20.12 с `appVersion: v3.6.6` (sha256 `f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22`); апстрим-релиз Argo CD `v3.6.7` (15.12.2026) уже есть, но чарта с ним ещё нет — обновлять парой; дайджесты сверены `crane digest`/`crane digest --platform linux/amd64` 21.12.2026, копия в приватном registry сохраняет дайджест |
+| Argo CD (GitOps-контур) | чарт **argo-cd 10.20.12** (appVersion `v3.6.6`), образ **v3.6.7** (security-патч, тег переопределён в `global.image.tag`); `192.168.88.210:5000/argoproj/argocd:v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910` (manifest list; linux/amd64 — `sha256:8072bb32c65a4a95321c0fbb987924acdfe5ac7b5c4f00895e7ab7bd200e00f2`) и `192.168.88.210:5000/docker/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763` (linux/amd64 — `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1`) | [`../k8s/argocd/values.yaml`](../k8s/argocd/values.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_ARGOCD`), `images/cloud/scripts/05-assets.sh` | `argoproj/argo-helm` `index.yaml` (21.12.2026): 979 версий, последняя 10.20.12 (14.12.2026) с `appVersion: v3.6.6`, sha256 `f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22`; версий чарта с `appVersion: v3.6.7` — 0. Образ v3.6.7 (релиз 15.12.2026) — security-патч: critical GHSA-32j2-vqvw-hj3m (symlinks into .git → RCE на repo-server), critical GHSA-43vj-mr2c-f2gw (Kustomize Helm release name → RCE на repo-server), high GHSA-88wr-8qw5-5gwv (stored XSS в status badge), vulnerable `>=3.6.0, <3.6.7`; CRD `manifests/crds/*` v3.6.6 == v3.6.7 (sha256 совпали), поэтому тег переопределён явно под чартом 10.20.12. Дайджесты сверены `crane digest`/`crane digest --platform linux/amd64` 21.12.2026, копия в приватном registry сохраняет дайджест |
 | OpenTelemetry Operator (CRD/Collector) | чарт **0.132.0** / app **0.165.0** | [`../k8s/monitoring/`](../k8s/monitoring/), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo open-telemetry/opentelemetry-operator --versions` (18.12.2026) |
 | Loki (логи, single-binary) | чарт **7.7.0** / app **3.6.20** | [`../k8s/monitoring/loki-values.yaml`](../k8s/monitoring/loki-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/loki --versions` (18.12.2026) |
 | Tempo (трейсы, monolithic) | чарт **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (`sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731`) | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana-community/tempo --versions` → 3.2.2 / 3.1.2 (19.12.2026); релиз `grafana-community/helm-charts` `tempo-3.2.2` (11.12.2026); Tempo `v3.1.2` stable (10.12.2026, `prerelease: false`); `crane digest docker.io/grafana/tempo:3.1.2` 19.12.2026; чарт `grafana/tempo` 1.24.4 заморожен (`deprecated: true`), актуальный дом чарта — `grafana-community` |
@@ -980,7 +980,7 @@ HTTP → `301 https://hubble.homelab.lan:443/`, `getent hosts hubble.homelab.lan
 | Компонент | Пин | Где |
 | --- | --- | --- |
 | чарт `argo-cd` | `10.20.12` (app `v3.6.6`, sha256 `f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22`) | `images/onprem/build.sh` (`CHART_ARGOCD`), `images/cloud/scripts/05-assets.sh`, `/opt/offline/charts/argo-cd-10.20.12.tgz` |
-| `argoproj/argocd` | `v3.6.6` (manifest list `sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc`; linux/amd64 `sha256:e352a6f0…`) | `k8s/argocd/values.yaml` (`global.image`), `images/common/images.list`, `192.168.88.210:5000/argoproj/argocd` |
+| `argoproj/argocd` | `v3.6.7` (security-патч; manifest list `sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910`; linux/amd64 `sha256:8072bb32…`) | `k8s/argocd/values.yaml` (`global.image.tag` — переопределение appVersion чарта), `images/common/images.list`, `192.168.88.210:5000/argoproj/argocd` |
 | `docker/library/redis` | `8.6.4-alpine` (manifest list `sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763`; linux/amd64 `sha256:c64af41b…`) | `k8s/argocd/values.yaml` (`redis.image`), `images/common/images.list`, `192.168.88.210:5000/docker/library/redis` |
 
 Источник пинов: `curl -s https://api.github.com/repos/argoproj/argo-cd/releases/latest`
@@ -992,8 +992,21 @@ HTTP → `301 https://hubble.homelab.lan:443/`, `getent hosts hubble.homelab.lan
 `crane digest --platform linux/amd64` → `sha256:e352a6f0…`; `redis` —
 `sha256:2cc044fc…` / `sha256:c64af41b…`. Копии `crane copy --insecure` в
 приватный registry `192.168.88.210:5000` — дайджесты сохранились
-(`crane digest --insecure 192.168.88.210:5000/argoproj/argocd:v3.6.6` →
-`sha256:f9e5538c…`).
+(`crane digest --insecure 192.168.88.210:5000/argoproj/argocd:v3.6.7` →
+`sha256:a7a33ec4…`).
+
+**Образ argocd — v3.6.7, а не v3.6.6 (как в appVersion чарта)**: `v3.6.7`
+(15.12.2026) — security-релиз, закрывает critical GHSA-32j2-vqvw-hj3m и
+GHSA-43vj-mr2c-f2gw (RCE на repo-server из репозитория/Helm release name,
+vulnerable `>=3.6.0, <3.6.7`) и high GHSA-88wr-8qw5-5gwv (stored XSS), которые
+открыты в 3.6.6; чарта с `appVersion: v3.6.7` в `argo-helm` ещё нет
+(`index.yaml` — 0 версий). Переопределение тега под чартом 10.20.12 проверено:
+CRD `manifests/crds/*` v3.6.6 и v3.6.7 побайтно совпадают
+(`9fd0da3e…`/`084150a2…`/`98012884…`), шаблоны чарта берут `appVersion` только
+как дефолтный тег (`argo-cd.defaultTag`); после `helm upgrade --install` все
+5 подов на дайджесте `a7a33ec4…`, `argocd version --client` → `v3.6.7`,
+OIDC-редирект 303, Applications `Synced`/`Healthy`. Когда чарт обновится —
+патч-change «чарт + дайджест».
 
 Изменено: `k8s/argocd/` — `namespace.yaml`, `values.yaml` (чарт 10.20.12;
 `fullnameOverride: argocd`; `dex.enabled=false`, `notifications.enabled=false`,
@@ -1087,6 +1100,11 @@ true`); namespace `argocd` удалён. Остатки отката (tracking-�
 Идемпотентность: повторный `helm upgrade --install` — `STATUS: deployed` без
 пересоздания подов; повторный `kubectl apply -f k8s/argocd/argocd-gateway.yaml`
 — `unchanged`.
+
+Образ обновлён до `v3.6.7` (`helm upgrade --install` с новым `global.image.tag`):
+5 подов перекатились на `argoproj/argocd:v3.6.7@sha256:a7a33ec4…`, `argocd
+version --client` → v3.6.7, `/` → 200, `/auth/login` → 303 на Keycloak, все 5
+Applications `Synced`/`Healthy`; `count(argocd_app_info)` — 6.
 
 Ветка `feat/gitops-argocd`, PR #27; на время проверки ветки root Application
 смотрит `targetRevision: feat/gitops-argocd`; после merge PR — применить

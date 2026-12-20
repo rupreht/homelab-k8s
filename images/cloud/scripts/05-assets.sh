@@ -50,7 +50,7 @@ cat > "${DEST}/README.md" <<'EOF'
 | `charts/loki-7.7.0.tgz` | чарт Loki 7.7.0 / app 3.6.20 (observability) |
 | `charts/tempo-3.2.2.tgz` | чарт Tempo 3.2.2 / app 3.1.2 (observability) |
 | `charts/victoria-metrics-operator-0.69.0.tgz` | чарт VictoriaMetrics Operator 0.69.0 / app v0.76.0 (observability, alerting-fault-tolerance) |
-| `charts/argo-cd-10.20.12.tgz` | чарт Argo CD 10.20.12 / app v3.6.6 (gitops-argocd) |
+| `charts/argo-cd-10.20.12.tgz` | чарт Argo CD 10.20.12 / app v3.6.6, образ 3.6.7 (gitops-argocd) |
 | `README.md` | эта памятка |
 
 Helm-бинарник — `/usr/local/bin/helm` (v3.22.1).

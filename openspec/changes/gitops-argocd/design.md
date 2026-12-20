@@ -66,7 +66,7 @@
 
 ## Decisions
 
-### D1. Пины версий: чарт `argo-cd` 10.20.12 / Argo CD `v3.6.6`
+### D1. Пины версий: чарт `argo-cd` 10.20.12 / образ Argo CD `v3.6.7`
 
 Источник (проверено 21.12.2026):
 
@@ -84,10 +84,35 @@
   `kubeVersion: '>=1.25.0-0'` (кластер 1.36.8 — совместимо),
   `dependencies: redis-ha 4.38.0` (condition `redis-ha.enabled`).
 
-Пин — пара «чарт 10.20.12 / app v3.6.6»: поднимать образ `v3.6.7` под чарт
-10.20.12 без обновлённого чарта нельзя (чарт меняет RBAC/CRD/аргументы вместе
-с appVersion). Обновление до `v3.6.7` — отдельный патч-change после публикации
-чарта (как было с Tempo 1.24.4 → 3.2.2).
+Образ — **v3.6.7** (`crane digest quay.io/argoproj/argocd:v3.6.7` →
+`sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910`,
+linux/amd64 `sha256:8072bb32c65a4a95321c0fbb987924acdfe5ac7b5c4f00895e7ab7bd200e00f2`),
+тег переопределён явно в `values.yaml` (`global.image.tag`), потому что
+**v3.6.7 — security-релиз** (15.12.2026): закрывает critical
+GHSA-32j2-vqvw-hj3m («Symlinks into .git let a repository run commands on the
+repo-server») и GHSA-43vj-mr2c-f2gw («A Kustomize Helm release name can run
+commands in the repo-server»), vulnerable `>=3.6.0, <3.6.7`, плюс high
+GHSA-88wr-8qw5-5gwv (stored XSS в status badge) — в 3.6.6 (appVersion чарта)
+все они открыты.
+
+Почему переопределение тега под чартом 10.20.12 безопасно (проверено
+21.12.2026):
+- CRD `manifests/crds/{application,appproject,applicationset}-crd.yaml` между
+  v3.6.6 и v3.6.7 побайтно совпадают (sha256 `9fd0da3e…`, `084150a2…`,
+  `98012884…`) — чартовые CRD менять не нужно;
+- патч-релиз 3.6.7 меняет поведение кода (repo-server/GPG/helm/status-badge),
+  а не контракт деплоя; шаблоны чарта 10.20.12 используют `appVersion` только
+  как дефолтный тег образа (`argo-cd.defaultTag`), при заданном
+  `global.image.tag` он не применяется; метка `app.kubernetes.io/version`
+  получает v3.6.7;
+- `helm template` с values рендерит 6 образов
+  `192.168.88.210:5000/argoproj/argocd:v3.6.7@sha256:a7a33ec4…`, после
+  `helm upgrade --install` все 5 подов работают на этом дайджесте,
+  `argocd version --client` → `v3.6.7`, OIDC-редирект и Applications живы.
+
+Когда чарт `argo-helm` выпустит версию с `appVersion: v3.6.7` — обновить
+чарт по обычному патч-change (чарт + дайджест, `docs/versions.md`); до этого
+действует пин «чарт 10.20.12 + образ v3.6.7».
 
 ### D2. Профиль: без dex, notifications, redis-ha (applicationSet — урезан)
 
@@ -131,7 +156,7 @@ uninstall` CRD **не** удаляет — они остаются после о
 
 | Образ | Дайджест (manifest list, `crane digest <tag>`) | linux/amd64 child (`crane digest --platform linux/amd64`) | Откуда в чарте |
 | --- | --- | --- | --- |
-| `quay.io/argoproj/argocd:v3.6.6` | `sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc` | `sha256:e352a6f0c412cf3ab4cf094abf2f0587aebc944929270d57ada16c8e33465552` | `global.image` (дефолт `tag: ""` → `appVersion` чарта) |
+| `quay.io/argoproj/argocd:v3.6.7` (security-патч) | `sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910` | `sha256:8072bb32c65a4a95321c0fbb987924acdfe5ac7b5c4f00895e7ab7bd200e00f2` | `global.image` — тег переопределён явно (appVersion чарта 10.20.12 = v3.6.6) |
 | `ecr-public.aws.com/docker/library/redis:8.6.4-alpine` | `sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763` | `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1` | `redis.image` (дефолт чарта) |
 
 Пин в `values.yaml` — дайджест **manifest list** (тот, что отдаёт `crane digest`
@@ -144,8 +169,8 @@ uninstall` CRD **не** удаляет — они остаются после о
 
 ```bash
 # с машины оператора (есть интернет и crane), дайджесты сохраняются
-crane copy --insecure quay.io/argoproj/argocd:v3.6.6 \
-  192.168.88.210:5000/argoproj/argocd:v3.6.6
+crane copy --insecure quay.io/argoproj/argocd:v3.6.7 \
+  192.168.88.210:5000/argoproj/argocd:v3.6.7
 crane copy --insecure ecr-public.aws.com/docker/library/redis:8.6.4-alpine \
   192.168.88.210:5000/docker/library/redis:8.6.4-alpine
 ```
@@ -158,7 +183,7 @@ global:
   domain: argocd.homelab.lan
   image:
     repository: 192.168.88.210:5000/argoproj/argocd
-    tag: v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
+    tag: v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
     imagePullPolicy: IfNotPresent
 redis:
   image:
@@ -425,7 +450,7 @@ change'а) — иначе первая же синхронизация отка�
 публичного входа. Комментарии в обоих файлах объясняют «почему»; это и есть
 первый практический эффект drift-детекта Argo CD.
 
-Наблюдение о механике сравнения Argo CD v3.6.6: расхождением считаются
+Наблюдение о механике сравнения Argo CD v3.6.6/v3.6.7: расхождением считаются
 изменённые/удалённые поля из манифеста (например, метка
 `app.kubernetes.io/part-of`), а **лишние** поля, добавленные в живой объект и
 отсутствующие в манифесте (лишние метки/аннотации, `minReadySeconds`), —
@@ -452,9 +477,11 @@ change'а) — иначе первая же синхронизация отка�
   мониторинг это не влияет (Argo CD — не data plane). Смягчение: `nuc2`
   выбран как самая свободная нода; при необходимости `nodeSelector`
   снимается одной правкой values.
-- [Пин `v3.6.6` при вышедшем `v3.6.7`] → отставание на один патч до выхода
-  чарта; зафиксировано в `docs/versions.md`, обновление — отдельным
-  патч-change (чарт + дайджесты).
+- [Чарт 10.20.12 несёт appVersion `v3.6.6`, образ — `v3.6.7`] → до выхода
+  чарта с v3.6.7 держим переопределённый тег (без него открыты critical GHSA
+  repo-server RCE); безопасность подтверждена сравнением CRD v3.6.6/v3.6.7
+  (идентичны) и живым прогоном. Когда чарт обновится — патч-change на пару
+  «чарт + дайджест».
 - [Секреты] → токен репозитория (fine-grained PAT, read-only), OIDC-секрет,
   admin-пароль — вне git, в Secret'ах, создаваемых оператором; ротация/отзыв
   описаны в README. PAT привязан к аккаунту (а не к deploy key) — компромисс
@@ -534,8 +561,9 @@ change'а) — иначе первая же синхронизация отка�
 
 1. **Spec-First** — change `gitops-argocd`: proposal → дельта спеки
    `cluster/gitops-delivery` → design → tasks; код появляется на шаге apply.
-2. **Воспроизводимость и пины** — чарт `argo-cd` 10.20.12 (app `v3.6.6`),
-   дайджесты `argocd:v3.6.6` и `redis:8.6.4-alpine`, источник каждого пина
+2. **Воспроизводимость и пины** — чарт `argo-cd` 10.20.12, образ
+   `argocd:v3.6.7` (security-патч, тег переопределён явно) и
+   `redis:8.6.4-alpine`, источник каждого пина
    указан с командой и датой (D1, D3); `latest` не используется.
 3. **Идемпотентность и обратимость** — `helm upgrade --install`,
    `kubectl apply`, `crane copy`; порядок применения и откат описаны (D3,

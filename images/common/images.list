@@ -98,8 +98,10 @@ docker.io/victoriametrics/vminsert:v1.158.0-cluster@sha256:a4bc25e894965483d4198
 docker.io/victoriametrics/vmstorage:v1.158.0-cluster@sha256:fbb3c8db2e7ac232c331d2c20dc9afa356646175c73ee3a8ddc3dabcc250dbfd
 
 # --- Argo CD (openspec/changes/gitops-argocd) ----------------------------
-# Чарт argo-cd 10.20.12 (app Argo CD v3.6.6). Дайджесты — manifest list
-# (crane digest по тегу 21.12.2026), совпадают с копией в приватном
-# registry 192.168.88.210:5000. Пины — docs/versions.md.
-quay.io/argoproj/argocd:v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
+# Чарт argo-cd 10.20.12 (app v3.6.6), образ argocd — v3.6.7 (security-патч
+# GHSA-32j2-vqvw-hj3m / GHSA-43vj-mr2c-f2gw, переопределение тега образа;
+# CRD 3.6.6 == 3.6.7). Дайджесты — manifest list (crane digest по тегу
+# 21.12.2026), совпадают с копией в приватном registry 192.168.88.210:5000.
+# Пины — docs/versions.md.
+quay.io/argoproj/argocd:v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
 ecr-public.aws.com/docker/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763

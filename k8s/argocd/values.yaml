@@ -1,6 +1,7 @@
 # Argo CD — GitOps-контур лаборатории (openspec/changes/gitops-argocd).
 #
-# Чарт: argo-helm/argo-cd 10.20.12 (app Argo CD v3.6.6). Пины и источник —
+# Чарт: argo-helm/argo-cd 10.20.12 (appVersion v3.6.6), образ Argo CD v3.6.7
+# (security-патч, см. глобальный `global.image.tag`). Пины и источник —
 # docs/versions.md, решения — openspec/changes/gitops-argocd/design.md (D2, D3, D5).
 #
 # Установка (идемпотентно, порядок — в k8s/argocd/README.md):
@@ -10,7 +11,8 @@
 # Почему так:
 #   * образы — из приватного registry 192.168.88.210:5000 с дайджестами
 #     manifest list (закрытый контур: quay.io/ecr-public из кластера
-#     недоступны); те же дайджесты — в images/common/images.list;
+#     недоступны); те же дайджесты — в images/common/images.list; образ
+#     argocd — v3.6.7 (security-патч, см. комментарий у global.image.tag);
 #   * урезанная комплектация: dex (вход через Keycloak OIDC напрямую),
 #     notifications, applicationSet и redis-ha отключены — один кластер,
 #     один оператор, минимальное потребление памяти;
@@ -190,7 +192,11 @@ global:
   domain: argocd.homelab.lan
   image:
     repository: 192.168.88.210:5000/argoproj/argocd
-    tag: v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
+    # v3.6.7 — security-релиз (critical GHSA-32j2-vqvw-hj3m / GHSA-43vj-mr2c-f2gw,
+    # repo-server RCE; vulnerable 3.6.0–3.6.6); чарт 10.20.12 несёт appVersion
+    # v3.6.6, поэтому тег образа переопределён явно. CRD 3.6.6 == 3.6.7 (сверено
+    # sha256 manifests/crds/*), шаблоны чарта от патч-версии не зависят.
+    tag: v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
     imagePullPolicy: IfNotPresent
   # Все поды Argo CD — на nuc2 (самая свободная нода);
   # kubernetes.io/os: linux — дефолт чарта, сохраняем его явно.

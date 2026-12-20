@@ -118,7 +118,8 @@ CHART_TEMPO="https://github.com/grafana-community/helm-charts/releases/download/
 # оператор VictoriaMetrics (CRD VMCluster/VMAgent/VMAlert). Версия — из docs/versions.md.
 CHART_VICTORIA_METRICS_OPERATOR="https://github.com/VictoriaMetrics/helm-charts/releases/download/victoria-metrics-operator-0.69.0/victoria-metrics-operator-0.69.0.tgz"
 # GitOps-контур (openspec/changes/gitops-argocd): Argo CD — чарт argo-cd
-# 10.20.12 / app v3.6.6. Версия — из docs/versions.md, не latest.
+# 10.20.12 / app v3.6.6 (образ argocd в values — v3.6.7, security-патч).
+# Версия — из docs/versions.md, не latest.
 CHART_ARGOCD="https://github.com/argoproj/argo-helm/releases/download/argo-cd-10.20.12/argo-cd-10.20.12.tgz"
 
 # Gateway API CRD для Cilium Gateway API (k8s/gateway-api, k8s/cilium).

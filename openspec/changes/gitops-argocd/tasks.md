@@ -11,7 +11,15 @@
   → `sha256:e352a6f0c412cf3ab4cf094abf2f0587aebc944929270d57ada16c8e33465552`;
   `crane digest --platform linux/amd64 ecr-public.aws.com/docker/library/redis:8.6.4-alpine`
   → `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1`.
-  **Выполнено**: дайджесты перепроверены 21.12.2026: `argocd:v3.6.6` → `sha256:f9e5538c…` (manifest list; linux/amd64 `e352a6f0…`), `redis:8.6.4-alpine` → `sha256:2cc044fc…` (linux/amd64 `c64af41b…`); совпало с design D1/D3.
+  **Выполнено**: дайджесты перепроверены 21.12.2026: `argocd:v3.6.6` →
+  `sha256:f9e5538c…`, `redis:8.6.4-alpine` → `sha256:2cc044fc…`. Затем образ
+  argocd поднят до **v3.6.7** (security-патч: critical GHSA-32j2-vqvw-hj3m /
+  GHSA-43vj-mr2c-f2gw — repo-server RCE, vulnerable `>=3.6.0, <3.6.7`; high
+  GHSA-88wr-8qw5-5gwv — stored XSS): `sha256:a7a33ec4…` (manifest list;
+  linux/amd64 `8072bb32…`). Чарта `argo-cd` с `appVersion: v3.6.7` в
+  `argo-helm` нет (0 версий из 979), поэтому тег переопределён в
+  `values.yaml` (`global.image.tag`); CRD `manifests/crds/*` v3.6.6 и v3.6.7
+  побайтно совпали — см. design D1.
 - [x] 1.2 Скопировать образы в приватный registry теми же дайджестами
   (`crane copy --insecure ... 192.168.88.210:5000/...`), добавить обе строки
   (с дайджестами) в `images/common/images.list` в отдельный блок
@@ -21,7 +29,15 @@
   `repositories` есть `argoproj/argocd` и `docker/library/redis`;
   `kubectl -n argocd get pods -o jsonpath='{.items[*].spec.containers[*].image}'`
   (после установки) не содержит `quay.io`/`ecr-public.aws.com`.
-  **Выполнено**: образы скопированы `crane copy --insecure` в `192.168.88.210:5000/{argoproj/argocd:v3.6.6,docker/library/redis:8.6.4-alpine}` с теми же дайджестами (реврайт `ecr-public` → `docker.io/library/redis` — rate limit); строки добавлены в `images/common/images.list`; поды Argo CD запущены образами `192.168.88.210:5000/...`.
+  **Выполнено**: образы скопированы `crane copy --insecure` в
+  `192.168.88.210:5000/{argoproj/argocd:v3.6.7,docker/library/redis:8.6.4-alpine}`
+  с теми же дайджестами (реврайт `ecr-public` → `docker.io/library/redis` —
+  rate limit; `argocd:v3.6.7` — `sha256:a7a33ec4…`); строки в
+  `images/common/images.list`; поды Argo CD (`helm upgrade --install` с новым
+  `global.image.tag`) — все 5 на `192.168.88.210:5000/argoproj/argocd:v3.6.7@sha256:a7a33ec4…`,
+  `argocd version --client` → `v3.6.7`, OIDC-редирект 303, Applications
+  `Synced`/`Healthy`, drift-детект на v3.6.7 проверен (`OutOfSync` → sync →
+  `Synced`).
 - [x] 1.3 Добавить чарт в офлайн-набор: `CHART_ARGOCD` в
   `images/onprem/build.sh` (скачивание в `${ASSETS}/charts/argo-cd-10.20.12.tgz`),
   строку в таблицу-манифест `images/cloud/scripts/05-assets.sh`; скачать чарт
