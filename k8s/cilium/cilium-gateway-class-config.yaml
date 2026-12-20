@@ -1,0 +1,35 @@
+# CiliumGatewayClassConfig для GatewayClass `cilium` (change argocd-grpc-web-gateway).
+#
+# Зачем: в Cilium Gateway (cilium-envoy) по умолчанию включён фильтр
+# envoy.filters.http.grpc_web — он транслирует gRPC-web в gRPC
+# (content-type: application/grpc) и шлёт запрос в upstream. Кластеры Envoy
+# строятся по useDownstreamProtocolConfig, а TLS-листенер Cilium не
+# согласует ALPN h2 → до бэкенда запрос идёт по HTTP/1.1, и argocd-server
+# отвечает `404 page not found` (gRPC по HTTP/1.1 не работает). Из-за этого
+# `argocd login argocd.homelab.lan --grpc-web` падал с 404 и CLI ходил только
+# через kubectl port-forward.
+#
+# Решение: отключить трансляцию — gRPC-web-запрос доходит до argocd-server
+# без изменений и обрабатывается его собственным gRPC-web-обработчиком по
+# HTTP/1.1 (проверено: напрямую argocd-server отвечает 200 на такой запрос).
+# Опция действует на весь GatewayClass cilium (все Gateway лаборатории);
+# остальные LAN-входы отдают только HTTP/1.1 UI/REST и не затрагиваются.
+#
+# Почему не в values.yaml Cilium: чарт cilium-1.20.5 не поддерживает
+# CiliumGatewayClassConfig/parametersRef — ресурс и привязка применяются
+# отдельно (порядок — k8s/cilium/README.md, раздел «Gateway API (L7)»):
+#   1) kubectl apply -f k8s/cilium/cilium-gateway-class-config.yaml
+#   2) kubectl patch gatewayclass cilium --type merge -p \
+#        '{"spec":{"parametersRef":{"group":"cilium.io","kind":"CiliumGatewayClassConfig","name":"cilium-homelab","namespace":"kube-system"}}}'
+# Обе команды идемпотентны. CRD ciliumgatewayclassconfigs.cilium.io
+# (cilium.io/v2alpha1) ставится чартом Cilium.
+apiVersion: cilium.io/v2alpha1
+kind: CiliumGatewayClassConfig
+metadata:
+  name: cilium-homelab
+  namespace: kube-system
+spec:
+  description: "homelab Gateway defaults (no grpc-web translation)"
+  httpOptions:
+    grpcWebTranslation:
+      enabled: false

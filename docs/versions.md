@@ -1112,6 +1112,40 @@ homelab-root` → все 6 Applications `Synced`/`Healthy` на ревизии `
 change заархивирован: спека `openspec/specs/cluster/gitops-delivery/spec.md`,
 запись — `openspec/changes/archive/2026-12-21-gitops-argocd/`.
 
+### 21.12.2026 — CLI Argo CD через LAN-gateway (change `argocd-grpc-web-gateway`)
+
+Проблема: `argocd login argocd.homelab.lan --grpc-web` через Cilium Gateway
+получал `404 page not found` (`POST /session.SessionService/Create`,
+`grpc-status: 12`), CLI работал только через `kubectl port-forward`. Причина:
+`cilium-envoy` транслирует gRPC-web в gRPC (`content-type: application/grpc`),
+а кластер бэкенда — `useDownstreamProtocolConfig`, TLS-листенер без ALPN `h2`
+→ до `argocd-server` запрос идёт по HTTP/1.1, где gRPC не работает. Патч
+Service `argocd-server` `appProtocol: kubernetes.io/h2c` не помог (Cilium
+1.20.5 его игнорирует). Решение: `CiliumGatewayClassConfig` `cilium-homelab`
+(`kube-system`) с `httpOptions.grpcWebTranslation.enabled: false` + `GatewayClass
+cilium.spec.parametersRef` (манифест
+`k8s/cilium/cilium-gateway-class-config.yaml`, чарт `cilium-1.20.5`
+`parametersRef` не умеет). Версии не менялись (Cilium 1.20.5, чарт `argo-cd`
+10.20.12, CRD Gateway API v1.6.3).
+
+Проверено: фильтры Envoy у `cilium-gateway-argocd-gateway` —
+`envoy.filters.http.grpc_stats,envoy.filters.http.router` (без `grpc_web`);
+gRPC-web `curl` — `HTTP/1.1 200 OK`, `grpc-status: 13` (`cardinality
+violation…`); `argocd login argocd.homelab.lan --grpc-web --skip-test-tls
+--username admin --password invalid` — `rpc error: code = Unauthenticated
+… Invalid username or password` (не 404); регрессия LAN-входов: Grafana `302`,
+Alertmanager `200`, `sso.homelab.lan` `302`, UI Argo CD `200`, REST
+`/api/v1/session` — `Invalid username or password`, `/auth/login` → `303` на
+Keycloak; `argocd login` без `--skip-test-tls` печатает `WARNING: server is
+not configured with TLS` (TLS-проба CLI не проходит — листенер без ALPN `h2`),
+поэтому `--skip-test-tls` обязателен. Идемпотентность: повторные `kubectl
+apply -f k8s/cilium/cilium-gateway-class-config.yaml` (`unchanged`) и `kubectl
+patch gatewayclass cilium …` (`patched (no change)`). Откат проверен: `remove
+/spec/parametersRef` → фильтр `grpc_web` возвращается в `CiliumEnvoyConfig`,
+gRPC-web снова `404`; повторный `patch` → `200` (Envoy применяет конфиг через
+несколько секунд). Запись в спеку — при архивации change
+(`openspec/specs/cluster/gitops-delivery/spec.md`).
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

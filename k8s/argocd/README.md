@@ -119,7 +119,9 @@ kubectl -n argocd rollout restart deploy/argocd-server
 kubectl apply -f apps/homelab-project.yaml -f apps/root/application.yaml
 
 # 9. CLI и синхронизация root → дочерних Applications
-argocd login argocd.homelab.lan --grpc-web
+#    (--skip-test-tls: TLS-проба CLI не проходит, TLS-листенер Cilium без ALPN h2,
+#     см. «Почему так»; --plaintext не использовать — снаружи HTTPS на Gateway)
+argocd login argocd.homelab.lan --grpc-web --skip-test-tls
 argocd app sync homelab-root
 argocd app sync monitoring-gateway
 argocd app sync victoriametrics
@@ -148,6 +150,18 @@ kubectl apply -f k8s/monitoring/argocd-alerts.yaml
 - **TLS на Gateway** (`configs.params."server.insecure": true`): до
   `argocd-server:80` внутри кластера идёт plaintext, сертификат — на
   Cilium Gateway (`argocd-tls`).
+- **CLI через gateway по gRPC-web**: `cilium-envoy` по умолчанию транслирует
+  gRPC-web в gRPC поверх HTTP/1.1, и `argocd-server` отвечал `404 page not
+  found`. Вход CLI — `argocd login argocd.homelab.lan --grpc-web
+  --skip-test-tls`; работает благодаря отключённой трансляции в
+  `CiliumGatewayClassConfig cilium-homelab`
+  ([`../cilium/cilium-gateway-class-config.yaml`](../cilium/cilium-gateway-class-config.yaml),
+  [`../cilium/README.md`](../cilium/README.md) → «gRPC-web через Gateway»).
+  `--skip-test-tls` обязателен: TLS-проба CLI не проходит (Cilium-листенер не
+  согласует ALPN `h2`), а `--insecure` не нужен — сертификат `homelab-ca`
+  проверяется штатно. Альтернатива без gateway: `kubectl -n argocd
+  port-forward svc/argocd-server 8080:80` + `argocd login localhost:8080
+  --plaintext --skip-test-tls`.
 - **OIDC**: `argocd-cm` → `oidc.config` (issuer `https://sso.homelab.lan/realms/homelab`,
   `clientID: argocd`, `clientSecret: $oidc.keycloak.clientSecret`, `rootCA` —
   публичный сертификат `homelab-ca`, копия `k8s/keycloak/tls/homelab-ca.crt`).
@@ -192,6 +206,13 @@ kubectl -n argocd get applications.argoproj.io
 kubectl -n argocd get appproject homelab -o jsonpath='{.spec.sourceRepos}{"\n"}{.spec.destinations}'
 argocd app list
 
+# CLI через LAN-gateway (без kubectl port-forward)
+argocd login argocd.homelab.lan --grpc-web --skip-test-tls
+argocd app list
+curl -s -D - -o /dev/null -X POST https://argocd.homelab.lan/session.SessionService/Create \
+  -H 'Content-Type: application/grpc-web+proto' --data-binary '' | rg -iE '^HTTP|^grpc'
+#   HTTP/1.1 200 OK, grpc-status: 13 (не 404 page not found)
+
 # Метрики Argo CD в VictoriaMetrics
 kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
 curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=count(argocd_app_info)' | jq -r '.status'
@@ -205,7 +226,10 @@ kubectl -n argocd get servicemonitor -o jsonpath='{.items[*].metadata.labels.rel
 HTTPS отвечает `200`/`302`, HTTP — `301` на HTTPS, сертификат от
 `homelab-ca`; `/auth/login` редиректит на `sso.homelab.lan` с `client_id=argocd`;
 `argocd app list` показывает `homelab-root` + 5 дочерних Applications в
-`Synced`/`Healthy`; `count(argocd_app_info)` возвращает ненулевое число
+`Synced`/`Healthy`; `argocd login argocd.homelab.lan --grpc-web
+--skip-test-tls` проходит через gateway, а `POST
+/session.SessionService/Create` с `Content-Type: application/grpc-web+proto`
+отвечает `200` с `grpc-status` (не `404 page not found`); `count(argocd_app_info)` возвращает ненулевое число
 серий при `status: success`.
 
 ### Проверка drift-детекта (ручное изменение)
@@ -267,7 +291,9 @@ kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.app\.kube
 
 | Симптом | Причина и решение |
 | --- | --- |
-| `argocd login` зависает / `context deadline exceeded` | CLI по умолчанию использует gRPC, а HTTPRoute Gateway проксирует только HTTP/1.1 → `argocd login argocd.homelab.lan --grpc-web`; либо `kubectl -n argocd port-forward svc/argocd-server 8080:80` (без гейтвея) |
+| `argocd login` зависает / `context deadline exceeded` | CLI по умолчанию использует gRPC (HTTP/2), а TLS-листенер Cilium Gateway не согласует ALPN `h2` → использовать `argocd login argocd.homelab.lan --grpc-web --skip-test-tls`; либо `kubectl -n argocd port-forward svc/argocd-server 8080:80` + `argocd login localhost:8080 --plaintext --skip-test-tls` |
+| `WARNING: server is not configured with TLS. Proceed (y/n)?` при `argocd login` | штатное поведение CLI при `server.insecure: true`: TLS-проба CLI не проходит (листенер Cilium без ALPN `h2`), ответ `y` уводит CLI на `http://` (через Gateway — `404`). Добавить `--skip-test-tls` (сертификат при этом всё равно проверяется) |
+| `404 page not found` на `/session.SessionService/Create` (`argocd login --grpc-web`) | `cilium-envoy` транслирует gRPC-web в gRPC поверх HTTP/1.1 (бэкенд отвечает `404 page not found`). Фикс: `CiliumGatewayClassConfig cilium-homelab` (`httpOptions.grpcWebTranslation.enabled: false`) + `GatewayClass cilium.spec.parametersRef` — [`../cilium/cilium-gateway-class-config.yaml`](../cilium/cilium-gateway-class-config.yaml), [`../cilium/README.md`](../cilium/README.md) → «gRPC-web через Gateway»; проверка: `kubectl -n argocd get ciliumenvoyconfig cilium-gateway-argocd-gateway -o json` без `envoy.filters.http.grpc_web` |
 | `Repository unreachable` / `ComparisonError` | `repo-server` не может доступиться до `github.com:443`: проверьте `kubectl -n argocd logs deploy/argocd-repo-server`; для приватного репозитория — Secret `repo-homelab` с PAT (`argocd.argoproj.io/secret-type: repository`, `type: git`, `url`, `username`, `password`) |
 | OIDC-кнопка не ведёт на Keycloak / `oidc: invalid client secret` | секрет клиента в `argocd-secret` не совпадает с Keycloak (Clients → argocd → Credentials) → поправить `oidc.keycloak.clientSecret` и `kubectl -n argocd rollout restart deploy/argocd-server`; проверить `oidc.config` в `argocd-cm` |
 | `x509: certificate signed by unknown authority` при OIDC | в `oidc.config.rootCA` устаревший/неверный CA: перенести `k8s/keycloak/tls/homelab-ca.crt` в `values.yaml` (`oidc.config.rootCA`) и обновить релиз |
