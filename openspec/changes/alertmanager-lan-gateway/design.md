@@ -6,134 +6,153 @@
 
 - Cilium 1.20.5, `gatewayAPI.enabled=true`, LB IPAM (`CiliumLoadBalancerIPPool`
   `lab-pool` `192.168.88.200–240`), BGP Control Plane + L2-анонсы
-  (`k8s/cilium/values.yaml`) — LAN-вход через `GatewayClass cilium` уже
-  отработан на `grafana-gateway` (LB-IP `.212`) и `keycloak-http` (`.211`).
-- Образец LAN-входа Grafana: `k8s/monitoring/grafana-gateway.yaml` (Gateway +
-  HTTPRoute-редирект + HTTPRoute), сертификат — `k8s/monitoring/tls/issue-cert.sh`
-  (CA `homelab-ca` в `~/.homelab-ca`, ключ вне git), Secret `grafana-tls`,
-  DNS — `mikrotik/dns-static-grafana.rsc`.
+  (`k8s/cilium/values.yaml`); занятые LB-IP: `.210` registry (`:5000`),
+  `.211` `keycloak-gateway`, `.212` `grafana-gateway`, `.220` `public-gateway`.
+- `k8s/monitoring/grafana-gateway.yaml`: Gateway `grafana-gateway` (LB-IP `.212`,
+  TLS Secret `grafana-tls`) + HTTPRoute `grafana` и редирект 80→443.
 - Alertmanager: 2 реплики (`alertmanagerSpec.replicas: 2`, anti-affinity,
   PVC 1Gi), Service `monitoring-kube-prometheus-alertmanager`
-  (`9093/TCP, 8080/TCP`, ClusterIP) в ns `monitoring`; `--web.route-prefix`
-  по умолчанию `/`, UI и `/api/v2/*` отдаются от корня (проверено
-  port-forward'ом: `/` → 200, `/-/ready` → OK).
-- LAN DNS раздаёт MikroTik (`192.168.88.1`): `grafana.homelab.lan` уже
-  резолвится из LAN в `.212`; пул `.200–240` исключён из DHCP
-  (`mikrotik/dhcp-reservations.rsc`).
-- Свободные LB-IP: `.213` (первый после `.211`/`.212`, `.220` занят
-  `public-gateway`).
+  (`9093/TCP, 8080/TCP`, ClusterIP) в ns `monitoring`; UI и `/api/v2/*` отдаютcя
+  от корня.
+- Сертификаты LAN-входов мониторинга — `k8s/monitoring/tls/issue-cert.sh`
+  (`homelab-ca` в `~/.homelab-ca`, ключ вне git): `grafana.homelab.lan`
+  (`grafana-tls`) и `alertmanager.homelab.lan` (`alertmanager-tls`).
+- MikroTik (LAN DNS, `192.168.88.1`): `grafana.homelab.lan → 192.168.88.212`
+  уже настроен (`mikrotik/dns-static-grafana.rsc`), пул `.200–240` исключён из
+  DHCP.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- LAN-вход `https://alertmanager.homelab.lan` на LB-IP `192.168.88.213` с
-  TLS от `homelab-ca`, по образцу `grafana.homelab.lan`;
-- HTTP :80 → HTTPS 301;
-- воспроизводимость: манифест + скрипт сертификата + `.rsc`-скрипт DNS + README.
+- один LB-IP `192.168.88.212` и один Gateway `monitoring-gateway` для
+  `https://grafana.homelab.lan` и `https://alertmanager.homelab.lan`;
+- SNI/Host-маршрутизация с раздельными сертификатами `homelab-ca`;
+- HTTP :80 → HTTPS 301 для обоих hostname;
+- воспроизводимость: один манифест + скрипт сертификата + `.rsc` DNS + README.
 
 **Non-Goals:**
 
-- WAN-публикация и аутентификация Alertmanager UI (см. Риски);
-- изменения `grafana-gateway` / `public-gateway` / `mikrotik/bgp.rsc`;
-- правки конфигурации Alertmanager (receiver'ы, маршруты, шаблоны Telegram).
+- перенос `sso.homelab.lan` (`.211`), `public-gateway` (`.220`) и registry
+  (`.210:5000`) на `.212` — отдельные изменения/невозможно без смены TLS-модели;
+- WAN-публикация и аутентификация Alertmanager UI;
+- правки конфигурации Alertmanager.
 
 ## Decisions
 
-### D1. Отдельный Gateway `alertmanager-gateway` с LB-IP `.213`
+### D1. Один Gateway `monitoring-gateway` на `.212` (SNI по hostname)
 
-Копия подхода `grafana-gateway`: `gatewayClassName: cilium`, аннотация
-`lbipam.cilium.io/ips: "192.168.88.213"` на `spec.infrastructure` (так Cilium
-закрепляет адрес за сгенерированным Service), метка `bgp: advertise` — `/32`
-анонсируется в MikroTik. Альтернатива «добавить listener/route в
-`grafana-gateway`» отклонена: другой hostname, общий ресурс связал бы откат и
-изменения двух сервисов; пул `.200–240` вмещает и `.213`.
+Gateway API позволяет несколько listener'ов на одном порту, если у них разные
+`hostname`; Cilium/Envoy выбирает сертификат по SNI. Состав Gateway
+`monitoring-gateway` (ns `monitoring`, `gatewayClassName: cilium`, аннотация
+`lbipam.cilium.io/ips: "192.168.88.212"`, метка `bgp: advertise`):
 
-Listener'ы: `http` (80) и `https` (443) с `hostname: alertmanager.homelab.lan`,
-`allowedRoutes.namespaces.from: Same` (роут в том же ns `monitoring`), TLS
-`mode: Terminate` с `certificateRefs: alertmanager-tls`.
+- `http-grafana` (HTTP/80, `hostname: grafana.homelab.lan`);
+- `http-alertmanager` (HTTP/80, `hostname: alertmanager.homelab.lan`);
+- `https-grafana` (HTTPS/443, `hostname: grafana.homelab.lan`, TLS Terminate →
+  Secret `grafana-tls`);
+- `https-alertmanager` (HTTPS/443, `hostname: alertmanager.homelab.lan`, TLS
+  Terminate → Secret `alertmanager-tls`).
+
+`allowedRoutes.namespaces.from: Same` — все HTTPRoute в ns `monitoring`.
+
+HTTPRoute'ы: `grafana-http-redirect`, `alertmanager-http-redirect` (RequestRedirect
+→ https 301), `grafana` (→ `grafana:80`), `alertmanager`
+(→ `monitoring-kube-prometheus-alertmanager:9093`).
+
+Альтернативы: (а) один listener HTTPS без hostname с SAN-сертификатом на оба
+имени — потребовал бы перевыпуска сертификатов и смешал бы два независимых
+сертификата; (б) два Gateway на одном LB-IP — Cilium LB IPAM не выдаёт один IP
+двум сервисам. Выбран вариант с двумя hostname-listener'ами.
+
+Файлы: `k8s/monitoring/monitoring-gateway.yaml` заменяет
+`k8s/monitoring/grafana-gateway.yaml` и `k8s/monitoring/alertmanager-gateway.yaml`.
+Порядок переключения: удалить старые Gateway (освобождают `.212`), применить
+новый — короткое (секунды) окно недоступности LAN-входа мониторинга. LB-IP `.213`
+не используется.
 
 ### D2. TLS от `homelab-ca`, скрипт `issue-cert.sh` параметризован
 
-Сертификат `alertmanager.homelab.lan` подписывается тем же лабораторным CA
-`homelab-ca`, что уже доверен нодам и ноутбукам (см. `k8s/monitoring/README.md`
-и `openspec/specs/access/developer-access`). `k8s/monitoring/tls/issue-cert.sh`
-обобщается: необязательный аргумент — DNS-имя (по умолчанию
-`grafana.homelab.lan`), каталог ключей — `$CA_DIR/<первая метка DNS-имени>`
-(`grafana` / `alertmanager`), прежние вызовы без аргумента и переменные
-`CERT_NAME`/`CERT_OUT_DIR`/`CERT_DAYS`/`HOMELAB_CA_DIR` работают как раньше.
-Приватный ключ и CA остаются вне git (`~/.homelab-ca`); в кластер кладётся
-Secret `alertmanager-tls` (ns `monitoring`) командой из README.
+`k8s/monitoring/tls/issue-cert.sh` принимает необязательный аргумент — DNS-имя
+(по умолчанию `grafana.homelab.lan`), каталог ключей — `$CA_DIR/<первая метка>`
+(`grafana` / `alertmanager`); прежние вызовы и переменные
+(`CERT_NAME`/`CERT_OUT_DIR`/`CERT_DAYS`/`HOMELAB_CA_DIR`) работают как раньше.
+Приватные ключи и CA — вне git (`~/.homelab-ca`), в кластере — Secret'ы
+`grafana-tls` и `alertmanager-tls`.
 
-### D3. Backend — Service `monitoring-kube-prometheus-alertmanager:9093`
+### D3. Backend — существующие Service'ы, plaintext внутри кластера
 
-HTTPRoute ведёт на существующий Service, порт `9093` (plaintext HTTP внутри
-кластера; внешний TLS терминирован на Gateway). Alertmanager за `--web.route-prefix=/`
-отдаёт UI и `/api/v2/*` от корня, `--web.external-url` не задаётся: ссылки в UI
-относительные, отдельные настройки `alertmanagerSpec` не требуются. Реплики
-Alertmanager остаются в gossip-кластере по pod-IP — Gateway ходит только в
-Service (round-robin на готовые реплики).
+`grafana:80` и `monitoring-kube-prometheus-alertmanager:9093`; TLS терминирован
+на Gateway. Alertmanager за `--web.route-prefix=/` отдаёт UI и `/api/v2/*` от
+корня, отдельные настройки `alertmanagerSpec` не нужны. Реплики Alertmanager
+остаются в gossip-кластере по pod-IP.
 
 ### D4. MikroTik: только LAN DNS-запись
 
 `mikrotik/dns-static-alertmanager.rsc` (по образцу `dns-static-grafana.rsc`):
-SETTINGS (`dnsName=alertmanager.homelab.lan`, `dnsAddress=192.168.88.213`,
+SETTINGS (`dnsName=alertmanager.homelab.lan`, `dnsAddress=192.168.88.212`,
 `dnsTtl=1d`, `lanPrefix=192.168.88.`), sanity-проверки, create-if-missing,
-отчёт `:put`. WAN не трогаем: dst-nat/forward для `.213` не добавляются
-(в `.200–240` из WAN проброшен только `.220` — `public-ingress.rsc`).
+отчёт `:put`. WAN не трогаем: dst-nat/forward для `.212` не добавляются.
 
 ## Риски / Trade-offs
 
-- [UI Alertmanager без аутентификации] → любой клиент в LAN может создавать
-  silences/читать алерты. Митигация: публикуем только в LAN (как Grafana),
-  WAN закрыт; при потребности в SSO — отдельный change (прокси с OIDC).
-- [Кворум etcd / ёмкость `nuc3`] → change не добавляет подов: переиспользуются
-  существующие 2 реплики Alertmanager и Cilium Gateway; рестартов control-plane
-  нет.
-- [Закрытый контур] → новых образов и чартов нет; Cilium Gateway API и
-  `homelab-ca` уже в кластере.
-- [DNS на MikroTik] → без импорта `.rsc` имя не резолвится из LAN (при этом
-  доступ по `--resolve` работает); импорт выполняет оператор, скрипт
-  идемпотентен.
-- [Чужой Host] → Listener и HTTPRoute матчат только
-  `alertmanager.homelab.lan`; запрос с иным Host получает `400` (Envoy
-  отклоняет несовпадение Host/SNI; при несовпадении SNI — `404`), до
-  backend'а не доходит.
+- [Общий IP для двух сервисов] → падение/ошибка Envoy на `.212` задевает оба
+  LAN-входа; но Gateway — единственная точка входа и у Grafana уже сейчас,
+  а маршрутизация по Host изолирует сервисы (чужой Host → `400`, неверный SNI →
+  `404`). Alertmanager и Grafana — некритичные для кластера UI.
+- [Окно переключения] → удаление старого Gateway освобождает `.212`, новый
+  занимает его через несколько секунд; в это время LAN-вход Grafana/Alertmanager
+  недоступен. Подов это не касается (Grafana/Alertmanager/алертинг работают).
+- [UI Alertmanager без аутентификации] → вход только из LAN (как Grafana),
+  WAN закрыт (dst-nat на `.212` нет).
+- [Кворум etcd / ёмкость `nuc3`] → новых подов нет: переиспользуются
+  существующий Envoy Gateway (Cilium) и 2 реплики Alertmanager.
+- [Закрытый контур] → новых образов и чартов нет.
+- [DNS на MikroTik] → без импорта `.rsc` имя `alertmanager.homelab.lan` не
+  резолвится из LAN (проверка через `--resolve` работает); импорт идемпотентен.
 
 ## Migration Plan
 
 Порядок применения (все шаги идемпотентны):
 
-1. Выпуск сертификата: `k8s/monitoring/tls/issue-cert.sh alertmanager.homelab.lan`
-   → `~/.homelab-ca/alertmanager/tls.crt|tls.key` (ключи вне git).
-2. Secret: `kubectl -n monitoring create secret tls alertmanager-tls ... --dry-run=client -o yaml | kubectl apply -f -`.
-3. Gateway + HTTPRoute: `kubectl apply -f k8s/monitoring/alertmanager-gateway.yaml`
-   → LB-IP `.213` выдан, BGP/L2 анонс, TLS на 443, редирект 80 → 443.
-4. MikroTik: импорт `dns-static-alertmanager.rsc` (A-запись → `.213`).
-5. Проверка из LAN: UI/API `200`, сертификат `homelab-ca`, редирект `301`,
-   Grafana и доставка алертов не изменились.
+1. Сертификаты: `k8s/monitoring/tls/issue-cert.sh` (grafana — уже есть),
+   `k8s/monitoring/tls/issue-cert.sh alertmanager.homelab.lan` → Secret'ы
+   `grafana-tls`, `alertmanager-tls`.
+2. Удалить старые Gateway/HTTPRoute: `kubectl delete -f
+   k8s/monitoring/grafana-gateway.yaml -f
+   k8s/monitoring/alertmanager-gateway.yaml` (если применялись) — `.212`
+   освобождается.
+3. Применить единый манифест: `kubectl apply -f
+   k8s/monitoring/monitoring-gateway.yaml` → Gateway `monitoring-gateway` на
+   `.212`, оба hostname отвечают `200`.
+4. MikroTik: импорт `dns-static-alertmanager.rsc` (A-запись → `.212`).
+5. Проверка из LAN: оба hostname `200`, сертификаты `homelab-ca`, редирект
+   `301`, чужой Host `400`, `.213` свободен, доставка алертов не изменилась.
 
-Откат: `kubectl delete -f k8s/monitoring/alertmanager-gateway.yaml` (Gateway и
-оба HTTPRoute; LB-IP `.213` автоматически возвращается в пул), удалить
-A-запись на MikroTik (`/ip/dns/static/remove [find name="alertmanager.homelab.lan"]`)
-и при желании Secret `alertmanager-tls` и каталог `~/.homelab-ca/alertmanager`.
-Остаётся: Cilium Gateway API, `grafana-gateway`, сам Alertmanager — не
-затрагиваются.
+Откат: `kubectl delete -f k8s/monitoring/monitoring-gateway.yaml`, затем
+восстановить из git прежние `grafana-gateway.yaml` / `alertmanager-gateway.yaml`
+по коммиту `70489ff` (или один Gateway для Alertmanager — по желанию); удалить
+A-запись `alertmanager.homelab.lan` на MikroTik. Остаётся: Secret'ы
+`grafana-tls`/`alertmanager-tls`, ключи в `~/.homelab-ca`, сам Alertmanager.
 
 ## Проверка принципов проекта
 
 | Гейт (.clinerules/SDD.md) | Статус |
 | --- | --- |
 | Идемпотентность | да: `kubectl apply`, create-if-missing в `.rsc`, secret через `--dry-run=client` + apply |
-| Секреты вне git | да: ключи сертификата и CA — в `~/.homelab-ca`, в кластере Secret; в git только скрипт и placeholder'ы |
-| Пины версий | новых пинов нет: только Cilium Gateway API v1.6.3 и CA `homelab-ca` из `docs/versions.md` |
+| Секреты вне git | да: ключи сертификатов и CA — в `~/.homelab-ca`, в кластере Secret'ы; в git только скрипт |
+| Пины версий | новых пинов нет: Cilium Gateway API v1.6.3 и CA `homelab-ca` из `docs/versions.md` |
 | Закрытый контур | да: новых образов/чартов нет |
-| IP-план | да: `.213` из пула `.200–240` закрепляется в `docs/plan.md` |
+| IP-план | да: новых LB-IP не занимается, `.212` обслуживает оба LAN-входа, `.213` свободен |
 | Ёмкость nuc3 | ок: новых подов нет |
 | Кворум etcd | ок: control-plane не перезапускается |
-| Откат | да: delete манифеста + удаление DNS-записи; описан выше |
+| Откат | да: delete манифеста + восстановление прежних из git; описан выше |
 
 ## Open Questions
 
-- Нужен ли Alertmanager UI с аутентификацией (SSO-прокси) — вне этого change;
-  сейчас вход ограничен LAN, как у Grafana.
+- Переносить ли на `.212` также `sso.homelab.lan` (`.211`) и/или
+  `public-gateway` (`.220`) — вне этого change (нужны cross-namespace
+  HTTPRoute/ReferenceGrant для IdP и перенастройка dst-nat WAN для публичного
+  входа; отдельное согласование с оператором).
+- Нужен ли Alertmanager UI с аутентификацией (SSO-прокси) — сейчас вход
+  ограничен LAN, как у Grafana.

@@ -28,7 +28,7 @@
 #     (grafana.sidecar.datasources.url ниже) с interval 30s; PVC 1Gi на nuc2,
 #     существующий Secret grafana-admin (вручную, в git только placeholder),
 #     datasources Loki/Tempo — declarative; ingress выключен — LAN-вход через
-#     Cilium Gateway (grafana-gateway.yaml);
+#     Cilium Gateway (monitoring-gateway.yaml, hostname grafana.homelab.lan);
 #   * Alertmanager: 2 реплики на разных нодах (podAntiAffinity), по PVC 1Gi на
 #     реплику (существующий — на nuc1, новый — на другой ноде), gossip-кластер
 #     создаёт оператор при replicas > 1; requests 50m/128Mi;
@@ -74,8 +74,8 @@ grafana:
       cpu: 100m
       memory: 256Mi
 
-  # Ingress не используем: вход из LAN — Cilium Gateway grafana-gateway
-  # (k8s/monitoring/grafana-gateway.yaml, LB-IP 192.168.88.212).
+  # Ingress не используем: вход из LAN — Cilium Gateway monitoring-gateway
+  # (k8s/monitoring/monitoring-gateway.yaml, LB-IP 192.168.88.212, hostname grafana.homelab.lan).
   ingress:
     enabled: false
 

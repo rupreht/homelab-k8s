@@ -3,9 +3,9 @@
 # (grafana.homelab.lan, alertmanager.homelab.lan) от лабораторного CA homelab-ca.
 #
 # Назначение: TLS для Cilium Gateway в namespace monitoring —
-#   * grafana-gateway (LB-IP 192.168.88.212:443, k8s/monitoring/grafana-gateway.yaml);
-#   * alertmanager-gateway (LB-IP 192.168.88.213:443,
-#     k8s/monitoring/alertmanager-gateway.yaml).
+#   * monitoring-gateway (LB-IP 192.168.88.212:443, один Gateway на оба hostname:
+#     k8s/monitoring/monitoring-gateway.yaml — grafana.homelab.lan и
+#     alertmanager.homelab.lan, сертификаты выбираются по SNI).
 #
 # Что где лежит:
 #   * CA (ключ + сертификат) и выпущенный серверный сертификат с ключом —
