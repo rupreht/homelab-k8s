@@ -756,6 +756,55 @@ kubectl -n monitoring get pod -l app.kubernetes.io/name=alertmanager
 `external.alert.source` из `VMAlert.spec.extraArgs` и применить манифест —
 `generatorURL` вернётся к локальному адресу vmalert; остаточных объектов нет.
 
+### 2026-12-20 — Метрики control-plane без ошибок скрейпа (`control-plane-metrics-scraping`)
+
+Новых пинов версий/образов/чартов нет (используются kubeadm/kubelet v1.36.8,
+etcd 3.6.8-0, `kube-prometheus-stack` 96.8.1, VictoriaMetrics v1.158.0).
+
+Проблема: 11 активных алертов `kube-system` в Alertmanager (`TargetDown` ×3,
+`etcdMembersDown`, `etcdInsufficientMembers`,
+`KubeSchedulerInstanceUnreachable` ×3,
+`KubeControllerManagerInstanceUnreachable` ×3) из-за `connection refused`:
+в kubeadm метрики `kube-scheduler :10259`, `kube-controller-manager :10257` и
+`etcd :2381` слушают `127.0.0.1`, а ServiceMonitor'ы скрейпят `InternalIP`
+`10.10.200.11–13`. В `kube-system/kubeadm-config` (`ClusterConfiguration`,
+v1beta4) добавлены `scheduler.extraArgs`/`controllerManager.extraArgs`
+`bind-address: 0.0.0.0` и `etcd.local.extraArgs` `listen-metrics-urls:
+http://0.0.0.0:2381` (проверено `kubeadm config validate` → `ok`), живые
+static-манифесты пропатчены скриптом `k8s/monitoring/enable-control-plane-metrics.sh`
+по одной ноде (`nuc1` → `nuc2` → `nuc3`; бэкапы в
+`/var/backups/control-plane-metrics-*`). При рестарте etcd локальный
+`kube-apiserver` временно уходил в `CrashLoopBackOff` (нода `NotReady` 2–3 мин,
+кворум etcd 2/3 сохранялся, восстановление автоматическое) — на `nuc2`/`nuc3`
+20.12.2026; в скрипте staged-порядок и таймаут 360 с.
+
+Проверено 20.12.2026:
+
+```bash
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up%7Bnamespace%3D%22kube-system%22%2Cjob%3D~%22kube-scheduler%7Ckube-controller-manager%7Ckube-etcd%22%7D' \
+  | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.value[1])"' | sort
+# kube-controller-manager 10.10.200.11–13:10257 1
+# kube-etcd 10.10.200.11–13:2381 1
+# kube-scheduler 10.10.200.11–13:10259 1  (9 строк, все 1)
+curl -sk 'https://alertmanager.homelab.lan/api/v2/alerts?active=true&silenced=false&inhibited=false&muted=false&filter=namespace%3D%22kube-system%22' | jq 'length'
+# 0
+for n in 11 12 13; do ssh 192.168.88.$n "sudo ss -ltn | grep -E ':(10257|10259|2381)\s'"; done
+# на всех нодах: *:10257, *:10259, *:2381
+curl -sk -o /dev/null -w '%{http_code}\n' https://192.168.88.11:10257/metrics  # 403
+curl -sk -o /dev/null -w '%{http_code}\n' https://192.168.88.11:10259/metrics  # 403
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.88.11:2381/metrics    # 200
+```
+
+Scheduler/controller-manager `/metrics` без bearer-токена — `403` (delegated
+authn/authz сохранены), etcd `/metrics` — `200` (HTTP без аутентификации,
+доступен в LAN — принятый риск, зафиксирован в `design.md`). Идемпотентность:
+повторный `python3 k8s/monitoring/patch-kubeadm-config-metrics.py` → «уже
+обновлён (без изменений)», повторный `enable-control-plane-metrics.sh` на всех
+нодах → «уже применено (изменений нет)», static-поды не перезапускаются. Откат
+проверен на `nuc3`: `--rollback` вернул `127.0.0.1:10257/10259/2381` и etcd
+healthy, затем повторное применение — снова `0.0.0.0` и `up=1`.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
