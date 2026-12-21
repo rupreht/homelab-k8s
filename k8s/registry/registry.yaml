@@ -71,11 +71,12 @@ spec:
         app.kubernetes.io/name: registry
         app.kubernetes.io/part-of: homelab
     spec:
-      # Жёсткая привязка к nuc3: том RWO локальный (TopoLVM), поэтому под
-      # должен всегда подниматься на той же ноде, что и LV. Привязка по
-      # hostname, а не по произвольной метке — на нодах нет доп. лейблов.
+      # Жёсткая привязка к nuc1 (change nuc3-node-memory-resilience): том RWO
+      # локальный (TopoLVM), поэтому под должен всегда подниматься на той же
+      # ноде, что и LV; nuc3 (4 CPU / ~3.9GiB RAM) не используется. Привязка
+      # по hostname, а не по произвольной метке — на нодах нет доп. лейблов.
       nodeSelector:
-        kubernetes.io/hostname: nuc3
+        kubernetes.io/hostname: nuc1
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

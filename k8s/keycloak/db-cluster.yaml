@@ -1,8 +1,9 @@
-# Кластер БД для IdP (Keycloak): CloudNativePG Cluster, 3 инстанса.
+# Кластер БД для IdP (Keycloak): CloudNativePG Cluster, 2 инстанса.
 #
 # Назначение: пользователи, группы и клиенты Keycloak хранятся в PostgreSQL,
-# реплицированном на три ноды (по одному инстансу на ноду), с автоматическим
-# выбором primary при потере ноды (сценарий US4 спеки).
+# реплицированном на две ноды — nuc1 и nuc2 (по одному инстансу на ноду),
+# с автоматическим выбором primary при потере ноды (change
+# nuc3-node-memory-resilience: третий инстанс на nuc3 убран, 4 CPU / ~3.9GiB).
 #
 # Предусловия:
 #   * оператор CNPG установлен (k8s/databases/README.md, namespace cnpg-system);
@@ -18,14 +19,14 @@
 # Применение: kubectl apply -f k8s/keycloak/db-cluster.yaml
 #
 # Почему так:
-#   * 3 инстанса = по одному поду на ноду; анти-аффинити по
-#     kubernetes.io/hostname требует размещения на разных нодах. TopoLVM —
+#   * 2 инстанса = по одному поду на nuc1 и nuc2; анти-аффинити по
+#     kubernetes.io/hostname требует размещения на разных нодах, nodeAffinity
+#     исключает возврат на nuc3 (change nuc3-node-memory-resilience). TopoLVM —
 #     локальные тома без репликации, поэтому репликация данных — на уровне CNPG
 #     (один PVC на инстанс, том живёт на ноде пода);
 #   * образ закреплён тегом и дайджестом (docs/versions.md: PostgreSQL
 #     18.7-system-trixie), latest запрещён;
-#   * requests скромные: три инстанса + IdP + оператор должны поместиться на nuc3
-#     (4 CPU / ~3.9 GiB).
+#   * requests скромные: 2 инстанса + IdP + оператор помещаются на nuc1/nuc2.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -35,7 +36,7 @@ metadata:
     app.kubernetes.io/name: keycloak-db
     app.kubernetes.io/part-of: homelab
 spec:
-  instances: 3
+  instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5
   imagePullPolicy: IfNotPresent
 
@@ -44,10 +45,20 @@ spec:
     size: 1Gi
 
   # Принудительное анти-размещение: инстансы БД не должны оказаться на одной ноде.
+  # nodeAffinity — только nuc1/nuc2 (nuc3 не принимает stateful-нагрузки).
   affinity:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: required
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - nuc1
+                  - nuc2
 
   resources:
     requests:
@@ -68,14 +79,15 @@ spec:
 
   # Синхронная репликация (новая схема CNPG ≥1.31; legacy-поля min/max
   # sync replicas удалены в 1.33.0): кворумная репликация (method: any) — commit
-  # ждёт подтверждения двух синхронных standby при полном кластере; при потере
-  # реплики число синхронных деградирует до доступного (dataDurability: preferred),
-  # чтобы кластер не блокировал записи — при потере primary транзакции не теряются
-  # (сценарий US4 спеки: автоматический выбор нового primary без потери данных).
+  # ждёт подтверждения synchronous.number standby; при 2 инстансах это primary +
+  # 1 синхронный standby (number: 1; change nuc3-node-memory-resilience). При
+  # потере реплики число синхронных деградирует до доступного
+  # (dataDurability: preferred), чтобы кластер не блокировал записи — при
+  # потере primary транзакции не теряются (автоматический выбор нового primary).
   postgresql:
     synchronous:
       method: any
-      number: 2
+      number: 1
       dataDurability: preferred
     parameters:
       max_connections: "100"

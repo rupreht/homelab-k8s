@@ -4,8 +4,9 @@
 # topolvm-thin-retain), Deployment и Service LoadBalancer .210:5000
 # (k8s/registry/registry.yaml).
 #
-# ВНИМАНИЕ (TopoLVM без репликации): PVC registry-data живёт на nuc3 (nodeSelector
-# пода registry). Синхронизировать БЕЗ --prune: prune удалил бы PVC с образами.
+# ВНИМАНИЕ (TopoLVM без репликации): PVC registry-data живёт на nuc1
+# (nodeSelector пода registry; change nuc3-node-memory-resilience — перенос с nuc3).
+# Синхронизировать БЕЗ --prune: prune удалил бы PVC с образами.
 #
 # Синхронизация ручная: argocd app sync registry
 apiVersion: argoproj.io/v1alpha1

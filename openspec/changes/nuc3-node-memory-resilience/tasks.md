@@ -2,7 +2,7 @@
 
 ## 1. Подготовка
 
-- [ ] 1.1 Снять страховочные бэкапы и зафиксировать baseline до изменений:
+- [x] 1.1 Снять страховочные бэкапы и зафиксировать baseline до изменений:
   на `nuc1` выполнить
   `sudo crictl exec $(sudo crictl ps -q --name etcd | head -n1) etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save /var/backups/etcd-before-nuc3-resilience.db`,
   `kubectl -n kube-system get cm kubelet-config -o yaml > /tmp/kubelet-config-before.yaml`,
@@ -15,7 +15,7 @@
   печатает `Snapshot saved at /var/backups/etcd-before-nuc3-resilience.db`,
   `pg_dump` завершился кодом `0` (трассировка: design «Порядок применения»,
   риски TopoLVM/кворум) [US3] [US4].
-- [ ] 1.2 Проверить состояние кластера и зафиксировать primary CNPG:
+- [x] 1.2 Проверить состояние кластера и зафиксировать primary CNPG:
   `kubectl get nodes -o wide` → все три `Ready`;
   `kubectl -n kube-system exec etcd-nuc1 -- etcdctl ... member list -w table`
   → 3 `started`; `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.currentPrimary}{"\n"}'`
@@ -24,7 +24,7 @@
   `kubectl -n argocd get applications.argoproj.io` → `registry`,
   `keycloak`, `victoriametrics` без automated sync (трассировка: design D5,
   «Порядок применения», риски кворума) [US3].
-- [ ] 1.3 Проверить, что локальные PVC и pod'ы соответствуют плану переноса:
+- [x] 1.3 Проверить, что локальные PVC и pod'ы соответствуют плану переноса:
   `kubectl -n monitoring get pods -o wide | rg 'vmstorage|tempo'`,
   `kubectl -n registry get pods -o wide`, `kubectl -n keycloak get pods -o wide | rg keycloak-db`
   → на `nuc3` сейчас `vmstorage-metrics-2`, `tempo-0`, `registry-*`,
@@ -34,7 +34,7 @@
 
 ## 2. Основа: манифесты, values, скрипты
 
-- [ ] 2.1 В `k8s/monitoring/victoriametrics.yaml` изменить
+- [x] 2.1 В `k8s/monitoring/victoriametrics.yaml` изменить
   `vmstorage.replicaCount: 3` → `2`, добавить `vmstorage.affinity.nodeAffinity`
   с `kubernetes.io/hostname In [nuc1, nuc2]`, обновить комментарий (2×
   vmstorage на nuc1/nuc2, RF2, nuc3 не используется); проверить:
@@ -43,20 +43,20 @@
   → `vmcluster.operator.victoriametrics.com/metrics configured (dry run)` либо
   `created (dry run)` (трассировка: design D2, спека «VMStorage работает только
   на nuc1 и nuc2») [US2].
-- [ ] 2.2 В `k8s/monitoring/tempo-values.yaml` заменить `nodeSelector` на
+- [x] 2.2 В `k8s/monitoring/tempo-values.yaml` заменить `nodeSelector` на
   `kubernetes.io/hostname: nuc2`, обновить комментарий (PVC 10Gi на nuc2);
   проверить:
   `rg -n "nodeSelector|hostname: nuc2|nuc3" k8s/monitoring/tempo-values.yaml`
   → есть `hostname: nuc2`, нет активного `nuc3` (трассировка: design D3,
   спека «Tempo размещён на nuc2») [US2] [US3].
-- [ ] 2.3 В `k8s/registry/registry.yaml` заменить `nodeSelector` на
+- [x] 2.3 В `k8s/registry/registry.yaml` заменить `nodeSelector` на
   `kubernetes.io/hostname: nuc1`, обновить комментарий; в
   `apps/registry/application.yaml` обновить комментарий (PVC/под на nuc1);
   проверить:
   `rg -n "hostname: nuc1|nuc3" k8s/registry/registry.yaml apps/registry/application.yaml`
   → в манифесте `nuc1`, активного `nuc3` нет (трассировка: design D4, спека
   «Tempo и registry работают на nuc1 или nuc2») [US2] [US3].
-- [ ] 2.4 В `k8s/keycloak/db-cluster.yaml` изменить `instances: 3` → `2`,
+- [x] 2.4 В `k8s/keycloak/db-cluster.yaml` изменить `instances: 3` → `2`,
   `synchronous.number: 2` → `1`, добавить `affinity.nodeAffinity` с
   `kubernetes.io/hostname In [nuc1, nuc2]`, обновить комментарий; в
   `apps/keycloak/application.yaml` обновить комментарий (2 инстанса на
@@ -66,7 +66,7 @@
   → `cluster.postgresql.cnpg.io/keycloak-db configured (dry run)` (трассировка:
   design D5, спека «Инстансы keycloak-db работают только на nuc1 и nuc2»)
   [US2] [US3].
-- [ ] 2.5 Создать `k8s/kubelet-resources/patch-kubelet-config.py`: патч
+- [x] 2.5 Создать `k8s/kubelet-resources/patch-kubelet-config.py`: патч
   `kube-system/kubelet-config` (`data.kubelet`) значениями из design D1
   (`systemReserved`, `kubeReserved`, `evictionHard`, `evictionSoft`,
   `evictionSoftGracePeriod`, `evictionPressureTransitionPeriod`),
@@ -76,7 +76,7 @@
   `0`, `python3 k8s/kubelet-resources/patch-kubelet-config.py --help` →
   печатает использование (трассировка: design D1, спека «Резервы и пороги
   вытеснения kubelet заданы на всех нодах») [US1].
-- [ ] 2.6 Создать `k8s/kubelet-resources/apply-node-config.sh`: на ноде
+- [x] 2.6 Создать `k8s/kubelet-resources/apply-node-config.sh`: на ноде
   (hostname из `nuc1`/`nuc2`/`nuc3`) читает `data.kubelet` из
   `kubelet-config` через `/etc/kubernetes/admin.conf`, сверяет с
   `/var/lib/kubelet/config.yaml`, бэкапит в
@@ -87,14 +87,14 @@
   `bash k8s/kubelet-resources/apply-node-config.sh --help` → печатает
   использование (трассировка: design D1, спеки «Резервы…», «Allocatable и
   лимит kubepods…») [US1].
-- [ ] 2.7 Создать `k8s/kubelet-resources/README.md` по шаблону
+- [x] 2.7 Создать `k8s/kubelet-resources/README.md` по шаблону
   `.clinerules/IaC.md` (Файлы, Предварительные требования, Установка,
   Проверка с «Ожидаемо», Полезные параметры, Диагностика, Удаление/откат) с
   командами и ожидаемым выводом для `patch-kubelet-config.py` и
   `apply-node-config.sh`; проверить:
   `rg -n "^## (Файлы|Предварительные требования|Установка|Проверка|Удаление)" k8s/kubelet-resources/README.md`
   → 5 разделов присутствуют (трассировка: DoD, design D7) [US1].
-- [ ] 2.8 Обновить README компонентов под новые размещения:
+- [x] 2.8 Обновить README компонентов под новые размещения:
   `k8s/monitoring/README.md` (2× vmstorage на nuc1/nuc2, Tempo на nuc2),
   `k8s/registry/README.md` (registry на nuc1), `k8s/keycloak/README.md`
   (2 инстанса на nuc1/nuc2, ресурсы и пробы IdP, `nodeAffinity`
@@ -102,7 +102,7 @@
   `rg -n "vmstorage|nuc2|nuc1|2 инстанса|instances|startupProbe|2Gi" k8s/monitoring/README.md k8s/registry/README.md k8s/keycloak/README.md`
   → нет противоречащих «3× vmstorage»/«PVC на nuc3»/«3 инстанса» без
   пояснения (трассировка: DoD, design D7) [US2] [US3].
-- [ ] 2.9 В `k8s/keycloak/deployment.yaml` зафиксировать/дополнить штатные
+- [x] 2.9 В `k8s/keycloak/deployment.yaml` зафиксировать/дополнить штатные
   значения из design D8: `resources` (`requests 250m/512Mi`, `limits cpu "4"`/
   `memory 2Gi`), `startupProbe` (`initialDelaySeconds: 30`,
   `periodSeconds: 15`, `timeoutSeconds: 5`, `failureThreshold: 3`),

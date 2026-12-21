@@ -1,7 +1,8 @@
 # Application keycloak — IdP и его БД (design.md D8).
 #
-# Что управляется: CNPG Cluster keycloak-db (3 инстанса PostgreSQL на топологических
-# томах TopoLVM), Deployment IdP (keycloakx-образ, 1 реплика), политика
+# Что управляется: CNPG Cluster keycloak-db (2 инстанса PostgreSQL на топологических
+# томах TopoLVM — nuc1/nuc2, change nuc3-node-memory-resilience), Deployment IdP
+# (keycloakx-образ, 1 реплика), политика
 # CiliumClusterwideNetworkPolicy keycloak-admin-private-only (/admin только из
 # приватных сетей). Файлы: k8s/keycloak/{db-cluster,deployment,
 # ciliumnetworkpolicy-admin-private}.yaml.

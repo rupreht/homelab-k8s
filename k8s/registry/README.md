@@ -12,7 +12,7 @@ Bootstrap кластера от реестра **не зависит**: обра
 
 | Файл | Назначение |
 |---|---|
-| `registry.yaml` | Namespace `registry`, PVC (StorageClass `topolvm-thin-retain`), Deployment (nodeSelector `nuc3`) и Service `LoadBalancer` с LB-IP `192.168.88.210` |
+| `registry.yaml` | Namespace `registry`, PVC (StorageClass `topolvm-thin-retain`), Deployment (nodeSelector `nuc1`, change `nuc3-node-memory-resilience`) и Service `LoadBalancer` с LB-IP `192.168.88.210` |
 | `README.md` | этот файл |
 
 ## Схема

@@ -47,10 +47,20 @@ spec:
         app.kubernetes.io/name: keycloakx
         app.kubernetes.io/instance: keycloak
     spec:
-      # Анти-аффинити из values чарта (как у StatefulSet): не ставить два пода
-      # IdP на одну ноду (required) — при 1 реплике фактически не влияет, но
-      # сохранено для совместимости с будущим масштабированием.
+      # Размещение только на nuc1/nuc2: nuc3 (4 CPU / ~3.9GiB RAM) — самая
+      # маленькая control-plane нода, под IdP с лимитом памяти 2Gi туда не
+      # планируем (change nuc3-node-memory-resilience). Совместимо с анти-
+      # аффинити ниже: при 1 реплике под выбирает любую из nuc1/nuc2.
       affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - nuc1
+                      - nuc2
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - podAffinityTerm:
@@ -159,10 +169,12 @@ spec:
               scheme: HTTPS
             initialDelaySeconds: 10
             periodSeconds: 10
-            timeoutSeconds: 1
+            timeoutSeconds: 5
             failureThreshold: 3
-          # Запас на холодный старт (миграции Liquibase + импорт realm на внешней
-          # БД): 15 + 5*120 = 615 с (~10 мин) вместо прежних 315 с (~5 мин).
+          # Бюджет 30 + 15×3 = 75 с (change nuc3-node-memory-resilience, design D8):
+          # холодный старт `start` без --optimized (Quarkus build + импорт realm)
+          # с 4 CPU занимает ~45 с (наблюдение 21.12.2026); при limits.cpu 1
+          # старт был ~184 с и под убивался пробой до готовности.
           startupProbe:
             httpGet:
               path: /health
