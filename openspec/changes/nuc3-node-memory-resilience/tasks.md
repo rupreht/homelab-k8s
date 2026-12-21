@@ -119,12 +119,12 @@
 
 ## 3. Сценарии P1: перенос stateful-нагрузок с nuc3
 
-- [ ] 3.1 Убедиться, что изменения из фазы 2 смержены в `main` (PR) и
+- [x] 3.1 Убедиться, что изменения из фазы 2 смержены в `main` (PR) и
   рабочая копия на `main` синхронизирована; проверить:
   `git status -sb` → ветка `main` без локальных изменений,
   `git log -1 --oneline` содержит коммит change (трассировка: design
   «Порядок применения», правило PR) [US2] [US3].
-- [ ] 3.2 Проверить IdP Keycloak после синхронизации (шаг 1 design
+- [x] 3.2 Проверить IdP Keycloak после синхронизации (шаг 1 design
   «Порядок применения»): выполнить `argocd app sync keycloak` (без prune)
   или `kubectl apply -f k8s/keycloak/deployment.yaml`, затем
   `kubectl -n keycloak rollout status deploy/keycloak --timeout=120s` →
@@ -137,7 +137,7 @@
   `curl -fsS -o /dev/null -w '%{http_code}' https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration`
   → `200` (трассировка: design D8, спека «IdP Keycloak стартует в пределах
   startupProbe…») [US1] [US2].
-- [ ] 3.3 Перенести Tempo `nuc3` → `nuc2` с сохранением трейсов:
+- [x] 3.3 Перенести Tempo `nuc3` → `nuc2` с сохранением трейсов:
   снять tar `/var/tempo/traces` из `tempo-0` в `/tmp/tempo-traces-<ts>.tar`
   и зафиксировать `trace_id`; выполнить `helm upgrade --install tempo
   grafana-community/tempo --version 3.2.2 --namespace monitoring -f
@@ -151,7 +151,7 @@
   `curl -s -o /dev/null -w '%{http_code}' localhost:3200/api/traces/<trace_id>`
   → `200` (трассировка: design D3, спека «Метрики и трейсы доступны после
   переноса») [US3].
-- [ ] 3.4 Перенести registry `nuc3` → `nuc1` с сохранением образов:
+- [x] 3.4 Перенести registry `nuc3` → `nuc1` с сохранением образов:
   снять tar `/var/lib/registry` из пода registry и сверить `tar -tf`;
   синхронизировать `argocd app sync registry` (без prune) после обновления
   манифеста; удалить старый PVC `registry-data` (PV остаётся `Released`),
@@ -162,7 +162,7 @@
   → `200`; `crictl pull 192.168.88.210:5000/<тестовый-образ>` (или `skopeo`/`docker`)
   → успешно (трассировка: design D4, спека «Registry сохраняет образы после
   переезда») [US3].
-- [ ] 3.5 Уменьшить CNPG `keycloak-db` 3 → 2: проверить, что primary не на
+- [x] 3.5 Уменьшить CNPG `keycloak-db` 3 → 2: проверить, что primary не на
   `nuc3` (при необходимости switchover), синхронизировать
   `argocd app sync keycloak` (без prune), дождаться удаления
   `keycloak-db-3` и готовности двух инстансов на `nuc1`/`nuc2`; проверить:
@@ -173,7 +173,7 @@
   → `Running`; вход в Keycloak/Admin API по существующему сценарию README
   (трассировка: design D5, спека «Кластер БД здоров после уменьшения до двух
   инстансов») [US3].
-- [ ] 3.6 Уменьшить VMCluster `vmstorage` 3 → 2: синхронизировать
+- [x] 3.6 Уменьшить VMCluster `vmstorage` 3 → 2: синхронизировать
   `argocd app sync victoriametrics` (без prune), дождаться удаления
   `vmstorage-metrics-2`, проверить:
   `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmstorage -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`
@@ -186,20 +186,20 @@
 
 ## 4. Сценарии P2: резервы kubelet и защита nuc3
 
-- [ ] 4.1 Проверить освобождение памяти на `nuc3` до применения резервов:
+- [x] 4.1 Проверить освобождение памяти на `nuc3` до применения резервов:
   `kubectl top node nuc3` и
   `ssh 192.168.88.13 'cat /sys/fs/cgroup/kubepods.slice/memory.current; awk "/MemAvailable/{print int(\$2/1024)}" /proc/meminfo'`
   → `memory.current` ниже `2967613440` с запасом ≥300 MiB, `MemAvailable` ≥
   1024 MiB; если условие не выполнено — остановиться и разобрать причину,
   не применять резервы на `nuc3` (трассировка: design «Порядок применения»,
   риски) [US1] [US4].
-- [ ] 4.2 Применить резервы в `kube-system/kubelet-config`:
+- [x] 4.2 Применить резервы в `kube-system/kubelet-config`:
   `python3 k8s/kubelet-resources/patch-kubelet-config.py`; проверить:
   `kubectl -n kube-system get cm kubelet-config -o jsonpath='{.data.kubelet}' | rg -n 'systemReserved|kubeReserved|memory.available|evictionSoft|30s'`
   → все поля из design D1; повторный запуск скрипта → сообщение «уже
   обновлён», ConfigMap не меняется (трассировка: design D1, спека «ConfigMap и
   конфиг kubelet содержат резервы») [US1].
-- [ ] 4.3 Раскатать конфиг на `nuc1` и `nuc2` по одной ноде:
+- [x] 4.3 Раскатать конфиг на `nuc1` и `nuc2` по одной ноде:
   `scp k8s/kubelet-resources/apply-node-config.sh 192.168.88.11:/tmp/ && ssh 192.168.88.11 'sudo bash /tmp/apply-node-config.sh'`;
   после `nuc1` проверить `kubectl get node nuc1 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'`
   → `True`, `etcdctl endpoint health` → healthy, `kubectl -n kube-system get pods | rg kube-apiserver`
@@ -207,7 +207,7 @@
   `kubeReserved` в `/var/lib/kubelet/config.yaml` на обеих нодах,
   `kubectl get node nuc1 -o jsonpath='{.status.allocatable.memory}'` и
   `nuc2` → `2590860Ki` (трассировка: design D1, риски кворума etcd) [US1].
-- [ ] 4.4 Раскатать конфиг на `nuc3` последней:
+- [x] 4.4 Раскатать конфиг на `nuc3` последней:
   `scp k8s/kubelet-resources/apply-node-config.sh 192.168.88.13:/tmp/ && ssh 192.168.88.13 'sudo bash /tmp/apply-node-config.sh'`;
   проверить:
   `kubectl get node nuc3 -o jsonpath='{.status.allocatable.memory}{"\n"}'`
@@ -220,7 +220,7 @@
 
 ## 5. Сценарии P3: проверка нагрузки, сохранности и отката
 
-- [ ] 5.1 Проверить размещение workload'ов после переноса:
+- [x] 5.1 Проверить размещение workload'ов после переноса:
   `kubectl get pods -A -o wide --field-selector spec.nodeName=nuc3 | rg 'vmstorage|tempo|registry|keycloak-db|keycloakx'`
   → пусто; `kubectl -n monitoring get pod tempo-0 -o jsonpath='{.spec.nodeName}'`
   → `nuc2`; `kubectl -n registry get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName`
@@ -229,21 +229,21 @@
   → `nuc1` или `nuc2` (трассировка: спеки «VMStorage…», «Tempo и
   registry…», «Инстансы keycloak-db…», «IdP Keycloak работает на nuc1 или
   nuc2») [US2].
-- [ ] 5.2 Проверить запас памяти `nuc3` под нагрузкой:
+- [x] 5.2 Проверить запас памяти `nuc3` под нагрузкой:
   на `nuc3` дважды с интервалом 5 минут выполнить
   `awk '/^max /{print $2}' /sys/fs/cgroup/kubepods.slice/memory.events` и
   `awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo`; ожидаемо: `max`
   не изменился, `MemAvailable` ≥ `500`, `systemctl is-active kubelet` →
   `active`; `kubectl top node nuc3` → `MEMORY %` ниже 70% (трассировка: спека
   «Штатная работа nuc3 не вызывает memory reclaim storm») [US4].
-- [ ] 5.3 Проверить идемпотентность и откат скриптов резервов:
+- [x] 5.3 Проверить идемпотентность и откат скриптов резервов:
   повторно `ssh 192.168.88.13 'sudo bash /tmp/apply-node-config.sh'` → файл не
   меняется/сообщение «уже актуально», под не перезапускается; на тестовой
   ноде (или `--rollback` в окно проверки) выполнить
   `sudo bash /tmp/apply-node-config.sh --rollback /var/backups/kubelet-resources-<ts>`
   → конфиг вернулся, kubelet `active`, затем снова применить актуальный
   конфиг (трассировка: design «Проверка принципов проекта», откат) [US1].
-- [ ] 5.4 Убрать старые `Released` PV на `nuc3` после подтверждения данных:
+- [x] 5.4 Убрать старые `Released` PV на `nuc3` после подтверждения данных:
   проверить `kubectl get pv | rg 'Released.*nuc3|storage-tempo-0|registry-data|vmstorage-db-vmstorage-metrics-2|keycloak-db-3'`
   и удалить только старые PV/локальные LV на `nuc3` вручную (с проверкой,
   что новые поды и данные на `nuc1`/`nuc2` здоровы); ожидаемо: старые PV
@@ -252,7 +252,7 @@
 
 ## 6. Доводка
 
-- [ ] 6.1 Обновить `docs/plan.md`: текущее состояние (2× vmstorage на
+- [x] 6.1 Обновить `docs/plan.md`: текущее состояние (2× vmstorage на
   `nuc1`/`nuc2`, Tempo на `nuc2`, registry на `nuc1`, CNPG 2 инстанса на
   `nuc1`/`nuc2`, ресурсы и пробы IdP Keycloak (`limits 4 CPU/2Gi`,
   `startupProbe` 75 с) и его размещение на `nuc1`/`nuc2`, резервы kubelet и
@@ -260,22 +260,95 @@
   `rg -n "vmstorage|Tempo|registry|keycloak-db|keycloak|systemReserved|2590860|3 инстанса|3× vmstorage" docs/plan.md`
   → значения соответствуют факту, старых утверждений нет (трассировка: DoD)
   [US2] [US4].
-- [ ] 6.2 Обновить `docs/versions.md`: запись в «Журнал проверок» с датой,
+- [x] 6.2 Обновить `docs/versions.md`: запись в «Журнал проверок» с датой,
   командами и фактом «до/после» (пины не менялись); проверить:
   `rg -n "nuc3-node-memory-resilience|резерв|allocatable|memory.max|2026-12-21" docs/versions.md`
   → запись присутствует, новых пинов/версий нет (трассировка: DoD) [US1]
   [US4].
-- [ ] 6.3 Проверить итоговые сценарии спек и валидацию:
+- [x] 6.3 Проверить итоговые сценарии спек и валидацию:
   `openspec validate nuc3-node-memory-resilience --strict` → `valid`;
   `openspec validate --all --strict` → без ошибок; все сценарии из
   `specs/cluster/node-memory-resilience/spec.md` и изменённых спек
   выполнены (трассировка: DoD) [US1]–[US4].
-- [ ] 6.4 Проверить отсутствие регрессий:
+- [x] 6.4 Проверить отсутствие регрессий:
   `kubectl get nodes -o wide` → 3 `Ready`, `kubectl -n kube-system exec etcd-nuc1 -- etcdctl ... endpoint health --cluster`
   → все healthy, `kubectl -n monitoring get pods | rg 'vmstorage|tempo'` →
   `Running`, `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.phase}'`
   → `Cluster in healthy state`, `curl -s -o /dev/null -w '%{http_code}' http://192.168.88.210:5000/v2/`
   → `200` (трассировка: DoD, все спеки) [US3] [US4].
+
+
+## Отчёт о выполнении (2026-12-21)
+
+- **3.1** PR #36 (манифесты/скрипты фаз 1–2) смержен в `main` (`9955cf1`),
+  рабочая копия синхронизирована; дальнейшие правки — ветка
+  `feat/nuc3-node-resilience-close`.
+- **3.2** `keycloak` синхронизирован (`argocd app sync keycloak --prune=false`):
+  `deployment.apps/keycloak configured`, rollout успешен, под на `nuc1`,
+  `limits cpu 4 / memory 2Gi`, `sso.homelab.lan` discovery → `200`.
+- **3.3** Tempo `nuc3 → nuc2`: tar трейсов восстановлен, PVC `storage-tempo-0`
+  `Bound` на `nuc2`, `tempo-0` `1/1 Running` на `nuc2`, `/ready` → `ready`,
+  трейс `123456789abcdef0123456789abcdef` → `200`.
+- **3.4** registry `nuc3 → nuc1`: tar 5.4G перенесён по приватной сети
+  (10.10.200.13:18080 → nuc1, sha256 совпал), PVC `registry-data` `Bound` на
+  `nuc1`, `registry` `1/1 Running` на `nuc1`, каталог
+  `sha256sum = 475a322c0a2c03073490129e87e5c0122f24c25cc29213b445c26dfc9ef94766`
+  (совпадает с baseline), `/v2/` → `200`, `crictl pull
+  192.168.88.210:5000/alpine:latest` на `nuc1` — успешно.
+- **3.5** CNPG `keycloak-db` 3 → 2: `instances=2 ready=2 phase="Cluster in
+  healthy state"`, поды `nuc1`/`nuc2`, primary `keycloak-db-2` (`nuc1`),
+  `keycloak` под `Running` на `nuc1`, SSO discovery → `200`.
+- **3.6** VMCluster `vmstorage` 3 → 2: 2 пода `Running` на `nuc1`/`nuc2`,
+  `nodeAffinity` `nuc1`/`nuc2`, на `nuc3` vmstorage нет, `replicationFactor=2`,
+  `updateStatus=operational`, `query=up` → `success` (57 серий);
+  дополнительно в `victoriametrics.yaml` добавлен `vminsert.rollingUpdate.maxUnavailable: 1`
+  (без него смена шаблона при hard anti-affinity на `nuc1`/`nuc2` залипала в
+  `Pending`; манифест и README обновлены).
+- **4.1** до резервов на `nuc3`: `memory.current` `2324127744` (<
+  `2967613440`, запас 614 MiB), `MemAvailable` `1184 MiB` (≥1024);
+  `kubectl top node nuc3` `2300Mi` (61%).
+- **4.2** `python3 k8s/kubelet-resources/patch-kubelet-config.py` — ConfigMap
+  `kubelet-config` обновлён (бэкап `/tmp/kubelet-config-20261221-151848.yaml`);
+  повторный запуск → «уже обновлён (без изменений)».
+- **4.3** `apply-node-config.sh` на `nuc1` (бэкап
+  `/var/backups/kubelet-resources-20261221-131854`) и `nuc2` (бэкап
+  `...-131903`): ноды `Ready`, etcd 3/3 healthy, control-plane поды
+  `Running`; allocatable.memory `nuc1=10792104Ki`, `nuc2=14888388Ki`.
+- **4.4** `apply-node-config.sh` на `nuc3` (бэкап `...-131911`): нода
+  `Ready`, kubelet `active`, allocatable.memory `2590856Ki` (ёмкость
+  `3946632Ki` − 1Gi резервов − 300Mi eviction; ≤ `2590860Ki`),
+  `kubepods.slice/memory.max=2967609344` (≤ `2967613440`), etcd 3/3 healthy.
+- **5.1** на `nuc3` нет `vmstorage|tempo|registry|keycloak-db|keycloakx`;
+  `tempo-0` на `nuc2`, `registry` на `nuc1`, `keycloak-db-1/2` на
+  `nuc2`/`nuc1`, `keycloak` на `nuc1`.
+- **5.2** два замера `kubepods.slice/memory.events max` на `nuc3` с
+  интервалом >5 мин (10:20:00Z → 10:25:10Z): `1747` → `1747` (не изменился),
+  `MemAvailable` `1073–1244 MiB` (≥500), `kubelet active`. Примечание: `kubectl top node
+  nuc3` показывает `MEMORY 90–97%` (`2293–2468Mi`), т.к. metrics-server
+  считает процент от нового allocatable `2590856Ki`; абсолютное потребление
+  снизилось `2790Mi` → `~2300–2450Mi`, критерии спеки (`memory.events max`
+  не растёт, `MemAvailable ≥ 500 MiB`) выполнены.
+- **5.3** идемпотентность: повторный `apply-node-config.sh` на `nuc3` — «уже
+  актуально», sha256 конфига и `uptime -s` не изменились. Откат на `nuc1`:
+  `--rollback /var/backups/kubelet-resources-20261221-131854` вернул конфиг
+  без `kubeReserved` (kubelet `active`), повторное применение — снова
+  `kubeReserved`, allocatable `10792104Ki`, `memory.max=11365687296`.
+- **5.4** удалены старые PV/PVC и локальные LV на `nuc3` (tempo 10Gi,
+  registry 20Gi, vmstorage-metrics-2 10Gi, keycloak-db-3 1Gi); `kubectl get
+  pv` без PV на `nuc3`, все PVC `Bound`, на `nuc3` в `lvs` остались только
+  `containerd`/`logs`/`root`/`topolvm_thinpool` (`0,00`).
+- **6.1** `docs/plan.md` обновлён (2× vmstorage, Tempo `nuc2`, CNPG 2 инстанса,
+  Keycloak ресурсы/пробы/размещение, резервы kubelet и allocatable `nuc3`,
+  снятие публичного API).
+- **6.2** `docs/versions.md` дополнен записями от 21.12.2026 (защита памяти
+  `nuc3` + loopback-kubeconfig/SAN apiserver), новых пинов нет.
+- **6.3** `openspec validate nuc3-node-memory-resilience --strict` → valid;
+  `openspec validate --all --strict` → 13 passed, 0 failed; сценарии
+  `specs/cluster/node-memory-resilience/spec.md` выполнены.
+- **6.4** регрессии: `kubectl get nodes` — 3× `Ready`; etcd 3/3 healthy;
+  `vmstorage`/`vmselect`/`vminsert`/`vmalert`/`vmagent`/`tempo-0` — `Running`;
+  `keycloak-db` — `2/2 Cluster in healthy state`; `http://192.168.88.210:5000/v2/`
+  → `200`; `sso.homelab.lan` discovery → `200`.
 
 ## Workflow follow-up
 

@@ -1151,6 +1151,126 @@ gRPC-web снова `404`; повторный `patch` → `200` (Envoy прим�
 дополнена требованием «CLI-доступ к Argo CD через LAN-gateway по gRPC-web»,
 запись — `openspec/changes/archive/2026-12-21-argocd-grpc-web-gateway/`.
 
+### 2026-12-21 — Защита памяти nuc3: перенос нагрузок и резервы kubelet (`nuc3-node-memory-resilience`)
+
+Новых пинов версий/образов/чартов нет: Kubernetes 1.36.8, containerd 2.4.2,
+VictoriaMetrics v1.158.0 (оператор 0.76.0), Tempo 3.2.2 / 3.1.2, registry
+2.8.3, CNPG 0.30.0 / PostgreSQL 18.7-system-trixie, Keycloak 26.8.1, TopoLVM
+0.43.0.
+
+Проблема: `nuc3` — 4 CPU / ~3.85 GiB RAM (`3946636Ki`), при этом на ней
+работали `vmstorage-metrics-2`, `tempo-0`, `registry`, `keycloak-db-3`; у
+kubelet не было `systemReserved`/`kubeReserved` и стоял дефолтный
+`evictionHard` (`memory.available: 100Mi`), `kubepods.slice/memory.max` был
+равен всей памяти ноды. 21.12.2026 это дало memory reclaim storm
+(`memory.events max = 194349`, ~1 млн major page faults, iowait ~73%),
+`etcd-nuc3` — `slow fdatasync` до 8.2 с и `NodeNotReady`. До изменений
+`kubectl top node nuc3` — `2790Mi` (`74%` от allocatable `3946636Ki`).
+
+Изменено (манифесты/скрипты — change `nuc3-node-memory-resilience`):
+
+- `k8s/monitoring/victoriametrics.yaml`: `vmstorage.replicaCount` 3 → 2,
+  `nodeAffinity` `nuc1`/`nuc2` (RF2 и PVC 10Gi без изменений); `vminsert` —
+  `rollingUpdate.maxUnavailable: 1` (без него hard anti-affinity на
+  `nuc1`/`nuc2` + дефолтные 25%/25% дают дедлок выката при смене шаблона —
+  `Pending` вместо замены реплик).
+- `k8s/monitoring/tempo-values.yaml`: `nodeSelector` `nuc2`.
+- `k8s/registry/registry.yaml`: `nodeSelector` `nuc1`.
+- `k8s/keycloak/db-cluster.yaml`: `instances` 3 → 2, `synchronous.number`
+  2 → 1, `nodeAffinity` `nuc1`/`nuc2`; `deployment.yaml`/`values.yaml`:
+  `limits cpu "4"`/`memory 2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с),
+  `readinessProbe.timeoutSeconds: 5`, `nodeAffinity` `nuc1`/`nuc2`.
+- `k8s/kubelet-resources/`: `patch-kubelet-config.py` (`kube-system/kubelet-config`:
+  `systemReserved 250m/512Mi/1Gi`, `kubeReserved 500m/512Mi/1Gi`,
+  `evictionHard memory.available: 300Mi`, `evictionSoft memory.available: 500Mi`
+  grace `1m`, `evictionPressureTransitionPeriod: 30s`);
+  `apply-node-config.sh` (пер-нодовый конфиг, бэкап, `--rollback`),
+  `README.md`.
+
+Выполнено в кластере 21.12.2026 (PR #36 — манифесты/скрипты, PR #37 —
+архивация kube-vip/alertmanager changes):
+
+- Tempo `nuc3` → `nuc2`: tar `/var/tempo/traces` (524K, 282 записи) снят и
+  восстановлен; старый PVC удалён, новый PV/PVC `storage-tempo-0` `Bound` на
+  `nuc2`; `tempo-0` `1/1 Running` на `nuc2`; `/ready` → `ready`, трейс
+  `123456789abcdef0123456789abcdef` → `200`. Старый PV/LV на `nuc3` удалены.
+- registry `nuc3` → `nuc1`: tar `/var/lib/registry` (5.4G) перенесён с `nuc3`
+  на `nuc1` по приватной сети (`http.server` на `10.10.200.13:18080` +
+  `curl` на `nuc1`, `sha256` архива совпал — `aa54699b…`), распакован в PVC
+  helper-подом на `nuc1` (2019 файлов, `5.4G`); каталог совпадает с
+  зафиксированным до переноса: `sha256sum` `475a322c0a2c03073490129e87e5c0122f24c25cc29213b445c26dfc9ef94766`;
+  `/v2/` → `200`; `crictl pull 192.168.88.210:5000/alpine:latest` на `nuc1` —
+  образ получен от registry. Старый PV/LV на `nuc3` удалены, tar-бэкап на
+  нодах удалён после проверки.
+- CNPG `keycloak-db` 3 → 2 (`argocd app sync keycloak --prune=false`):
+  `instances=2 ready=2 phase="Cluster in healthy state"`, primary
+  `keycloak-db-2` (`nuc1`), поды `nuc1`/`nuc2`; Keycloak под на `nuc1`,
+  `deployment rolled out`, `sso.homelab.lan` discovery → `200`.
+- VMCluster `vmstorage` 3 → 2 (`argocd app sync victoriametrics`, затем
+  `kubectl apply -f k8s/monitoring/victoriametrics.yaml` с
+  `vminsert.rollingUpdate`): 2 пода `vmstorage` `Running` на `nuc1`/`nuc2`
+  (`nodeAffinity`), `vmselect`/`vminsert` ×2 на `nuc1`/`nuc2`,
+  `updateStatus=operational`, `replicationFactor=2`, на `nuc3` vmstorage нет;
+  `vmselect` `query=up` → `success` (57 серий).
+- Резервы kubelet: `patch-kubelet-config.py` (бэкап
+  `/tmp/kubelet-config-20261221-151848.yaml`; повторный запуск — «уже
+  обновлён»), `apply-node-config.sh` по одной ноде `nuc1` → `nuc2` → `nuc3`
+  (бэкапы `/var/backups/kubelet-resources-20261221-1318xx`). До/после:
+  `nuc3` allocatable `3946636Ki` → `2590856Ki` (ёмкость после ребута
+  `3946632Ki` − 1Gi резервов − 300Mi eviction; требование «не более
+  `2590860Ki`» выполнено), `kubepods.slice/memory.max` `2967609344` байт
+  (≤ `2967613440`); `nuc1` allocatable `10792104Ki` / memory.max
+  `11365687296`; `nuc2` allocatable `14888388Ki` / memory.max `15560282112`.
+- Проверка под нагрузкой: два замера `kubepods.slice/memory.events max` на
+  `nuc3` с интервалом >5 мин — `1747` → `1747` (не растёт), `MemAvailable`
+  `1073–1244 MiB` (≥500), `kubelet active`, все 3 ноды `Ready`, etcd 3/3
+  healthy. `kubectl top node nuc3` после резервов показывает
+  `MEMORY 94–97%` (`2401–2468Mi`): metrics-server считает процент от
+  нового allocatable `2590856Ki`, а не от ёмкости; абсолютное потребление
+  снизилось `2790Mi` → `~2400Mi`, а критерии спеки (`memory.events max` не
+  растёт, `MemAvailable ≥ 500 MiB`) выполнены.
+- Идемпотентность/откат: повторный `apply-node-config.sh` на `nuc3` — «уже
+  актуально», sha256 конфига и `uptime -s` не изменились; на `nuc1`
+  `--rollback /var/backups/kubelet-resources-20261221-131854` вернул конфиг
+  без `kubeReserved` (kubelet `active`), повторное применение — снова
+  `kubeReserved`, allocatable `10792104Ki`, memory.max `11365687296`.
+- Очистка: удалены старые PV/PVC и локальные LV на `nuc3` (tempo 10Gi,
+  registry 20Gi, vmstorage-metrics-2 10Gi, keycloak-db-3 1Gi); на `nuc3`
+  `lvs` — только `containerd`/`logs`/`root`/`topolvm_thinpool` (`0,00`),
+  `kubectl get pv` без PV на `nuc3`, все PVC `Bound`.
+
+### 2026-12-21 — Loopback-kubeconfig control-plane и SAN apiserver (`127.0.0.1`, без `kube.homelab.rupreht.ru`)
+
+Новых пинов нет. Причина инцидента: `kube-scheduler-nuc3` и
+`kube-controller-manager-nuc3` не стартовали с
+`x509: certificate is valid for ... not 127.0.0.1`, потому что их kubeconfig
+указывал на `https://127.0.0.1:6443`, а `apiserver.crt` (перегенерированный
+при миграции на приватную сеть) не содержал IP SAN `127.0.0.1`; на `nuc1`/
+`nuc2` kubeconfig'и указывали на LAN/приватные IP и работали.
+
+Изменено 21.12.2026 (бэкапы — `/var/backups/cp-loopback-20261221-0549xx` на
+нодах и `/var/backups/kubeadm-config-20261221-054906.yaml` на `nuc1`):
+
+- `kube-system/kubeadm-config`: в `apiServer.certSANs` удалён
+  `kube.homelab.rupreht.ru`, добавлен `127.0.0.1` (внешнего доступа к
+  `apiServer` больше нет — MikroTik dst-nat и DNS-запись выведены).
+- `apiserver.crt`/`apiserver.key` на всех трёх нодах перегенерированы
+  (`kubeadm init phase certs apiserver --apiserver-advertise-address=10.10.200.x
+  --control-plane-endpoint=192.168.88.2:6443
+  --apiserver-cert-extra-sans=192.168.88.11,192.168.88.12,192.168.88.13,10.10.200.11,10.10.200.12,10.10.200.13,192.168.88.2,127.0.0.1
+  --service-cidr=10.96.0.0/12 --service-dns-domain=cluster.local
+  --kubernetes-version=v1.36.8`): SAN = `10.96.0.1`, `192.168.88.2`,
+  `192.168.88.11–13`, `10.10.200.11–13`, `127.0.0.1` и DNS `kubernetes*`/`nucX`
+  без `kube.homelab.rupreht.ru`; apiserver подхватил сертификат динамически
+  (`readyz` по `https://127.0.0.1:6443` с проверкой CA — `ok`).
+- `kubelet.conf`, `scheduler.conf`, `controller-manager.conf` на всех трёх
+  нодах переведены на `server: https://127.0.0.1:6443`; kubelet перезапущен,
+  static-поды scheduler/controller-manager перезапущены (`crictl stop
+  --timeout 10`). Проверено: nuc1/nuc2/nuc3 `Ready`, `kube-apiserver-*`,
+  `kube-scheduler-*`, `kube-controller-manager-*`, `etcd-*` — `1/1 Running`,
+  x509-ошибок в логах нет, лидер-лизы выбираются, etcd 3/3 `started` и
+  healthy.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

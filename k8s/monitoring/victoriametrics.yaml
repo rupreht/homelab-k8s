@@ -93,6 +93,12 @@ spec:
         memory: 768Mi
   vminsert:
     replicaCount: 2
+    # При смене шаблона (например, списка storageNode) дефолтные 25%/25% дают
+    # maxUnavailable=0 при 2 репликах, а hard anti-affinity на nuc1/nuc2 не
+    # пускает всплеск-под — выкат залипает в Pending (как у VMAlert). Разрешаем
+    # заменять одну реплику за раз.
+    rollingUpdate:
+      maxUnavailable: 1
     # nuc3 — 4 CPU / ~3.9GiB RAM: stateless-компоненты только на nuc1/nuc2.
     affinity:
       podAntiAffinity:
