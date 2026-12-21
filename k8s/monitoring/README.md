@@ -28,7 +28,7 @@ change `openspec/changes/hubble-observability/`.
 | Файл | Назначение |
 |---|---|
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
-| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false` |
+| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`) |
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
 | `victoriametrics.yaml` | CR `VMCluster` `metrics` (2× vmstorage по 10Gi на `nuc1`/`nuc2`, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
 | `patch-kubeadm-config-metrics.py` | Идемпотентный патч `kube-system/kubeadm-config` (`ClusterConfiguration`): `scheduler.extraArgs`/`controllerManager.extraArgs` `bind-address=0.0.0.0`, `etcd.local.extraArgs` `listen-metrics-urls=http://0.0.0.0:2381` (сохраняется при `kubeadm upgrade`); бэкап в `/tmp/kubeadm-config-<timestamp>.yaml` |
@@ -36,10 +36,11 @@ change `openspec/changes/hubble-observability/`.
 | `loki-values.yaml` | Values чарта `grafana/loki` **7.7.0** (single-binary, filesystem, PVC 10Gi, retention 168h, лимиты, OTLP-маппинг labels) |
 | `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi на `nuc2`, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
-| `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
+| `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog, `priorityClassName: high-priority` — защита от первоочередного вытеснения) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
 | `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для LAN-входов: listener'ы `http-grafana`/`http-alertmanager`/`http-hubble`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`), `https-hubble` (TLS `hubble-tls`); HTTPRoute'ы `grafana` (→ `grafana:80`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`), редиректы 80→443; HTTPRoute `hubble` и `hubble-http-redirect` — в `hubble-ui-route.yaml` |
 | `hubble-ui-route.yaml` | LAN-вход Hubble UI: HTTPRoute `hubble-http-redirect` (301 → https) и `hubble` (`https-hubble` → Service `kube-system/hubble-ui:80`) + `ReferenceGrant` `kube-system/hubble-ui-monitoring` (разрешает HTTPRoute из `monitoring` ссылаться на Service `hubble-ui`) |
 | `hubble-alerts.yaml` | `PrometheusRule` `monitoring/hubble-alerts` (`release: monitoring`, группа `hubble.rules`): `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh` (severity `warning`); метрики Hubble — ServiceMonitor'ы Cilium `kube-system/hubble` (9965) и `kube-system/hubble-relay` (9966) с `release=monitoring` |
+| `node-memory-alerts.yaml` | `PrometheusRule` `monitoring/node-memory-alerts` (`release: monitoring`, группа `node-memory.rules`): `NodeMemoryAvailableLow` (`MemAvailable < 500MiB` 5m, с меткой `node` через `kube_node_info`), `NodePodFailed` (Failed-поды на ноде 2m), `MonitoringDaemonSetDegraded` (`node-exporter`/`otel-agent` не готовы 5m); все `warning` |
 | `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
 | `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`, `hubble.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
 | `README.md` | этот файл |
@@ -228,6 +229,11 @@ kubectl apply -f k8s/monitoring/hubble-ui-route.yaml
 # на MikroTik: /import file=dns-static-hubble.rsc (A-запись hubble.homelab.lan → .212)
 kubectl apply -f k8s/monitoring/hubble-alerts.yaml
 
+# 11c) Правила инцидента памяти нод (change nuc3-memory-rebalance-and-alerts):
+#      NodeMemoryAvailableLow/NodePodFailed/MonitoringDaemonSetDegraded; штатные
+#      KubeNodePressure/KubeNodeEviction уже настроены в values (customRules)
+kubectl apply -f k8s/monitoring/node-memory-alerts.yaml
+
 # 12) metrics-server: ServiceMonitor в VMAgent (образ и чарт не меняются)
 helm upgrade --install metrics-server metrics-server/metrics-server \
   --version 3.14.0 -n kube-system -f k8s/metrics-server/values.yaml
@@ -358,6 +364,40 @@ curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[].name' | sort -u | he
 `kube-prometheus-*`, `kubernetes-*`, `k8s.rules.*`, `node-exporter.rules` и др.);
 в логах VMAlert нет ошибок загрузки правил (предупреждения периода старта
 `lookup vminsert-metrics ... no such host` исчезают после создания `vminsert`).
+
+```bash
+# Алерты памяти нод и мониторинговых DaemonSet (change nuc3-memory-rebalance-and-alerts)
+kubectl -n monitoring get prometheusrule node-memory-alerts -o jsonpath='{.metadata.labels.release}{"\n"}'
+kubectl -n monitoring get vmrules node-memory-alerts
+kubectl -n monitoring get prometheusrule monitoring-kube-prometheus-kubernetes-system-kubelet \
+  -o jsonpath='{range .spec.groups[].rules[?(@.alert=="KubeNodePressure")]}{.alert} {.for} {.labels.severity}{"\n"}{end}'
+kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
+curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+  select(.name=="node-memory.rules") | .rules[] | [.name,.health] | @tsv'
+curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[].rules[] |
+  select(.name=="KubeNodePressure" or .name=="KubeNodeEviction") |
+  [.name,.duration,.labels.severity,.health] | @tsv'
+# исторический срез инцидента 21.12.2026T11:10:00Z (16:10 +05): алерты увидели бы nuc3
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s -G 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'time=1797851400' \
+  --data-urlencode 'query=max by (namespace, pod, node) ((kube_pod_status_phase{phase="Failed"} == 1) * on(namespace, pod) group_left(node) kube_pod_info)' \
+  | jq -r '.status, (.data.result[]? | [.metric.namespace,.metric.pod,.metric.node] | @tsv)' | head
+curl -s -G 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'time=1797851400' \
+  --data-urlencode 'query=sum(rate(kubelet_evictions{job="kubelet", metrics_path="/metrics"}[15m])) by (eviction_signal, instance) * on(instance) group_left(node) max by (instance, node) (kubelet_node_name{job="kubelet", metrics_path="/metrics"}) > 0' \
+  | jq -r '.status, (.data.result[]? | [.metric.node,.metric.eviction_signal] | @tsv)'
+```
+
+Ожидаемо (`21.12.2026`): `monitoring`, `vmrules node-memory-alerts` —
+`operational`; `KubeNodePressure 2m warning`; VMAlert отдаёт
+`NodeMemoryAvailableLow ok`, `NodePodFailed ok`,
+`MonitoringDaemonSetDegraded ok`, у `KubeNodePressure`/`KubeNodeEviction` —
+`duration 120/60`, `severity warning`, `health ok`; на историческом срезе
+`NodePodFailed` возвращает `nuc3` с подами
+`monitoring-prometheus-node-exporter-*`, `otel-agent-collector-*`,
+`topolvm-controller-*`, а `KubeNodeEviction` — `nuc3` с
+`eviction_signal=allocatableMemory.available`.
 
 ```bash
 # Ссылка «Source» (generatorURL) алертов ведёт в Grafana Explore

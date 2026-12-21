@@ -48,6 +48,11 @@ spec:
           fieldPath: spec.nodeName
   nodeSelector:
     kubernetes.io/os: linux
+  # Защита DaemonSet от первоочередного вытеснения при MemoryPressure (change
+  # nuc3-memory-rebalance-and-alerts, design D3): high-priority (2000000,
+  # k8s/priority-classes/) ниже system-node-critical, но выше подов без класса;
+  # namespace monitoring помечен priority.homelab.io/allow-high-priority=true.
+  priorityClassName: high-priority
   tolerations:
     - operator: Exists
   resources:

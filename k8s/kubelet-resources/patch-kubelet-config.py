@@ -2,19 +2,21 @@
 # patch-kubelet-config.py — закрепить резервы и пороги вытеснения kubelet в
 # kube-system/kubelet-config (data.kubelet) для всех нод кластера.
 #
-# Зачем (openspec/changes/nuc3-node-memory-resilience, design D1): у kubelet не
-# было systemReserved/kubeReserved (0) и стоял дефолтный evictionHard
-# (memory.available < 100Mi), из-за чего на nuc3 (4 CPU / ~3.9 GiB) page cache
-# подов вытеснял control-plane и нода уходила в NodeNotReady. ConfigMap —
-# источник KubeletConfiguration для kubeadm join/upgrade, поэтому правка здесь
-# переживает kubeadm upgrade (локальный /var/lib/kubelet/config.yaml на нодах
-# обновляет apply-node-config.sh).
+# Зачем (openspec/changes/nuc3-memory-rebalance-and-alerts, design D1): на nuc3
+# (4 CPU / ~3.9 GiB) control-plane static-поды занимают ~2.4–2.8 GiB, поэтому
+# прежние резервы 512Mi+512Mi и evictionHard 300Mi уменьшали allocatable до
+# ~2.53 GiB и вызывали постоянный MemoryPressure/eviction loop (вытеснялись
+# node-exporter, otel-agent, topolvm-controller). Значения пересчитаны под
+# реальное потребление: 256Mi+256Mi и пороги 200Mi/350Mi. ConfigMap — источник
+# KubeletConfiguration для kubeadm join/upgrade, поэтому правка здесь переживает
+# kubeadm upgrade (локальный /var/lib/kubelet/config.yaml на нодах обновляет
+# apply-node-config.sh).
 #
 # Значения (design D1):
-#   systemReserved: cpu 250m, memory 512Mi, ephemeral-storage 1Gi
-#   kubeReserved:   cpu 500m, memory 512Mi, ephemeral-storage 1Gi
-#   evictionHard:   memory.available 300Mi, nodefs.available 10%, imagefs.available 15%
-#   evictionSoft:   memory.available 500Mi, grace 1m
+#   systemReserved: cpu 250m, memory 256Mi, ephemeral-storage 1Gi
+#   kubeReserved:   cpu 500m, memory 256Mi, ephemeral-storage 1Gi
+#   evictionHard:   memory.available 200Mi, nodefs.available 10%, imagefs.available 15%
+#   evictionSoft:   memory.available 350Mi, grace 1m
 #   evictionPressureTransitionPeriod: 30s
 #
 # Запуск (с рабочей машины, где настроен kubectl на кластер):
@@ -32,17 +34,17 @@ import sys
 
 # Целевые значения KubeletConfiguration (порядок ключей — как в design D1).
 MAPPING_BLOCKS = [
-    ("systemReserved", [("cpu", "250m"), ("memory", "512Mi"), ("ephemeral-storage", "1Gi")]),
-    ("kubeReserved", [("cpu", "500m"), ("memory", "512Mi"), ("ephemeral-storage", "1Gi")]),
+    ("systemReserved", [("cpu", "250m"), ("memory", "256Mi"), ("ephemeral-storage", "1Gi")]),
+    ("kubeReserved", [("cpu", "500m"), ("memory", "256Mi"), ("ephemeral-storage", "1Gi")]),
     (
         "evictionHard",
         [
-            ("memory.available", "300Mi"),
+            ("memory.available", "200Mi"),
             ("nodefs.available", "10%"),
             ("imagefs.available", "15%"),
         ],
     ),
-    ("evictionSoft", [("memory.available", "500Mi")]),
+    ("evictionSoft", [("memory.available", "350Mi")]),
     ("evictionSoftGracePeriod", [("memory.available", "1m")]),
 ]
 TOP_SCALARS = {"evictionPressureTransitionPeriod": "30s"}
