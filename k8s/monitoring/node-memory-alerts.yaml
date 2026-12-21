@@ -1,0 +1,103 @@
+# Правила алертов по памяти нод, вытеснению/Failed-подам и мониторинговым
+# DaemonSet (openspec/changes/nuc3-memory-rebalance-and-alerts, design D4).
+#
+# Назначение: VMAlert `ruler` загружает PrometheusRule с меткой release=monitoring
+# (оператор VictoriaMetrics конвертирует его в VMRule) и доставляет алерты в
+# Alertmanager → Telegram (receiver `alerts`).
+#
+# Почему эти правила (инцидент 21.12.2026 на nuc3, 4 CPU / ~3.9 GiB):
+#   * штатный KubeNodePressure имеет severity info и for 10m, а KubeNodeEviction —
+#     info/0s; в инциденте они не дали заметного warning до eviction storm —
+#     их for/severity переопределены в kube-prometheus-stack-values.yaml
+#     (`customRules`, 2m/warning и 1m/warning);
+#   * NodeMemoryAvailableLow — абсолютный порог 500MiB (канон
+#     cluster/node-memory-resilience: под нагрузкой MemAvailable ≥ 500MiB);
+#     NodeMemoryHighUtilization (>90% 15m) на nuc3 не срабатывает, т.к. штатное
+#     потребление ~84%; node-exporter не имеет метки node, поэтому имя ноды
+#     подтягивается из kube_node_info по internal_ip;
+#   * NodePodFailed — Failed-поды (в т.ч. вытесненные DaemonSet-поды до
+#     удаления контроллером, из-за которых в логах kube-controller-manager
+#     появляется «Found failed daemon pod ... will try to kill it») с метками
+#     namespace/pod/node через join kube_pod_info;
+#   * MonitoringDaemonSetDegraded — деградация node-exporter/otel-agent видна
+#     через 5 минут вместо 15 минут штатного KubeDaemonSetRolloutStuck.
+#
+# Метрики: kube-state-metrics (kube_pod_status_phase, kube_pod_info,
+# kube_daemonset_status_*, kube_node_info, kube_node_status_condition),
+# node-exporter (node_memory_MemAvailable_bytes), kubelet (kubelet_evictions).
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/monitoring/node-memory-alerts.yaml
+#
+# Проверка:
+#   kubectl -n monitoring get prometheusrule node-memory-alerts
+#   kubectl -n monitoring get vmrules node-memory-alerts
+#   kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080
+#   curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+#     select(.name=="node-memory.rules") | .rules[] | [.name,.health] | @tsv'
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: node-memory-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+    app.kubernetes.io/part-of: homelab
+spec:
+  groups:
+    - name: node-memory.rules
+      rules:
+        - alert: NodeMemoryAvailableLow
+          expr: >-
+            (label_replace(node_memory_MemAvailable_bytes{job="node-exporter"},
+            "internal_ip", "$1", "instance", "([^:]+):.*") < 500 * 1024 * 1024)
+            * on(internal_ip) group_left(node) kube_node_info
+          for: 5m
+          labels:
+            severity: warning
+            component: node-memory
+          annotations:
+            summary: "Низкий запас памяти на ноде {{ $labels.node }} (< 500MiB)"
+            description: >-
+              `node_memory_MemAvailable_bytes` на ноде `{{ $labels.node }}` ниже
+              500 MiB дольше 5 минут (текущее значение — `{{ $value }}` байт).
+              Проверьте `kubectl get pods -A --field-selector
+              spec.nodeName={{ $labels.node }}`, `kubectl get node {{ $labels.node }}
+              -o yaml` (условие MemoryPressure) и при необходимости освободите
+              память до порога вытеснения.
+
+        - alert: NodePodFailed
+          expr: >-
+            max by (namespace, pod, node) (
+              (kube_pod_status_phase{phase="Failed"} == 1)
+              * on(namespace, pod) group_left(node) kube_pod_info
+            )
+          for: 2m
+          labels:
+            severity: warning
+            component: node-memory
+          annotations:
+            summary: "Failed-под {{ $labels.namespace }}/{{ $labels.pod }} на ноде {{ $labels.node }}"
+            description: >-
+              Под `{{ $labels.namespace }}/{{ $labels.pod }}` на ноде
+              `{{ $labels.node }}` находится в фазе Failed дольше 2 минут
+              (частый случай — Evicted из-за MemoryPressure). Проверьте
+              `kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}`
+              (Reason/Message) и память ноды `{{ $labels.node }}`.
+
+        - alert: MonitoringDaemonSetDegraded
+          expr: >-
+            kube_daemonset_status_number_ready{namespace="monitoring",daemonset=~"monitoring-prometheus-node-exporter|otel-agent-collector"}
+            <
+            kube_daemonset_status_desired_number_scheduled{namespace="monitoring",daemonset=~"monitoring-prometheus-node-exporter|otel-agent-collector"}
+          for: 5m
+          labels:
+            severity: warning
+            component: node-memory
+          annotations:
+            summary: "DaemonSet {{ $labels.namespace }}/{{ $labels.daemonset }} не готов"
+            description: >-
+              У DaemonSet `{{ $labels.namespace }}/{{ $labels.daemonset }}` число
+              готовых подов меньше желаемого дольше 5 минут. Проверьте
+              `kubectl -n monitoring get pods -o wide | grep {{ $labels.daemonset }}`,
+              события подов (`Evicted`/`Failed`) и память нод.

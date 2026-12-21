@@ -3,11 +3,15 @@
 # пороги вытеснения) из kube-system/kubelet-config на ноду, по которой запущен
 # скрипт (nuc1/nuc2/nuc3).
 #
-# Зачем (openspec/changes/nuc3-node-memory-resilience, design D1): ConfigMap
-# kubelet-config — источник для kubeadm join/upgrade, но живой kubelet читает
-# /var/lib/kubelet/config.yaml; скрипт переносит значения из ConfigMap в
-# локальный конфиг, бэкапит старый и перезапускает kubelet. Запускать по одной
-# ноде (nuc1 → nuc2 → nuc3), между нодами проверять кворум etcd 2/3.
+# Зачем (openspec/changes/nuc3-memory-rebalance-and-alerts, design D1):
+# ConfigMap kubelet-config — источник для kubeadm join/upgrade, но живой kubelet
+# читает /var/lib/kubelet/config.yaml; скрипт переносит значения из ConfigMap в
+# локальный конфиг (systemReserved/kubeReserved memory 256Mi, evictionHard
+# memory.available 200Mi, evictionSoft 350Mi/1m — пересчитано под nuc3 3.9 GiB),
+# бэкапит старый и перезапускает kubelet. Запускать по одной ноде
+# (nuc1 → nuc2 → nuc3), между нодами проверять кворум etcd 2/3.
+# Ожидаемо: allocatable.memory nuc1 11418792Ki, nuc2 15515076Ki, nuc3 3217544Ki;
+# на nuc3 kubepods.slice/memory.max=3504480256.
 #
 # Запуск на ноде (root; sudo без пароля):
 #   sudo bash apply-node-config.sh
@@ -64,11 +68,16 @@ KUBECTL=(kubectl --kubeconfig "${KCFG}")
 [ -f "${KCFG_FILE}" ] || { echo "[kubelet-res] ОШИБКА: нет ${KCFG_FILE}" >&2; exit 2; }
 
 wait_ready() {
-  local i
+  local i st active
   for i in $(seq 1 60); do
-    local st
+    active="$(systemctl is-active kubelet 2>/dev/null || true)"
     st="$("${KUBECTL[@]}" get node "${HOST}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
-    if [ "${st}" = "True" ]; then
+    if [ "${active}" = "active" ] && [ "${st}" = "True" ]; then
+      # Ready в API остаётся True, пока kubelet перезапускается; ждём
+      # обновления status (allocatable/conditions) от нового процесса kubelet
+      # (nodeStatusUpdateFrequency по умолчанию 10s), чтобы print_result
+      # показывал фактические значения.
+      sleep 12
       return 0
     fi
     sleep 2

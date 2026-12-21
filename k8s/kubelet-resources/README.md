@@ -1,10 +1,18 @@
 # kubelet-resources — резервы памяти/CPU и пороги вытеснения kubelet
 
-Компонент закрывает инцидент 21.12.2026 (`nuc3`, 4 CPU / ~3.9 GiB, дважды
-уходила в `NodeNotReady`): у kubelet не было резервов (`systemReserved = 0`,
-`kubeReserved = 0`) и стоял дефолтный `evictionHard` `memory.available < 100Mi`,
-поэтому page cache подов вытеснял control-plane. Change:
-`openspec/changes/nuc3-node-memory-resilience/` (design D1).
+Компонент закрывает инцидент 21.12.2026 (`nuc3`, 4 CPU / ~3.9 GiB):
+1) дефолтный kubelet без резервов и `evictionHard 100Mi` допускал вытеснение
+control-plane page cache; 2) после первых резервов `512Mi + 512Mi` и порога
+`300Mi` allocatable `nuc3` стал `2590856Ki` (~2.53 GiB) при фактическом
+потреблении control-plane ~2.4–2.8 GiB — нода вошла в постоянный
+`MemoryPressure` и eviction loop (`node-exporter`, `otel-agent-collector`,
+`topolvm-controller` вытеснялись и пересоздавались по кругу). Значения
+пересчитаны change `nuc3-memory-rebalance-and-alerts` (design D1):
+`256Mi + 256Mi`, `evictionHard 200Mi`, `evictionSoft 350Mi`; мониторинговые
+DaemonSet'ы защищены `priorityClassName: high-priority`, инцидент покрыт
+алертами `node-memory.rules` ([`../monitoring/README.md`](../monitoring/README.md)).
+Первый change — `openspec/changes/archive/2026-12-21-nuc3-node-memory-resilience/`,
+текущий — `openspec/changes/nuc3-memory-rebalance-and-alerts/`.
 
 ## Файлы
 
@@ -18,15 +26,20 @@
 
 | Параметр | Значение |
 | --- | --- |
-| `systemReserved` | `cpu: 250m`, `memory: 512Mi`, `ephemeral-storage: 1Gi` |
-| `kubeReserved` | `cpu: 500m`, `memory: 512Mi`, `ephemeral-storage: 1Gi` |
-| `evictionHard` | `memory.available: 300Mi`, `nodefs.available: 10%`, `imagefs.available: 15%` |
-| `evictionSoft` / grace | `memory.available: 500Mi` / `1m` |
+| `systemReserved` | `cpu: 250m`, `memory: 256Mi`, `ephemeral-storage: 1Gi` |
+| `kubeReserved` | `cpu: 500m`, `memory: 256Mi`, `ephemeral-storage: 1Gi` |
+| `evictionHard` | `memory.available: 200Mi`, `nodefs.available: 10%`, `imagefs.available: 15%` |
+| `evictionSoft` / grace | `memory.available: 350Mi` / `1m` |
 | `evictionPressureTransitionPeriod` | `30s` |
 
-После резервов на `nuc3` (capacity `3946636Ki`): allocatable memory
-`2590860Ki` (`3946636Ki − 512Mi − 512Mi − 300Mi`), `kubepods.slice/memory.max`
-`2967613440` байт (`3946636Ki − 512Mi − 512Mi`).
+После резервов allocatable memory (capacity − `256Mi` − `256Mi` − `200Mi`):
+`nuc1` `11418792Ki`, `nuc2` `15515076Ki`, `nuc3` `3217544Ki`
+(`3946632Ki − 256Mi − 256Mi − 200Mi`). `kubepods.slice/memory.max` на `nuc3`
+`3504480256` байт (`3946632Ki − 256Mi − 256Mi`). Пороги выбраны по факту
+инцидента: `kubepods.slice` на `nuc3` потребляет ~2.7–2.9 GiB, поэтому лимит
+`3.26 GiB` и allocatable `3.07 GiB` оставляют запас 0.3–0.5 GiB, а
+`evictionSoft 350Mi` ниже наблюдаемого `MemAvailable` (`min 518MiB`, `avg
+653MiB` за 24 ч).
 
 ## Предварительные требования
 
@@ -71,7 +84,7 @@ kubectl -n kube-system get cm kubelet-config -o jsonpath='{.data.kubelet}' \
   | rg -n 'systemReserved|kubeReserved|memory.available|evictionSoft|30s'
 
 # На каждой ноде локальный конфиг содержит резервы
-ssh 192.168.88.11 'sudo awk "/systemReserved|kubeReserved|memory.available|evictionSoft|gracePeriod|30s/memory: 512Mi/" /var/lib/kubelet/config.yaml'
+ssh 192.168.88.11 'sudo awk "/systemReserved|kubeReserved|memory.available|evictionSoft|gracePeriod|30s/memory: 256Mi/" /var/lib/kubelet/config.yaml'
 
 # Allocatable и лимит kubepods
 kubectl get nodes -o custom-columns=NAME:.metadata.name,MEM:.status.allocatable.memory
@@ -79,14 +92,17 @@ ssh 192.168.88.13 'cat /sys/fs/cgroup/kubepods.slice/memory.max'
 ```
 
 Ожидаемо: в `data.kubelet` и в `/var/lib/kubelet/config.yaml` на всех трёх
-нодах есть `systemReserved`/`kubeReserved` (`memory: 512Mi`),
-`evictionHard.memory.available: 300Mi`, `evictionSoft.memory.available: 500Mi`
+нодах есть `systemReserved`/`kubeReserved` (`memory: 256Mi`),
+`evictionHard.memory.available: 200Mi`, `evictionSoft.memory.available: 350Mi`
 с `gracePeriod: 1m`, `evictionPressureTransitionPeriod: 30s`;
-`allocatable.memory` у каждой ноды уменьшился на `1324Mi`
-(`nuc3` → `2590860Ki`), `kubepods.slice/memory.max` на `nuc3` равен
-`2967613440`; повторный запуск `patch-kubelet-config.py` и
-`apply-node-config.sh` печатает «уже обновлён»/«уже актуально» и не меняет
-файлы, `kubelet` не перезапускается.
+`allocatable.memory`: `nuc1` `11418792Ki`, `nuc2` `15515076Ki`, `nuc3`
+`3217544Ki`; `kubepods.slice/memory.max` на `nuc3` равен `3504480256`;
+повторный запуск `patch-kubelet-config.py` и `apply-node-config.sh` печатает
+«уже обновлён»/«уже актуально» и не меняет файлы, `kubelet` не
+перезапускается. Дополнительно 5 минут наблюдения на `nuc3`:
+`kubectl get node nuc3 -o jsonpath='{.status.conditions[?(@.type=="MemoryPressure")].status}'`
+→ `False`, `memory.events.local max` не растёт, `MemAvailable ≥ 500` (MiB), нет
+`Evicted`/`Failed` подов.
 
 ## Полезные параметры
 
@@ -111,8 +127,10 @@ ssh 192.168.88.13 'cat /sys/fs/cgroup/kubepods.slice/memory.max'
 - `kubectl -n kube-system get cm kubelet-config -o yaml | rg -n
   'systemReserved|evictionHard'` — если пусто, ConfigMap не пропатчен
   (`patch-kubelet-config.py`).
-- На `nuc3` в `/sys/fs/cgroup/kubepods.slice/memory.events` счётчик `max` не
-  должен расти под штатной нагрузкой; `awk '/MemAvailable/{print
+- На `nuc3` в `/sys/fs/cgroup/kubepods.slice/memory.events.local` счётчик `max`
+  не должен расти под штатной нагрузкой (иерархический `memory.events` может
+  расти, когда дочерние cgroup подов достигают своих лимитов, например
+  `otel-agent` с `limits.memory: 128Mi`); `awk '/MemAvailable/{print
   int($2/1024)}' /proc/meminfo` ≥ 500 (MiB).
 - Если после рестарта kubelet нода не `Ready` — откатить конфиг на ноде
   (`apply-node-config.sh --rollback <каталог бэкапа>`) и проверить
@@ -128,9 +146,9 @@ ssh 192.168.88.11 'sudo bash /tmp/apply-node-config.sh --rollback /var/backups/k
 python3 k8s/kubelet-resources/patch-kubelet-config.py --rollback /tmp/kubelet-config-<timestamp>.yaml
 ```
 
-Ожидаемо: `kubectl get node <нода> -o jsonpath='{.status.available.memory}'`
-(и `allocatable.memory`) вернулся к значению до изменений
-(`nuc3` — `3844236Ki`), `kubelet` `active`, ноды `Ready`, etcd 3/3 healthy.
+Ожидаемо: `kubectl get node <нода> -o jsonpath='{.status.allocatable.memory}'`
+вернулся к значению до изменений (`nuc3` — `3844232Ki`), `kubelet` `active`,
+ноды `Ready`, etcd 3/3 healthy.
 Бэкапы в `/tmp` и `/var/backups/kubelet-resources-*` после отката можно
 удалить вручную; после отката ConfigMap новые ноды при `kubeadm join` снова
 получат KubeletConfiguration без резервов.

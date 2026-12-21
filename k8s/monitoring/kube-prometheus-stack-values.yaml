@@ -113,6 +113,20 @@ grafana:
 prometheus:
   enabled: false
 
+# Настройка штатных алертов kubelet/нод (change
+# nuc3-memory-rebalance-and-alerts, design D4): KubeNodePressure и
+# KubeNodeEviction по умолчанию имеют severity info и for 10m/0s, поэтому
+# инцидент 21.12.2026 на nuc3 (MemoryPressure + eviction storm) не давал
+# заметного warning до массового вытеснения. Понижаем for и поднимаем
+# severity до warning; остальные параметры правил — дефолт чарта 96.8.1.
+customRules:
+  KubeNodePressure:
+    for: 2m
+    severity: warning
+  KubeNodeEviction:
+    for: 1m
+    severity: warning
+
 # Alertmanager: 2 реплики на разных нодах (gossip-кластер без кворума переживает
 # потерю одной ноды/реплики), по PVC 1Gi на реплику, доставка алертов в Telegram
 # через релей Cloudflare и Watchdog → heartbeat-webhook (dead-man switch).
@@ -256,7 +270,13 @@ prometheusOperator:
       memory: 128Mi
 
 # node-exporter: DaemonSet на всех нодах.
+# priorityClassName high-priority (2000000, k8s/priority-classes/) — чтобы при
+# вытеснении на nuc3 (MemoryPressure) DaemonSet мониторинга уступал место
+# только подам с меньшим приоритетом и не удалялся первым (change
+# nuc3-memory-rebalance-and-alerts, design D3; namespace monitoring уже имеет
+# метку priority.homelab.io/allow-high-priority=true).
 prometheus-node-exporter:
+  priorityClassName: high-priority
   resources:
     requests:
       cpu: 30m

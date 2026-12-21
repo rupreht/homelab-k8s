@@ -8,7 +8,12 @@
 Дата последней проверки: **21.12.2026** (GitOps — чарт `argo-cd` 10.20.12
 (appVersion v3.6.6), образ `argoproj/argocd:v3.6.7` (security-патч, тег
 переопределён явно), `docker/library/redis:8.6.4-alpine` (дайджесты manifest
-list, копии в `192.168.88.210:5000`) — change `gitops-argocd`; ранее 21.12.2026 — Hubble — `hubble-relay:v1.20.5`,
+list, копии в `192.168.88.210:5000`) — change `gitops-argocd`; 21.12.2026 —
+пересмотр резервов/порогов kubelet (`256Mi`/`200Mi`/`350Mi`, allocatable
+`nuc3` `3217544Ki`), `priorityClassName: high-priority` у мониторинговых
+DaemonSet и правила алертов `node-memory.rules` — change
+`nuc3-memory-rebalance-and-alerts`, новых пинов нет (`kube-prometheus-stack`
+96.8.1, Kubernetes v1.36.8); ранее 21.12.2026 — Hubble — `hubble-relay:v1.20.5`,
 `hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6` (digest'ы из чарта Cilium
 1.20.5), метрики/алерты/UI — change `hubble-observability`; ранее 20.12.2026 —
 cilium-operator HA — 2 реплики, PDB `minAvailable: 1`, requests `100m/128Mi`,
