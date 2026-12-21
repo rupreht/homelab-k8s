@@ -11,15 +11,15 @@
 
 ### Requirement: Хранилище метрик переживает потерю одной ноды
 
-VMCluster SHALL иметь три экземпляра `vmstorage` (по одному на ноду) с
-`replicationFactor: 2`, а также не менее двух реплик `vminsert` и `vmselect` на
-разных нодах, чтобы потеря любой одной ноды не приводила к потере данных и
-остановке приёма или чтения метрик.
+VMCluster SHALL иметь два экземпляра `vmstorage` на `nuc1` и `nuc2` (без
+размещения на `nuc3`) с `replicationFactor: 2`, а также не менее двух реплик
+`vminsert` и `vmselect` на разных нодах, чтобы потеря любой одной ноды не
+приводила к потере данных и остановке приёма или чтения метрик.
 
 #### Scenario: Компоненты VMCluster распределены по нодам
 
 - **WHEN** выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmstorage -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`, `kubectl -n monitoring get pods -l app.kubernetes.io/name=vminsert -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase` и `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmselect -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`
-- **THEN** три пода `vmstorage` в статусе `Running` на трёх разных нодах, по два пода `vminsert` и `vmselect` в статусе `Running` на разных нодах
+- **THEN** два пода `vmstorage` в статусе `Running` на `nuc1` и `nuc2`, по два пода `vminsert` и `vmselect` в статусе `Running` на разных нодах
 
 #### Scenario: Репликация метрик настроена
 
