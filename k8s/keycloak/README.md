@@ -10,8 +10,8 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
 | Файл | Назначение |
 | --- | --- |
 | `values.yaml` | values Helm-чарта Keycloak: внешняя БД, TLS, Service LB `.211`, ресурсы (шаг 2.5) |
-| `deployment.yaml` | `Deployment` IdP (одна реплика): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды |
-| `db-cluster.yaml` | `Cluster` CloudNativePG: 3 инстанса, `topolvm-thin-retain`, анти-аффинити (шаг 2.4) |
+| `deployment.yaml` | `Deployment` IdP (одна реплика, `nodeAffinity` только `nuc1`/`nuc2`): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды; ресурсы `requests 250m/512Mi`, `limits 4 CPU/2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с), `readinessProbe.timeoutSeconds: 5` (change `nuc3-node-memory-resilience`, design D8) |
+| `db-cluster.yaml` | `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`) |
 | `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
 | `realm-homelab.json` | импорт realm `homelab`: клиент `kubernetes`, маппер audience, группы (шаг 2.5) |
 | `tls/homelab-ca.crt` | публичный сертификат лабораторного CA `homelab-ca` (в git) |
@@ -103,7 +103,7 @@ kubectl -n keycloak create secret generic keycloak-db-credentials \
   --from-literal=password="$(openssl rand -base64 24)" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# кластер БД IdP: 3 инстанса, topolvm-thin-retain, анти-аффинити
+# кластер БД IdP: 2 инстанса (nuc1/nuc2), topolvm-thin-retain, анти-аффинити
 kubectl apply -f k8s/keycloak/db-cluster.yaml
 
 # env-файл bootstrap-администратора IdP — вне git (~/.homelab-ca/keycloak-admin.env,
@@ -159,7 +159,13 @@ kubectl -n keycloak wait --for=condition=Ready pod -l app.kubernetes.io/name=key
 
 Дальнейшие обновления IdP (realm, сертификаты, образ) выполняются правкой
 `deployment.yaml` + `kubectl apply` / `kubectl -n keycloak rollout restart
-deployment/keycloak`. Helm-релиз `keycloak` остаётся в кластере (сервисы,
+deployment/keycloak`. Под IdP закреплён на `nuc1`/`nuc2` (`nodeAffinity`,
+change `nuc3-node-memory-resilience`): на `nuc3` (4 CPU / ~3.9 GiB) под с
+лимитом памяти `2Gi` не планируется. Лимит CPU `4` снимает троттлинг холодного
+старта (`start` без `--optimized` пересобирает Quarkus-образ: при `limits.cpu 1`
+старт занимал ~184 с и `startupProbe` с бюджетом 165 с убивал под →
+`CrashLoopBackOff`; с 4 CPU старт ~45 с и укладывается в бюджет
+`30 + 15×3 = 75` с). Helm-релиз `keycloak` остаётся в кластере (сервисы,
 Gateway, HTTPRoute, ServiceAccount), но его StatefulSet удалён — при
 `helm upgrade` чарт снова создаст StatefulSet, поэтому релиз лучше пометить
 как удалённый: `helm -n keycloak uninstall keycloak` после удаления
@@ -215,7 +221,7 @@ homelab/events` без токена → `401`. Отказ публичному �
 ## Проверка
 
 ```bash
-# БД IdP: 3 инстанса на трёх разных нодах, есть primary
+# БД IdP: 2 инстанса на nuc1/nuc2, есть primary
 kubectl -n keycloak get pods -o wide
 kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.currentPrimary}{"\n"}'
 
@@ -238,10 +244,13 @@ openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
 
 Ожидаемо:
 
-- БД: 3 пода `keycloak-db-N` `Running` на `nuc1`/`nuc2`/`nuc3` (по одному на
-  ноду, анти-аффинити `required`), `currentPrimary` — имя одного из них;
-- IdP: `keycloak-0` `1/1 Running`; `keycloak-http` — `EXTERNAL-IP
-  192.168.88.211`, порты `9000`, `80`, `443`;
+- БД: 2 пода `keycloak-db-N` `Running` на `nuc1`/`nuc2` (по одному на
+  ноду, анти-аффинити `required`, `nodeAffinity` `nuc1`/`nuc2`,
+  `synchronous.number: 1`), `currentPrimary` — имя одного из них;
+- IdP: `keycloak-*` `1/1 Running` на `nuc1` или `nuc2` (не `nuc3`), 
+  `resources` — `limits cpu 4 / memory 2Gi`, `startupProbe` 30/15/5/3
+  (бюджет 75 с), `restartCount` 0 после холодного старта; `keycloak-http` —
+  `EXTERNAL-IP 192.168.88.211`, порты `9000`, `80`, `443`;
 - discovery отвечает `200` с каждой ноды и из LAN;
 - из LAN `https://sso.homelab.lan/admin/` отвечает `302` (редирект на вход),
   `/admin/realms/homelab/events` — `401` (Admin REST API доступен); с
@@ -339,8 +348,10 @@ kubectl -n keycloak wait pod/keycloak-db-3 --for=jsonpath='{.status.phase}'=Runn
 kubectl -n keycloak rollout status statefulset/keycloak-db --timeout=600s
 ```
 
-Ожидаемо: `kubectl -n keycloak get pods -o wide` — все три пода `1/1 Running` с
-образом `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`; версия в
+Ожидаемо (после change `nuc3-node-memory-resilience`):
+`kubectl -n keycloak get pods -o wide` — два пода БД `1/1 Running` на
+`nuc1`/`nuc2` с образом
+`ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`; версия в
 `keycloak-db`: `kubectl -n keycloak exec keycloak-db-1 -- postgres --version` →
 `postgres (PostgreSQL) 18.7`. Откат: вернуть `imageName` на предыдущий пин
 (`18.0-system-trixie`) и повторить `kubectl apply` + `rollout restart` —
@@ -350,9 +361,11 @@ kubectl -n keycloak rollout status statefulset/keycloak-db --timeout=600s
 
 Кластер `keycloak-db` использует кворумную синхронную репликацию
 (`.spec.postgresql.synchronous` в `db-cluster.yaml`): commit ждёт подтверждения
-**двух** синхронных standby при полном кластере (3 инстанса), а при потере
-реплики число синхронных деградирует до доступного (`dataDurability: preferred`) —
-кластер не блокирует записи. Это заменило устаревшие `minSyncReplicas: 1` /
+**одного** синхронного standby (при 2 инстансах — primary + 1 standby,
+`number: 1`; change `nuc3-node-memory-resilience`; раньше было 2 standby при 3
+инстансах), а при потере реплики число синхронных деградирует до доступного
+(`dataDurability: preferred`) — кластер не блокирует записи. Это заменило
+устаревшие `minSyncReplicas: 1` /
 `maxSyncReplicas: 2` (CloudNativePG объявил их deprecated в 1.31.0 и удалит в
 1.33.0; warning оператора «legacy synchronous replication configuration is
 deprecated» больше не появляется).

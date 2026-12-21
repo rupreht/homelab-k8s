@@ -20,9 +20,9 @@
 #   * Tempo 3.x monolithic (бывш. single-binary): live-store и backend
 #     worker/scheduler в одном процессе, без Kafka; старые блоки vParquet4
 #     читаются после обновления, PVC `storage-tempo-0` (10Gi) сохраняется;
-#   * storage.trace.backend local + PVC 10Gi topolvm-thin-retain на nuc3
-#     (самый лёгкий stateful-компонент: на nuc3 свободно ~1.8GiB RAM,
-#     Prometheus/Loki/Grafana туда не помещаем);
+#   * storage.trace.backend local + PVC 10Gi topolvm-thin-retain на nuc2
+#     (change nuc3-node-memory-resilience: перенесено с nuc3 на nuc2;
+#      у nuc2 16 GiB RAM и свободно ~10 GiB);
 #   * retention 168h (7 дней): `tempo.retention` чарт 3.2.x рендерит в двух
 #     местах — backend_worker.compaction.block_retention и
 #     backend_scheduler.provider.compaction.compaction.block_retention;
@@ -62,7 +62,7 @@ persistence:
   size: 10Gi
 
 nodeSelector:
-  kubernetes.io/hostname: nuc3
+  kubernetes.io/hostname: nuc2
 
 service:
   type: ClusterIP

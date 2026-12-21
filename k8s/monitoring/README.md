@@ -30,11 +30,11 @@ change `openspec/changes/hubble-observability/`.
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
 | `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false` |
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
-| `victoriametrics.yaml` | CR `VMCluster` `metrics` (3× vmstorage по 10Gi, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
+| `victoriametrics.yaml` | CR `VMCluster` `metrics` (2× vmstorage по 10Gi на `nuc1`/`nuc2`, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
 | `patch-kubeadm-config-metrics.py` | Идемпотентный патч `kube-system/kubeadm-config` (`ClusterConfiguration`): `scheduler.extraArgs`/`controllerManager.extraArgs` `bind-address=0.0.0.0`, `etcd.local.extraArgs` `listen-metrics-urls=http://0.0.0.0:2381` (сохраняется при `kubeadm upgrade`); бэкап в `/tmp/kubeadm-config-<timestamp>.yaml` |
 | `enable-control-plane-metrics.sh` | Пер-нодовый скрипт (root, по одной ноде) — бэкапит и патчит static-манифесты `kube-scheduler`/`kube-controller-manager`/`etcd` на `0.0.0.0`, ждёт etcd healthy/3 `started` и порты `10257`/`10259`/`2381`; `--rollback [BACKUP_DIR]` возвращает `127.0.0.1` |
 | `loki-values.yaml` | Values чарта `grafana/loki` **7.7.0** (single-binary, filesystem, PVC 10Gi, retention 168h, лимиты, OTLP-маппинг labels) |
-| `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
+| `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi на `nuc2`, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
 | `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
 | `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для LAN-входов: listener'ы `http-grafana`/`http-alertmanager`/`http-hubble`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`), `https-hubble` (TLS `hubble-tls`); HTTPRoute'ы `grafana` (→ `grafana:80`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`), редиректы 80→443; HTTPRoute `hubble` и `hubble-http-redirect` — в `hubble-ui-route.yaml` |
@@ -72,7 +72,7 @@ change `openspec/changes/hubble-observability/`.
         │  (метрики Hubble: dns/drop/tcp/flow/icmp/http + relay)
         │  remote_write (dedup.minScrapeInterval=30s)
         ▼
- VMCluster metrics: vmstorage ×3 (nuc1/nuc2/nuc3, RF=2, PVC 10Gi)
+ VMCluster metrics: vmstorage ×2 (nuc1/nuc2, RF=2, PVC 10Gi)
         │  vmselect (×2) — Grafana datasource, запросы
         ▼
  VMAlert ruler (×2) ── правила PrometheusRule → VMRule (конвертация оператором)
@@ -92,20 +92,22 @@ change `openspec/changes/hubble-observability/`.
 ```
 
 Хранилище (TopoLVM, StorageClass `topolvm-thin-retain`, локальные LV без
-репликации): `vmstorage` 10Gi ×3 — по одному на `nuc1`/`nuc2`/`nuc3`
-(`replicationFactor: 2` переживает потерю одной ноды); Alertmanager 1Gi ×2 —
-`nuc1` + `nuc2`; Loki 10Gi и Grafana 1Gi — `nuc2`; Tempo 10Gi — `nuc3`.
-Stateless-компоненты VictoriaMetrics (`vminsert`, `vmselect`, `vmagent`,
-`vmalert`) — по 2 реплики на `nuc1`/`nuc2` (на `nuc3` только `vmstorage` —
-ёмкость RAM 3.9GiB).
+репликации): `vmstorage` 10Gi ×2 — по одному на `nuc1`/`nuc2`
+(`replicationFactor: 2` переживает потерю одной из двух нод; change
+`nuc3-node-memory-resilience` — с `nuc3` нагрузка убрана); Alertmanager 1Gi
+×2 — `nuc1` + `nuc2`; Loki 10Gi и Grafana 1Gi — `nuc2`; Tempo 10Gi — `nuc2`
+(перенесено с `nuc3`). Stateless-компоненты VictoriaMetrics (`vminsert`,
+`vmselect`, `vmagent`, `vmalert`) — по 2 реплики на `nuc1`/`nuc2`. На `nuc3`
+(4 CPU / ~3.9 GiB) stateful-нагрузки не размещаются: в манифестах
+`nodeAffinity`/`nodeSelector` только на `nuc1`/`nuc2`.
 
 ## Предварительные требования
 
 1. Кластер v1.36.x, Cilium 1.20.5 с Gateway API и LB IPAM (пул
    `192.168.88.200–240`), TopoLVM с StorageClass `topolvm-thin-retain`,
    `homelab-ca` доверен нодам — см. `docs/plan.md`.
-2. Свободное место в thin-pool: ≥11Gi на `nuc2`/`nuc3` (10Gi `vmstorage` +
-   1Gi Alertmanager) и ≥10Gi на `nuc1` с учётом существующих томов; при
+2. Свободное место в thin-pool: ≥11Gi на `nuc1`/`nuc2` (10Gi `vmstorage` +
+   1Gi Alertmanager) с учётом существующих томов; при
    нехватке — уменьшить PVC `vmstorage` (например до 8Gi) в
    `k8s/monitoring/victoriametrics.yaml`.
 3. Для установки из интернета — `helm repo add` (см. «Установка»); в закрытом
@@ -281,16 +283,17 @@ kubectl -n monitoring get opentelemetrycollector
 kubectl -n monitoring get svc | rg 'vm|alertmanager|otel-gateway'
 ```
 
-Ожидаемо (проверено `19.12.2026`): все поды `Running`: `vmstorage-metrics-0..2`
-(по одному на `nuc2`/`nuc1`/`nuc3`), `vminsert-metrics-*` ×2, `vmselect-metrics-0/1`,
+Ожидаемо (проверено `19.12.2026`, состав после change
+`nuc3-node-memory-resilience`): все поды `Running`: `vmstorage-metrics-0..1`
+(по одному на `nuc2`/`nuc1`), `vminsert-metrics-*` ×2, `vmselect-metrics-0/1`,
 `vmagent-scraper-*` ×2, `vmalert-ruler-*` ×2 (stateless — на `nuc1`/`nuc2`),
 `alertmanager-...-0/1` (2/2, `nuc1`/`nuc2`), `grafana-0` (3/3, `nuc2`),
-`loki-0` (2/2, `nuc2`), `tempo-0` (1/1, `nuc3`),
+`loki-0` (2/2, `nuc2`), `tempo-0` (1/1, `nuc2`),
 `victoria-metrics-operator-...`, `opentelemetry-operator-...`,
 `otel-gateway-collector-...`, `otel-agent-collector-...` на каждой ноде,
 `monitoring-kube-prometheus-operator-...`, `monitoring-kube-state-metrics-...`,
 `monitoring-prometheus-node-exporter-...` ×3; подов `prometheus-*` нет.
-PVC `Bound` на `topolvm-thin-retain`: 3×10Gi (`vmstorage`) + 2×1Gi
+PVC `Bound` на `topolvm-thin-retain`: 2×10Gi (`vmstorage`) + 2×1Gi
 (`alertmanager`) + 1Gi `grafana` + 10Gi `loki` + 10Gi `tempo`. Оба
 `OpenTelemetryCollector` — `3/3` и `1/1`; `otel-gateway` — `ClusterIP` с
 портами `4317/TCP,4318/TCP,8888/TCP`.
@@ -312,7 +315,8 @@ curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' \
   | jq -r '.data.result[].metric.job' | sort -u
 ```
 
-Ожидаемо (`19.12.2026`): `vmstorage` — 3× `Running` на трёх разных нодах,
+Ожидаемо (`19.12.2026`, после change `nuc3-node-memory-resilience`): `vmstorage`
+— 2× `Running` на `nuc1`/`nuc2` (без `nuc3`),
 `replicationFactor=2` и флаг `-replicationFactor=2` у `vminsert`;
 VM-объектов (`VMRule`/`VMServiceScrape`) не меньше исходных
 (`PrometheusRule`/`ServiceMonitor`; проверено 54 → 60 с учётом самоконтроля);
