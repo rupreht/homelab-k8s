@@ -720,7 +720,9 @@ diff /tmp/am-19093.txt /tmp/am-19094.txt && echo identical
 Идемпотентность: повторный `kubectl apply -f k8s/monitoring/victoriametrics.yaml`
 — `unchanged` (кроме первого apply — `vmalert ruler configured`). Откат:
 вернуть в `spec.notifiers` один ClusterIP URL
-`http://monitoring-kube-prometheus-alertmanager.monitoring.svc:9093`.
+`http://monitoring-kube-prometheus-alertmanager.monitoring.svc:9093`. Реализация смержена PR #21 (`d3eff0e`),
+change заархивирован 21.12.2026
+(`openspec/changes/archive/2026-12-21-alertmanager-ha-alerts-sync/`).
 
 ### 2026-12-20 — Ссылка Source алертов в Grafana Explore (`vmalert-grafana-alert-source`)
 
@@ -853,7 +855,8 @@ kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentit
 `/etc/kubernetes/manifests/kube-vip.yaml` до/после совпадает. Откат: вернуть
 предыдущий блок `resources`/убрать `priorityClassName` и раскатать тем же
 порядком (standby → лидер) либо восстановить `/root/kube-vip.yaml.bak-20261220`;
-остаточных объектов нет.
+остаточных объектов нет. Реализация смержена PR #24 (`17c6563`), change
+заархивирован 21.12.2026 (`openspec/changes/archive/2026-12-21-kube-vip-priority-resources/`).
 
 ### 2026-12-20 — HA `cilium-operator` (`cilium-operator-ha`)
 

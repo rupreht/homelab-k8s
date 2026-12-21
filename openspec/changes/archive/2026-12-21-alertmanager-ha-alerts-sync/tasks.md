@@ -80,6 +80,9 @@
 - [x] 3.3 Идемпотентность: повторный `kubectl apply -f
   k8s/monitoring/victoriametrics.yaml` → `unchanged` (трассировка: DoD).
   **Выполнено**: повторный `kubectl apply` → ни одного `configured/created`.
-- [ ] 3.4 `openspec validate alertmanager-ha-alerts-sync --strict` → valid;
+- [x] 3.4 `openspec validate alertmanager-ha-alerts-sync --strict` → valid;
   архивация change — после ревью PR.
-  **Частично выполнено**: `openspec validate` — valid; архивация после PR.
+  **Выполнено**: `openspec validate alertmanager-ha-alerts-sync --strict` →
+  «Change 'alertmanager-ha-alerts-sync' is valid»; реализация смержена в `main`
+  (PR #21, `d3eff0e`); change заархивирован 21.12.2026
+  (`openspec/changes/archive/2026-12-21-alertmanager-ha-alerts-sync/`).

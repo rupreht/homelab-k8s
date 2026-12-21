@@ -90,8 +90,9 @@
   командами и фактом «до/после», новых пинов нет) (трассировка: DoD).
   **Выполнено**: `docs/plan.md` (строка kube-vip), `docs/versions.md`
   (шапка + раздел «2026-12-20 — Ресурсы и приоритет kube-vip static pod»).
-- [ ] 3.7 `openspec validate kube-vip-priority-resources --strict` → valid;
+- [x] 3.7 `openspec validate kube-vip-priority-resources --strict` → valid;
   архивация change — после ревью PR (трассировка: DoD).
-  **Частично выполнено**: `openspec validate kube-vip-priority-resources
-  --strict` → «Change 'kube-vip-priority-resources' is valid»; архивация после
-  PR.
+  **Выполнено**: `openspec validate kube-vip-priority-resources --strict` →
+  «Change 'kube-vip-priority-resources' is valid»; реализация смержена в `main`
+  (PR #24, `17c6563`); change заархивирован 21.12.2026
+  (`openspec/changes/archive/2026-12-21-kube-vip-priority-resources/`).
