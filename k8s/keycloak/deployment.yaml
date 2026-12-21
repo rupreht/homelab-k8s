@@ -168,7 +168,7 @@ spec:
               path: /health
               port: http-internal
               scheme: HTTPS
-            initialDelaySeconds: 120
+            initialDelaySeconds: 150
             periodSeconds: 5
             timeoutSeconds: 1
             failureThreshold: 3
