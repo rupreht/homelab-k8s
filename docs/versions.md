@@ -1238,6 +1238,11 @@ kubelet не было `systemReserved`/`kubeReserved` и стоял дефолт
   registry 20Gi, vmstorage-metrics-2 10Gi, keycloak-db-3 1Gi); на `nuc3`
   `lvs` — только `containerd`/`logs`/`root`/`topolvm_thinpool` (`0,00`),
   `kubectl get pv` без PV на `nuc3`, все PVC `Bound`.
+- Итог: PR #38 смержен в `main` (`c9ebfdb`); `argocd` Applications
+  `keycloak`/`victoriametrics`/`registry` — `Synced`/`Healthy`; change
+  заархивирован 21.12.2026
+  (`openspec/changes/archive/2026-12-21-nuc3-node-memory-resilience/`,
+  спека `cluster/node-memory-resilience` и обновления `observability/*`).
 
 ### 2026-12-21 — Loopback-kubeconfig control-plane и SAN apiserver (`127.0.0.1`, без `kube.homelab.rupreht.ru`)
 

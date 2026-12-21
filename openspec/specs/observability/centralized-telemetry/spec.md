@@ -220,7 +220,7 @@ Kubernetes и компонентов собираются `VMAgent` по `Servic
 #### Scenario: Метрики кластера собраны
 
 - **WHEN** выполняют `kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481`, затем `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' | jq -r '.status'` и `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up' | jq -r '.data.result[].metric.job' | sort -u`, а также `kubectl -n monitoring get pods -l app.kubernetes.io/name=vmstorage -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase`
-- **THEN** ответ `status: success`, в списке задач есть `node-exporter`, `kube-state-metrics` и `otel-gateway`, а все три пода `vmstorage` в статусе `Running` на разных нодах
+- **THEN** ответ `status: success`, в списке задач есть `node-exporter`, `kube-state-metrics` и `otel-gateway`, а два пода `vmstorage` в статусе `Running` на `nuc1` и `nuc2` (без `nuc3`)
 
 #### Scenario: OTLP-метрика приложения доходит до VictoriaMetrics
 
@@ -241,7 +241,7 @@ Kubernetes и компонентов собираются `VMAgent` по `Servic
 
 Релиз `tempo` в namespace `monitoring` SHALL быть установлен из стабильного
 чарта `grafana-community/tempo` 3.2.2 (app 3.1.2) с образом
-`grafana/tempo:3.1.2` по дайджесту, локальным PVC 10Gi на `nuc3` и retention
+`grafana/tempo:3.1.2` по дайджесту, локальным PVC 10Gi на `nuc2` и retention
 168h (в `backend_worker` и `backend_scheduler`); удалённые в Tempo 3.0
 параметры (`memBallastSizeMbs`, `compactor`, `ingester`) MUST NOT
 использоваться.
@@ -255,6 +255,11 @@ Kubernetes и компонентов собираются `VMAgent` по `Servic
 
 - **WHEN** выполняют `kubectl -n monitoring get pod tempo-0 -o jsonpath='{.status.phase}'`, затем `kubectl -n monitoring port-forward svc/tempo 3200:3200` и `curl -s localhost:3200/ready`
 - **THEN** под в статусе `Running` (`1/1`), `/ready` возвращает `ready`, а Service `tempo` — `ClusterIP` с портами `3200` и `4317`
+
+#### Scenario: Tempo размещён на nuc2
+
+- **WHEN** выполняют `kubectl -n monitoring get pod tempo-0 -o jsonpath='{.spec.nodeName}{"\n"}'` и `kubectl -n monitoring get pvc storage-tempo-0 -o jsonpath='{.status.phase}'`
+- **THEN** вывод содержит `nuc2`, а PVC `storage-tempo-0` — `Bound`
 
 #### Scenario: Retention 168h применяется и воркером, и планировщиком
 
