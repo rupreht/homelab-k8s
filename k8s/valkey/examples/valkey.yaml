@@ -1,0 +1,95 @@
+# Пример Valkey для namespace команды (openspec/changes/valkey-cache-operator,
+# design.md D4). НЕ применяется платформой — команда копирует/применяет его в
+# своём namespace (dev-<логин> или namespace приложения):
+#
+#   kubectl -n dev-<логин> apply -f k8s/valkey/examples/valkey.yaml
+#   kubectl -n dev-<логин> wait valkey/valkey --for=jsonpath='{.status.ready}'=true --timeout=10m
+#
+# Почему так:
+#   * standalone: true — одиночный сервер без cluster mode (обычные клиентские
+#     библиотеки), один под; HA (Sentinel/Cluster) — отдельным change;
+#   * image/exporterImage — приватный registry 192.168.88.210:5000 с дайджестами
+#     (закрытый контур, пины docs/versions.md), чтобы не зависеть от дефолтов
+#     оператора;
+#   * resources/exporterResources заданы явно: ResourceQuota dev-* требует
+#     requests/limits у каждого контейнера, а сайдкар-экспортёр появляется
+#     только при prometheus: true;
+#   * volumePermissions не включаем: init-контейнер от root нарушает Pod
+#     Security "restricted" (dev-*), а TopoLVM даёт доступ через fsGroup 1001;
+#   * maxmemory 384Mi при лимите 512Mi — запас на RDB/AOF форк;
+#     maxmemory-policy noeviction — приложения получают явную ошибку записи,
+#     а не молчаливое вытеснение чужих ключей;
+#   * PVC 1Gi topolvm-thin-retain + rdb+aof: данные переживают пересоздание
+#     пода; 1Gi хватает под maxmemory 384Mi + AOF-перезапись (старый+новый
+#     файл) + RDB; том локальный (TopoLVM без репликации) — не для уникальных
+#     данных без бэкапа;
+#   * affinity только nuc1/nuc2: nuc3 отгорожена taint
+#     dedicated=blocked:NoSchedule и мала (~3.1GiB);
+#   * networkPolicy Cilium: clients не задаём — по умолчанию 6379 доступен
+#     только подам этого namespace; открыть доступ из другого namespace —
+#     добавить networkPolicy.clients (namespaceSelector/podSelector);
+#     metrics 9121 — только из monitoring (VMAgent);
+#   * prometheus/serviceMonitor/prometheusLabels.release=monitoring — метрики
+#     инстанса собирает VMAgent `scraper`, алерты ValkeyUnavailable/NotReady
+#     (PrometheusRule оператора) работают для любого инстанса.
+apiVersion: hyperspike.io/v1
+kind: Valkey
+metadata:
+  name: valkey
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  standalone: true
+  image: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
+  exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - nuc1
+                  - nuc2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  exporterResources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+  extraConfig: |
+    maxmemory 384mb
+    maxmemory-policy noeviction
+  persistence:
+    mode: rdb+aof
+  storage:
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: topolvm-thin-retain
+      resources:
+        requests:
+          storage: 1Gi
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  networkPolicy:
+    enabled: true
+    type: Cilium
+    metrics:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+  prometheus: true
+  serviceMonitor: true
+  prometheusLabels:
+    release: monitoring

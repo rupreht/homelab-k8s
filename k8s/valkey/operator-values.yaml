@@ -1,0 +1,56 @@
+# Helm values оператора Valkey (hyperspike/valkey-operator) — самообслуживание
+# Valkey в кластере (openspec/changes/valkey-cache-operator, design.md D1/D6/D10).
+#
+# Чарт: valkey-operator 0.6.0 (app v0.6.0), релиз `valkey-operator` в namespace
+# `valkey-operator-system`. Пины — docs/versions.md.
+#
+# Установка (идемпотентно):
+#   helm upgrade --install valkey-operator \
+#     /opt/offline/charts/valkey-operator-0.6.0.tgz \
+#     --namespace valkey-operator-system --create-namespace \
+#     --version 0.6.0 -f k8s/valkey/operator-values.yaml
+#
+# В сети с интернетом вместо пути к tgz — URL релиза:
+#   https://github.com/hyperspike/valkey-operator/releases/download/v0.6.0/valkey-operator-0.6.0.tgz
+#
+# Почему так:
+#   * оператор следит за всеми namespace (watchNamespaces: [] → один ClusterRole
+#     valkey-operator-manager-role): команды создают Valkey/ValkeyUser в своих
+#     namespace сами (design.md D2/D3);
+#   * образ менеджера — из приватного registry 192.168.88.210:5000, тег = app
+#     чарта (дайджест сверен в images/common/images.list / docs/versions.md);
+#   * config.valkeyImage / config.exporterImage — дефолтные образы для Valkey и
+#     сайдкара-экспортёра, тоже из приватного registry и по дайджесту: CR команд
+#     могут не задавать image, но всё равно получат пины закрытого контура;
+#   * monitoring.enabled + labels.release=monitoring — ServiceMonitor (HTTPS 8443)
+#     и PrometheusRule оператора подхватываются VMAgent `scraper` и VMAlert
+#     `ruler` (контракт метки — k8s/monitoring/victoriametrics.yaml); права на
+#     чтение метрик — ClusterRoleBinding из k8s/valkey/metrics-rbac.yaml;
+#   * ресурсы менеджера — как в чарте (маленький Deployment, под nuc1/nuc2).
+
+watchNamespaces: []
+
+controllerManager:
+  manager:
+    image:
+      repository: 192.168.88.210:5000/hyperspike/valkey-operator
+      tag: "v0.6.0"
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 128Mi
+
+config:
+  valkeyImage: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
+  exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
+  nodes: "3"
+  maxConcurrentUpgrades: "1"
+  nodeStatusRefresh: 5m
+
+monitoring:
+  enabled: true
+  labels:
+    release: monitoring

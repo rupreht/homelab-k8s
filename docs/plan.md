@@ -172,7 +172,24 @@
 > `k8s/monitoring/enable-control-plane-metrics.sh`, runbook —
 > [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md).
 
-### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026, Alertmanager LAN — 20.12.2026, Hubble — 21.12.2026, GitOps (Argo CD) — 21.12.2026)
+> **Самообслуживание Valkey (23.12.2026):** установлен только оператор
+> hyperspike/valkey-operator (чарт `valkey-operator` 0.6.0 / app `v0.6.0`,
+> образ `192.168.88.210:5000/hyperspike/valkey-operator:v0.6.0`) в namespace
+> `valkey-operator-system` — cluster-wide (`watchNamespaces: []`), без
+> платформенного инстанса; команды заказывают `Valkey`/`ValkeyUser` сами в своих
+> namespace, `edit` включает их через aggregated `ClusterRole valkey-editor`
+> (`k8s/valkey/rbac.yaml`); пример — `k8s/valkey/examples/valkey.yaml`
+> (`standalone`, PVC 1Gi `topolvm-thin-retain`, `rdb+aof`, `nodeAffinity`
+> `nuc1`/`nuc2`, Cilium-политика, `release=monitoring`), совместим с `restricted`
+> и квотами `dev-*`; образы Valkey 9.2.1 и экспортёра `valkey-sidecar:v0.0.51` —
+> в приватном registry с дайджестами, чарт — в офлайн-наборе
+> (`/opt/offline/charts/valkey-operator-0.6.0.tgz`); метрики/алерты оператора —
+> ServiceMonitor + PrometheusRule `release=monitoring`, `ClusterRoleBinding`
+> `valkey-operator-metrics-reader` → `monitoring/vmagent-scraper`; вне GitOps
+> (Helm + kubectl), change `valkey-cache-operator`, runbook —
+> [`../k8s/valkey/README.md`](../k8s/valkey/README.md).
+
+### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026, Valkey — 23.12.2026)lertmanager LAN — 20.12.2026, Hubble — 21.12.2026, GitOps (Argo CD) — 21.12.2026)
 
 | Компонент | Фактическое состояние |
 | --- | --- |
@@ -192,6 +209,7 @@
 | Наблюдаемость (Observability) | `monitoring`: **VictoriaMetrics** (оператор 0.76.0 / чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0): `VMCluster` `metrics` — 2× vmstorage по 10Gi на `nuc1`/`nuc2` (`nodeAffinity` `nuc1`/`nuc2`, `replicationFactor: 2`, retention 15d; change `nuc3-node-memory-resilience`), 2× vminsert (`rollingUpdate.maxUnavailable: 1`)/vmselect на `nuc1`/`nuc2`; `VMAgent` `scraper` ×2 (scrape 30s, `release: monitoring`), `VMAlert` `ruler` ×2 (правила `PrometheusRule` → `VMRule`, notifier → Alertmanager); `kube-prometheus-stack` 96.8.1 / app v0.96.0 без Prometheus (`prometheus.enabled: false`: Grafana 13.4.0 — 1Gi `nuc2`, Alertmanager v0.35.1 — **2 реплики** PVC 1Gi `nuc1`/`nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0, CRD `ServiceMonitor`/`PrometheusRule`); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 3.2.2 / 3.1.2 (monolithic, 10Gi `nuc2` — перенесён с `nuc3` change `nuc3-node-memory-resilience`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318 → `remote_write` в `vminsert-metrics`); Grafana — `https://grafana.homelab.lan` и Alertmanager UI/API — `https://alertmanager.homelab.lan` на одном LB-IP `.212` (единый Cilium Gateway `monitoring-gateway`, SNI/Host, TLS `homelab-ca`, только LAN), datasource Prometheus → `vmselect-metrics:8481/select/0/prometheus`; metrics-server подключён ServiceMonitor'ом; доставка алертов в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`, receiver `alerts`, шаблон `telegram.bounded.message`), `Watchdog` → `/heartbeat` релея (dead-man switch на Durable Object: тревога при молчании > 5 мин, восстановление); мониторинг kube-proxy отключён (`kubeProxy.enabled: false`); метрики control-plane (`kube-scheduler`/`kube-controller-manager`/`etcd`) слушают `0.0.0.0` (`10257`/`10259`/`2381`) — скрейп без ошибок, алертов `kube-system` нет (20.12.2026); дублирующий `lens-metrics` удалён; старый PVC Prometheus 15Gi удалён при отключении Prometheus (ownerRef); **Hubble** (Cilium 1.20.5): `hubble-relay` ×2 (`nuc1`/`nuc2`, PDB), `hubble-ui` ×1, метрики `hubble_*` (ServiceMonitor'ы `release=monitoring`), правила `hubble.rules` (5 `warning`), 4 дашборда Hubble, UI — LAN `https://hubble.homelab.lan` на `.212`; правила памяти нод `node-memory.rules` (`node-memory-alerts.yaml`: `NodeMemoryAvailableLow`, `NodePodFailed`, `MonitoringDaemonSetDegraded`; `KubeNodePressure` 2m/warning и `KubeNodeEviction` 1m/warning через `customRules`) и `priorityClassName: high-priority` у `node-exporter`/`otel-agent` — change `nuc3-memory-rebalance-and-alerts` — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), [`../k8s/cilium/README.md`](../k8s/cilium/README.md) |
 | GitOps (Argo CD) | Argo CD `v3.6.7` (образ поверх чарта `argo-cd` 10.20.12 / appVersion `v3.6.6`) в `argocd`: `argocd-application-controller` ×1, `argocd-repo-server` ×1, `argocd-server` ×1, `argocd-redis` ×1, `argocd-applicationset-controller` ×1 — все на `nuc2`, `medium-priority`, requests ≈ `600m`/`768Mi`; OIDC через Keycloak (клиент `argocd`, `g, k8s-admins, role:admin`), локальный admin — break-glass; LAN-вход `https://argocd.homelab.lan` на LB-IP `192.168.88.213` (Cilium Gateway `argocd-gateway`, TLS `homelab-ca`, только LAN); `AppProject homelab` + app-of-apps `apps/`: Applications `homelab-root`, `monitoring-gateway`, `victoriametrics`, `keycloak`, `public-gateway`, `registry` — синхронизация ручная (без `selfHeal`/`prune`), drift-детект `Synced`/`OutOfSync`; метрики — ServiceMonitor'ы `release=monitoring`, алерты `argocd.rules` (`ArgoCDAppOutOfSync`/`ArgoCDAppUnhealthy`/`ArgoCDComponentDown`) — [`../k8s/argocd/README.md`](../k8s/argocd/README.md), [`../apps/`](../apps/) |
 | ingress-nginx | не установлен |
+| Valkey (самообслуживание) | оператор hyperspike/valkey-operator (чарт `valkey-operator` 0.6.0 / app `v0.6.0`, ns `valkey-operator-system`, cluster-wide, `monitoring.release=monitoring`) — платформенного инстанса нет: команды создают `Valkey`/`ValkeyUser` в своём namespace (`edit` включает aggregated `ClusterRole valkey-editor`); пример `k8s/valkey/examples/valkey.yaml` проверен в `dev-demo` 23.12.2026 (`standalone`, PVC 1Gi `topolvm-thin-retain`, `rdb+aof`, под на `nuc2`, Cilium-политика, метрики `release=monitoring`) и удалён; образы — `192.168.88.210:5000/hyperspike/{valkey-operator:v0.6.0,valkey:9.2.1,valkey-sidecar:v0.0.51}` — [`../k8s/valkey/README.md`](../k8s/valkey/README.md) |
 
 ## Ключевые решения
 

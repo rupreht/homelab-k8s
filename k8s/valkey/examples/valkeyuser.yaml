@@ -1,0 +1,36 @@
+# Пример ACL-пользователя Valkey для приложения
+# (openspec/changes/valkey-cache-operator, design.md D5).
+#
+# Команда применяет в своём namespace (там же, где Valkey из
+# examples/valkey.yaml — ValkeyUser действует только на Valkey в том же
+# namespace):
+#
+#   kubectl -n dev-<логин> apply -f k8s/valkey/examples/valkeyuser.yaml
+#   kubectl -n dev-<логин> get valkeyuser app-user
+#   kubectl -n dev-<логин> get secret app-user-valkey-user -o jsonpath='{.data.uri}' | base64 -d
+#
+# Почему так:
+#   * отдельный пользователь на приложение (а не общий default): свои ключи и
+#     команды, ротация одного пароля не трогает остальных;
+#   * keys app:* — только свои ключи; commands +@read +@write -@dangerous —
+#     чтение/запись без административных команд (FLUSHALL, CONFIG и т.п.);
+#   * пароль генерирует оператор в Secret app-user-valkey-user вместе с
+#     реквизитами (username/password/host/port/uri) — в git секретов нет;
+#     ротация: изменить Secret passwordSecret (по умолчанию grace 5m).
+#   * как открыть доступ приложению из другого namespace — см.
+#     k8s/valkey/README.md, «Как выдать Valkey приложению».
+apiVersion: hyperspike.io/v1
+kind: ValkeyUser
+metadata:
+  name: app-user
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  valkeyRef:
+    name: valkey
+  keys:
+    - "app:*"
+  commands:
+    - "+@read"
+    - "+@write"
+    - "-@dangerous"
