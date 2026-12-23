@@ -28,8 +28,9 @@
 - Наблюдаемость: ServiceMonitor и PrometheusRule оператора с меткой
   `release=monitoring` (существующий VMAgent `scraper` + VMAlert `ruler`),
   RBAC на чтение метрик оператора.
-- GitOps: Application `valkey` в `apps/` (ручная синхронизация, как у
-  остальных приложений), манифесты в `k8s/valkey/` + README по шаблону.
+- Манифесты в `k8s/valkey/` + README по шаблону `.clinerules/IaC.md`;
+  применение — вручную (`helm`/`kubectl`), как у компонентов с Helm-оператором
+  (CNPG, VictoriaMetrics).
 - Пины в `docs/versions.md` и `images/common/images.list`, чарт в
   офлайн-набор (`images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`),
   запись в `docs/plan.md`.
@@ -44,6 +45,8 @@
   ограничен политикой Cilium; TLS — отдельный change при необходимости.
 - Публикация в LAN/WAN (LoadBalancer/LB-IP, Gateway, HTTPRoute, DNS MikroTik) —
   не требуется, доступ только изнутри кластера через ClusterIP.
+- Доставка через Argo CD: Application в `apps/` не заводится, манифесты
+  применяются вручную (см. выше).
 - Замена `argocd-redis` / собственных Redis приложений на общий Valkey.
 - Отдельный Valkey-инстанс на каждого dev-тенанта (свой CR в `dev-*`).
 - Автоматическая выдача секретов приложениям (копирование Secret в их
@@ -56,22 +59,20 @@
 - `cluster/valkey-cache`: платформенный Valkey под управлением оператора —
   установка оператора из закрытого контура, одиночный инстанс с PVC и
   персистентностью, аутентификация и ACL-пользователи на приложение, сетевые
-  ограничения Cilium, метрики/алерты `release=monitoring`, GitOps-доставка,
-  идемпотентность и откат.
+  ограничения Cilium, метрики/алерты `release=monitoring`, идемпотентность и
+  откат.
 
 ### Modified Capabilities
 
 <!-- нет: существующие спеки (cluster/gitops-delivery, observability/*,
      access/developer-access) не меняют требований — Valkey добавляется как
-     новый потребитель их контрактов (Application в apps/, ServiceMonitor с
-     release=monitoring, Namespace dev-* с меткой участия в homelab) -->
+     новый потребитель их контрактов (ServiceMonitor с release=monitoring,
+     Namespace dev-* с меткой участия в homelab) -->
 
 ## Impact
 
-- `k8s/valkey/` — новый компонент: `values.yaml` оператора, манифест
-  `Valkey`, `ValkeyUser`, `apps/valkey/application.yaml`, README по шаблону
-  `.clinerules/IaC.md`.
-- `apps/valkey/application.yaml` — новый Application (ручная синхронизация).
+- `k8s/valkey/` — новый компонент: `operator-values.yaml`, манифест
+  `Valkey`, RBAC метрик, README по шаблону `.clinerules/IaC.md`.
 - `images/common/images.list` — дайджесты образов оператора, Valkey и
   экспортёра; `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh` —
   чарт `valkey-operator` в офлайн-наборе.

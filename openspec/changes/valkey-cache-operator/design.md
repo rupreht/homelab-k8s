@@ -7,8 +7,7 @@
 
 - Кластер: 3 ноды (все control-plane+worker, etcd-кворум 2/3), Kubernetes
   v1.36.8; CNI Cilium 1.20.5 (Gateway API v1.6.3, LB IPAM, BGP); CSI TopoLVM
-  0.43.0; приватный registry `192.168.88.210:5000`; Argo CD v3.6.7 (чарт
-  `argo-cd` 10.20.12) с app-of-apps `apps/` и ручной синхронизацией.
+  0.43.0; приватный registry `192.168.88.210:5000`.
 - `nuc3` отгорожена taint `dedicated=blocked:NoSchedule` (allocatable
   `3250m`/`3217544Ki`); рабочие для нагрузок — `nuc1` (`11418792Ki` allocatable,
   занято ~6.6Gi) и `nuc2` (`15515076Ki`, занято ~7.9Gi).
@@ -22,7 +21,7 @@
   VM-оператора превращает `ServiceMonitor`→`VMServiceScrape`,
   `PrometheusRule`→`VMRule`; доставка алертов — Alertmanager → `tg-relay`.
 - Namespace'ы лаборатории несут метку `app.kubernetes.io/part-of: homelab`
-  (`argocd`, `monitoring`, `registry`, `public-gateway`, а также `dev-*` из
+  (`monitoring`, `registry`, `public-gateway`, а также `dev-*` из
   `k8s/access/tenant.sh`); namespace `keycloak` метки не имеет.
 - Закрытый контур: чарты — в `/opt/offline/charts` (`images/onprem/build.sh`,
   `images/cloud/scripts/05-assets.sh`), образы — в
@@ -37,8 +36,7 @@
 - Один управляемый Valkey-инстанс, пригодный для приложений кластера и
   dev-тенантов: обычные клиентские библиотеки (не Cluster-протокол), пароль и
   отдельные ACL-пользователи на приложение.
-- Полная воспроизводимость из закрытого контура и наличие в GitOps-контуре
-  (drift-детект Argo CD).
+- Полная воспроизводимость из закрытого контура.
 - Наблюдаемость и сетевые ограничения «из коробки» оператора: ServiceMonitor,
   PrometheusRule, CiliumNetworkPolicy.
 - Данные (кэш/сессии) переживают пересоздание пода и штатный рестарт.
@@ -50,6 +48,8 @@
 - TLS внутри кластера (`rediss://`) — ограничиваемся сетевыми политиками.
 - Бэкапы в S3 (`ValkeyBackup`, MinIO) — отдельный change.
 - Публикация в LAN/WAN и DNS-MikroTik.
+- Доставка через Argo CD (Application в `apps/`): компонент применяется
+  вручную (`helm`/`kubectl`), как CNPG и VictoriaMetrics.
 - Автоматическое копирование Secret'ов приложений в их namespace.
 
 ## Decisions
@@ -200,7 +200,7 @@ CNPG (`keycloak-db`) и Alertmanager в лаборатории. Альтерна
 - Правила алертов используют `severity: critical|warning|info` и попадают в
   существующий маршрут Alertmanager → `tg-relay` без правок маршрутов.
 
-### D8. GitOps и состав файлов
+### D8. Состав файлов и порядок поставки
 
 | Файл | Содержимое |
 | --- | --- |
@@ -209,12 +209,12 @@ CNPG (`keycloak-db`) и Alertmanager в лаборатории. Альтерна
 | `k8s/valkey/valkey.yaml` | CR `Valkey valkey` (D2–D7) |
 | `k8s/valkey/metrics-rbac.yaml` | ClusterRoleBinding `valkey-operator-metrics-reader` → `monitoring/vmagent-scraper` |
 | `k8s/valkey/README.md` | шаблон `.clinerules/IaC.md`: Файлы, Предварительные требования, Установка, Проверка, Как выдать приложению, Удаление |
-| `apps/valkey/application.yaml` | Application `valkey` (AppProject `homelab`, `source.path: k8s/valkey`, `destination.namespace: valkey`, без `syncPolicy`) |
 
-Helm-релиз оператора — вне GitOps (как CNPG, VictoriaMetrics, OTel, Cilium):
-`k8s/valkey/README.md` фиксирует порядок «Helm оператора → RBAC метрик →
-`argocd app sync valkey`». CR `Valkey` в `k8s/valkey/valkey.yaml` попадёт в
-кластер только после установки CRD оператора (в README — «Порядок важен»).
+Компонент — вне GitOps (как CNPG, VictoriaMetrics, OTel, Cilium): ни Helm-релиз
+оператора, ни манифесты не ведутся Application'ом в `apps/`; `k8s/valkey/README.md`
+фиксирует порядок «Helm оператора → RBAC метрик → `kubectl apply` namespace и CR».
+CR `Valkey` из `k8s/valkey/valkey.yaml` попадёт в кластер только после установки
+CRD оператора (в README — «Порядок важен»).
 
 ### D9. Приоритет подов — не задаётся
 
@@ -265,8 +265,8 @@ CRD `Valkey` 0.6.0 не имеет поля `priorityClassName`, а чарт н�
    -f k8s/valkey/operator-values.yaml` (в сети с интернетом — чарт из
    `https://github.com/hyperspike/valkey-operator/releases/download/v0.6.0/valkey-operator-0.6.0.tgz`).
 3. RBAC метрик: `kubectl apply -f k8s/valkey/metrics-rbac.yaml`.
-4. Namespace и CR: `argocd app sync valkey` (или `kubectl apply -f k8s/valkey/valkey.yaml
-   -f k8s/valkey/namespace.yaml`); проверить `Ready=true`.
+4. Namespace и CR: `kubectl apply -f k8s/valkey/namespace.yaml -f
+   k8s/valkey/valkey.yaml`; проверить `Ready=true`.
 5. Проверки из `k8s/valkey/README.md` (все Scenario спеки), фактические выводы —
    в README; обновить `docs/plan.md`.
 
@@ -283,8 +283,8 @@ CRD `Valkey` 0.6.0 не имеет поля `priorityClassName`, а чарт н�
    valkeys.hyperspike.io valkeyusers.hyperspike.io valkeybackups.hyperspike.io
    valkeyglobal.hyperspike.io valkeyscheduledbackups.hyperspike.io
    valkeystreamgroups.hyperspike.io`) после удаления CR.
-4. `argocd app delete valkey` (или удаление `apps/valkey/application.yaml`) и
-   откат пинов (`images.list`, скрипты, `docs/versions.md`).
+4. Откат пинов (`images.list`, скрипты, `docs/versions.md`) и удаление
+   манифестов из кластера (шаги 1–3 выше).
 5. `kubectl -n valkey delete namespace valkey` — если namespace больше не нужен.
 
 ## Риски / компромиссы
@@ -326,7 +326,7 @@ CRD `Valkey` 0.6.0 не имеет поля `priorityClassName`, а чарт н�
 | Спека раньше реализации | change `valkey-cache-operator`: proposal → spec → design → tasks; реализация после ревью |
 | Воспроизводимость и пины | D10: чарт 0.6.0 + три образа по дайджесту с источником (GHCR API 23.12.2026), без плавающих тегов |
 | Закрытый контур | чарт в `/opt/offline/charts`, образы в `images/common/images.list` и приватном registry `192.168.88.210:5000`, digest-ссылки в values/CR |
-| Идемпотентность | `helm upgrade --install`, `kubectl apply`, `argocd app sync`; сценарий спеки «Повторное применение не перезапускает Valkey» |
+| Идемпотентность | `helm upgrade --install`, `kubectl apply`; сценарий спеки «Повторное применение не перезапускает Valkey» |
 | Обратимость | раздел «Порядок применения и откат»: PVC остаётся, Secret'ы и CNP уходят с CR, CRD остаются |
 | Проверяемость | каждый Scenario — команда и ожидаемый вывод; фактические выводы — в README |
 | Документация на русском, без секретов | `k8s/valkey/README.md` по шаблону `.clinerules/IaC.md`; в git только ссылки на Secret'ы/placeholder'ы |

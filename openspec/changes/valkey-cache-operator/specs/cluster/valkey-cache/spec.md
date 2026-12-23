@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Платформенный Valkey под управлением оператора (hyperspike/valkey-operator) для приложений кластера и dev-тенантов: один одиночный инстанс в namespace `valkey` с PVC на TopoLVM и персистентностью RDB+AOF, пароль и ACL-пользователи на приложение, сетевые ограничения Cilium (доступ только из namespace'ов лаборатории), метрики и алерты в общем контуре наблюдения (`release=monitoring`), доставка через Argo CD и установка из закрытого контура.
+Платформенный Valkey под управлением оператора (hyperspike/valkey-operator) для приложений кластера и dev-тенантов: один одиночный инстанс в namespace `valkey` с PVC на TopoLVM и персистентностью RDB+AOF, пароль и ACL-пользователи на приложение, сетевые ограничения Cilium (доступ только из namespace'ов лаборатории), метрики и алерты в общем контуре наблюдения (`release=monitoring`) и установка из закрытого контура.
 
 ## ADDED Requirements
 
@@ -202,29 +202,10 @@ VictoriaMetrics, а правила алертов — в VMAlert.
   `valkey-operator.operator` (алерты `ValkeyUnavailable`, `ValkeyNotReady`,
   `ValkeyOperatorDown`)
 
-### Requirement: Доставка через Argo CD (ручная синхронизация)
-
-Манифесты Valkey (CR `Valkey`, `ValkeyUser`, namespace, values) SHALL лежать в
-`k8s/valkey/`, а Application `valkey` — в `apps/valkey/application.yaml`
-(AppProject `homelab`, назначение namespace `valkey`) с ручной синхронизацией
-(без `syncPolicy.automated`).
-
-#### Scenario: Application синхронизировано и здорово
-
-- **WHEN** выполняют `argocd app sync valkey` (или кнопка Sync в UI) и затем
-  `kubectl -n argocd get application valkey -o jsonpath='{.status.sync.status}{" "}{.status.health.status}'`
-- **THEN** вывод `Synced Healthy`
-
-#### Scenario: Автосинхронизация выключена
-
-- **WHEN** выполняют
-  `kubectl -n argocd get application valkey -o jsonpath='{.spec.syncPolicy}'`
-- **THEN** вывод пуст (нет `automated`/`selfHeal`/`prune`)
-
 ### Requirement: Идемпотентность и предсказуемое удаление
 
 Повторное применение (повторный `helm upgrade --install` оператора, повторный
-`kubectl apply` манифестов, повторный `argocd app sync valkey`) MUST не менять
+`kubectl apply` манифестов) MUST не менять
 состояние работающего Valkey; удаление инстанса MUST сохранять данные (PVC
 остаётся по политике `Retain`), а удаление оператора MUST оставлять CRD.
 
@@ -232,8 +213,8 @@ VictoriaMetrics, а правила алертов — в VMAlert.
 
 - **WHEN** фиксируют
   `kubectl -n valkey get pod valkey-0 -o jsonpath='{.metadata.uid}'`, повторно
-  применяют манифесты (`kubectl apply -k`/`-f k8s/valkey/` и `argocd app sync valkey`)
-  и снова читают UID
+  применяют манифесты (`kubectl apply -f k8s/valkey/namespace.yaml -f
+  k8s/valkey/valkey.yaml`) и снова читают UID
 - **THEN** UID пода совпадает, `kubectl -n valkey get valkey valkey -o jsonpath='{.status.ready}'`
   = `true`
 

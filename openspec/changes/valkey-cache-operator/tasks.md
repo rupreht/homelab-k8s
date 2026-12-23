@@ -59,7 +59,7 @@
 - [ ] 2.6 Проверить идемпотентность Helm: зафиксировать UID пода менеджера
   (`kubectl -n valkey-operator-system get pods -o
   jsonpath='{.items[0].metadata.uid}'`), повторить шаг 2.5, снова прочитать UID.
-  Проверка: UID совпадает, под не перезапускался (трассировка: US9).
+  Проверка: UID совпадает, под не перезапускался (трассировка: US8).
 
 ## 3. Метрики оператора (US7)
 
@@ -142,7 +142,7 @@
   demo-app`) — в git пример не коммитится; проверка: `kubectl -n valkey get
   valkeyuser,secret demo-app-valkey-user` → `NotFound` (трассировка: D5).
   Пример «как выдать Valkey приложению» (ValkeyUser + перенос Secret в
-  namespace потребителя) — в README (шаг 9.1).
+  namespace потребителя) — в README (шаг 8.1).
 
 ## 6. Метрики инстанса и алерты (US7)
 
@@ -160,55 +160,41 @@
   https://alertmanager.homelab.lan/api/v2/alerts` → нет активных алертов
   `ValkeyUnavailable`/`ValkeyOperatorDown` (трассировка: US7).
 
-## 7. GitOps (US8)
+## 7. Идемпотентность и откат (US8)
 
-- [ ] 7.1 Создать `apps/valkey/application.yaml`: Application `valkey`
-  (namespace `argocd`, project `homelab`, `source.repoURL
-  https://github.com/rupreht/homelab-k8s.git`, `targetRevision: main`, `path:
-  k8s/valkey`, `destination.namespace: valkey`, без `syncPolicy`), применить
-  `kubectl apply -f apps/valkey/application.yaml` и синхронизировать `argocd app
-  sync valkey`. Проверка: `kubectl -n argocd get application valkey -o
-  jsonpath='{.status.sync.status}{" "}{.status.health.status}'` → `Synced
-  Healthy` (трассировка: US8, D8).
-- [ ] 7.2 Проверить сценарий US8 «Автосинхронизация выключена» и drift-детект:
-  `kubectl -n argocd get application valkey -o jsonpath='{.spec.syncPolicy}'` →
-  пусто; `argocd app get valkey` → `Synced`; изменение метки CR в кластере
-  (`kubectl -n valkey label valkey valkey drift=tmp`) → `OutOfSync`, после
-  `argocd app sync valkey` → `Synced` (трассировка: US8, D8).
-
-## 8. Идемпотентность и откат (US9)
-
-- [ ] 8.1 Проверить сценарий US9 «Повторное применение не перезапускает
+- [ ] 7.1 Проверить сценарий US8 «Повторное применение не перезапускает
   Valkey»: зафиксировать `kubectl -n valkey get pod valkey-0 -o
-  jsonpath='{.metadata.uid}'`, применить `kubectl apply -f k8s/valkey/valkey.yaml`
-  и `argocd app sync valkey`, снова прочитать UID. Проверка: UID совпадает,
-  `status.ready` = `true` (трассировка: US9).
-- [ ] 8.2 Проверить сценарий US9 «Удаление инстанса сохраняет PVC, удаление
+  jsonpath='{.metadata.uid}'`, повторно применить `kubectl apply -f
+  k8s/valkey/namespace.yaml -f k8s/valkey/valkey.yaml`, снова прочитать UID.
+  Проверка: UID совпадает, `status.ready` = `true` (трассировка: US8).
+- [ ] 7.2 Проверить сценарий US8 «Удаление инстанса сохраняет PVC, удаление
   оператора оставляет CRD»: `kubectl -n valkey delete valkey valkey` → `kubectl
   -n valkey get pvc` показывает PVC в `Bound`; `helm uninstall valkey-operator -n
   valkey-operator-system` → `kubectl get crd valkeys.hyperspike.io -o name` всё
   ещё существует. Затем восстановить: `helm upgrade --install` (шаг 2.5),
-  `argocd app sync valkey`, `status.ready` = `true` — повторная установка на
-  сохранённом PVC работает (трассировка: US9, D4).
+  `kubectl apply -f k8s/valkey/namespace.yaml -f k8s/valkey/valkey.yaml`,
+  `status.ready` = `true` — повторная установка на сохранённом PVC работает
+  (трассировка: US8, D4).
 
-## 9. Доводка
+## 8. Доводка
 
-- [ ] 9.1 `k8s/valkey/README.md` по шаблону `.clinerules/IaC.md`: разделы
+- [ ] 8.1 `k8s/valkey/README.md` по шаблону `.clinerules/IaC.md`: разделы
   «Файлы», «Схема», «Предварительные требования», «Установка» (порядок: Helm
-  оператора → RBAC метрик → sync), «Проверка» с фактическими выводами и
-  «Ожидаемо: …», «Как выдать Valkey приложению» (ValkeyUser + перенос Secret),
-  «Полезные параметры» (ресурсы, `maxmemory`, персистентность), «Удаление» с
-  остающимися PVC и CRD. Проверка: `rg -n "Ожидаемо|Удаление|Как выдать" 
-  k8s/valkey/README.md` → все три раздела на месте (трассировка: DoD).
-- [ ] 9.2 Обновить `docs/plan.md`: «Текущее состояние» (Valkey-оператор 0.6.0 /
+  оператора → RBAC метрик → `kubectl apply` namespace и CR; компонент вне
+  GitOps), «Проверка» с фактическими выводами и «Ожидаемо: …», «Как выдать
+  Valkey приложению» (ValkeyUser + перенос Secret), «Полезные параметры»
+  (ресурсы, `maxmemory`, персистентность), «Удаление» с остающимися PVC и CRD.
+  Проверка: `rg -n "Ожидаемо|Удаление|Как выдать" k8s/valkey/README.md` → все
+  три раздела на месте (трассировка: DoD).
+- [ ] 8.2 Обновить `docs/plan.md`: «Текущее состояние» (Valkey-оператор 0.6.0 /
   Valkey 9.2.1, ns `valkey`, одиночный standalone, PVC 1Gi, `release=monitoring`)
   и «Что развёрнуто» (строка компонента Valkey со ссылкой на
   `k8s/valkey/README.md`), «Ключевые решения» при необходимости. Проверка:
   `rg -n "Valkey|valkey" docs/plan.md` → строки в таблицах состояния.
-- [ ] 9.3 Обновить `docs/versions.md`: пины (шаг 1.2) и запись в журнале
+- [ ] 8.3 Обновить `docs/versions.md`: пины (шаг 1.2) и запись в журнале
   проверок от даты фактической установки. Проверка: `rg -n "valkey" docs/versions.md`
   → таблица пинов + журнал.
-- [ ] 9.4 Проверить `openspec validate --all --strict` → без ошибок; закрыть
+- [ ] 8.4 Проверить `openspec validate --all --strict` → без ошибок; закрыть
   чекбоксы `tasks.md`; зафиксировать фактические выводы Scenario в README.
 
 ## Workflow follow-up
