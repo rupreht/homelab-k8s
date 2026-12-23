@@ -70,6 +70,13 @@ lvmd:
     - key: node-role.kubernetes.io/control-plane
       operator: Exists
       effect: NoSchedule
+    # nuc3 отгорожена taint dedicated=blocked:NoSchedule (защита памяти);
+    # платформенный CSI-демон остаётся штатным подом nuc3, как cilium/
+    # node-exporter/otel-agent — иначе DaemonSet даёт misscheduled-поды и
+    # алерт KubeDaemonSetMisScheduled.
+    - key: dedicated
+      operator: Exists
+      effect: NoSchedule
 
 # CSI node service (DaemonSet на каждой ноде).
 node:
@@ -79,12 +86,16 @@ node:
     - key: node-role.kubernetes.io/control-plane
       operator: Exists
       effect: NoSchedule
+    - key: dedicated
+      operator: Exists
+      effect: NoSchedule
 
 # Контроллер CSI (Deployment, csi-provisioner + csi-resizer).
 controller:
-  # 3 реплики — по одной на ноду (нод три), есть anti-affinity по
-  # kubernetes.io/hostname. При добавлении/выводе нод правится вручную.
-  replicaCount: 3
+  # 2 реплики на nuc1/nuc2: nuc3 отгорожена taint dedicated=blocked и мала по
+  # памяти (третья реплика при 3 репликах вынужденно планировалась бы на неё).
+  # Anti-affinity по kubernetes.io/hostname разводит реплики по разным нодам.
+  replicaCount: 2
   # Storage Capacity Tracking: capacity публикуется в CSIStorageCapacity,
   # по ним планировщик выбирает ноду — расширитель не нужен.
   storageCapacityTracking:

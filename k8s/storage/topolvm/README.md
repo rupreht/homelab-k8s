@@ -19,7 +19,7 @@
 
 | Файл | Назначение |
 | --- | --- |
-| `values.yaml` | Helm values: `lvmd` device-class `lvm-thin` (thin-pool `nuc-vg/topolvm_thinpool`), tolerations на control-plane, StorageClass `topolvm-thin` |
+| `values.yaml` | Helm values: `lvmd` device-class `lvm-thin` (thin-pool `nuc-vg/topolvm_thinpool`), tolerations на control-plane и `dedicated` (`nuc3`), `controller.replicaCount: 2`, StorageClass `topolvm-thin` |
 | `topolvm-smoke2.yaml` | Дымовой тест с жёсткой привязкой пода к ноде: `nodeSelector: kubernetes.io/hostname: nuc1` — проверка, что том (и PV-`nodeAffinity`) создаются на выбранной ноде |
 
 Отдельных манифестов нет: CRD `logicalvolumes.topolvm.io`, RBAC, DaemonSet'ы,
@@ -29,9 +29,9 @@ Deployment и StorageClass создаёт сам чарт.
 
 ```
 nuc1 / nuc2 / nuc3   (control-plane + worker)          namespace topolvm-system
-  ├── topolvm-controller (Deployment, 3 реплики)  ── csi-provisioner + csi-resizer
-  ├── topolvm-lvmd-0     (DaemonSet, hostPID)     ── lvm через nsenter в хост
-  ├── topolvm-node       (DaemonSet, CSI node)    ── mount/mkfs, регистрация CSI
+  ├── topolvm-controller (Deployment, 2 реплики: nuc1/nuc2) ── csi-provisioner + csi-resizer
+  ├── topolvm-lvmd-0     (DaemonSet, hostPID, ×3) ── lvm через nsenter в хост
+  ├── topolvm-node       (DaemonSet, CSI node, ×3) ── mount/mkfs, регистрация CSI
   └── LVM: VG nuc-vg
         └── thin-pool topolvm_thinpool
               └── LV <uid>  (том TopoLVM)     --> PV с node affinity
@@ -110,6 +110,14 @@ nuc1 / nuc2 / nuc3   (control-plane + worker)          namespace topolvm-system
    автоматически (`nuc-stack`), но толерансы для `lvmd`, `node` и `controller`
    оставлены в `values.yaml` — для кластера > 3 нод и ручных установок.
 
+8. **Taint `dedicated=blocked:NoSchedule` на `nuc3`**: платформенные
+   DaemonSet'ы `lvmd` и `node` имеют в `values.yaml` toleration на `dedicated`
+   (`operator: Exists`, `NoSchedule`), поэтому остаются штатными подами `nuc3`
+   (`desiredNumberScheduled: 3`, `numberMisscheduled: 0`). У `controller`
+   toleration на `dedicated` нет — контроллер работает в 2 репликах на
+   `nuc1`/`nuc2` (`controller.replicaCount: 2`), т.к. `nuc3` отгорожена taint и
+   мала по памяти.
+
 ## Установка
 
 Порядок важен: сначала LVM-заготовка (п. 2), потом чарт.
@@ -141,8 +149,11 @@ kubectl label namespace topolvm-system \
 ## Проверка
 
 ```bash
-# поды: контроллер 3/3, lvmd и node — по одному на каждой ноде (нод три)
+# поды: контроллер 2/2 (nuc1/nuc2), lvmd и node — по одному на каждой ноде
 kubectl -n topolvm-system get pods -o wide
+
+# DaemonSet'ы: desired/current/ready = 3, misscheduled = 0
+kubectl -n topolvm-system get ds -o custom-columns='NAME:.metadata.name,DESIRED:.status.desiredNumberScheduled,CURRENT:.status.currentNumberScheduled,READY:.status.numberReady,MISSCHED:.status.numberMisscheduled'
 
 # CRD, CSI-драйвер и StorageClass
 kubectl get crd logicalvolumes.topolvm.io
@@ -313,6 +324,13 @@ kubectl describe pvc <name>; kubectl describe pod <name>
   поставьте пакет (п. 4) либо перейдите на `fsType: ext4`.
 - **Под не запускается (`untolerated taint`)** — потеряны tolerations; они есть в
   `values.yaml`, примените чарт заново.
+- **Алерт `KubeDaemonSetMisScheduled` по `topolvm-system`** — DaemonSet не
+  tolerates taint, который есть на ноде (например, `dedicated=blocked` на
+  `nuc3`): `desiredNumberScheduled` меньше числа нод, а живой под на
+  отгороженной ноде считается misscheduled. Добавьте toleration в
+  `values.yaml` и примените чарт заново. При rolling update `topolvm-node`
+  может кратковременно упасть (`dial unix /run/topolvm/lvmd.sock: no such file`),
+  пока перезапускается `lvmd`; после готовности `lvmd` под перезапускается сам.
 - **Тонкий пул заполнен** — I/O-ошибки у всех томов пула:
   `sudo lvs -o lv_name,data_percent nuc-vg`; освободите место или расширьте пул
   `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool`.
