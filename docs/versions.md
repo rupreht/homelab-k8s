@@ -1408,6 +1408,46 @@ kubectl get nodes --no-headers | wc -l                 # 3 (все Ready)
 `apps/public-gateway/` не попадёт в `main` (Argo CD читает remote-репозиторий);
 после merge PR — `Synced`.
 
+### 2026-12-23 — Toleration TopoLVM на taint `dedicated` (`topolvm-nuc3-taint-toleration`)
+
+Новых пинов нет (чарт `topolvm` 17.4.0 / образ `topolvm-with-sidecar:0.43.0`
+не менялись). Причина алерта `KubeDaemonSetMisScheduled [topolvm-system]`:
+на `nuc3` стоит taint `dedicated=blocked:NoSchedule`, а DaemonSet'ы
+`topolvm-lvmd-0` и `topolvm-node` имели toleration только на
+`node-role.kubernetes.io/control-plane`, поэтому
+`desiredNumberScheduled` был `2` при живых подах на всех трёх нодах
+(`numberMisscheduled: 1`).
+
+`k8s/storage/topolvm/values.yaml`: в `lvmd.tolerations` и `node.tolerations`
+добавлена toleration `key: dedicated`, `operator: Exists`,
+`effect: NoSchedule`; `controller.replicaCount` приведён к `2` (фактически
+контроллер с 21.12.2026 работал в 2 репликах на `nuc1`/`nuc2`, helm-манифест
+при этом рендерил `replicas: 3`). Применено 23.12.2026:
+`helm upgrade --install topolvm /tmp/topo/topolvm-17.4.0.tgz --namespace
+topolvm-system --version 17.4.0 -f k8s/storage/topolvm/values.yaml`
+(REVISION 2 → 4: ревизия 3 — раскатка, ревизия 4 — проверка идемпотентности,
+UID подов `lvmd`/`node` не изменились). Rolling update DaemonSet'ов прошёл
+по одному поду (`maxUnavailable: 1`); при старте `topolvm-node` на `nuc3`
+дважды упал с `dial unix /run/topolvm/lvmd.sock: no such file or directory`,
+пока перезапускался `lvmd`, затем перезапустился сам и вышел в `3/3 Running`.
+Taint на `nuc3` и PVC/LV/StorageClass не менялись.
+
+Проверено 23.12.2026:
+
+```bash
+kubectl -n topolvm-system get ds -o custom-columns='NAME:.metadata.name,DESIRED:.status.desiredNumberScheduled,CURRENT:.status.currentNumberScheduled,READY:.status.numberReady,MISSCHED:.status.numberMisscheduled'
+# topolvm-lvmd-0 3 3 3 0; topolvm-node 3 3 3 0
+kubectl -n topolvm-system get pods -o wide
+# topolvm-controller ×2 на nuc1/nuc2; lvmd и node — по поду на nuc1/nuc2/nuc3 (Running)
+kubectl get node nuc3 -o jsonpath='{.spec.taints}'
+# [{"effect":"NoSchedule","key":"dedicated","value":"blocked"}]
+kubectl get node nuc3 -o jsonpath='{.status.conditions[?(@.type=="MemoryPressure")].status}'
+# False
+kubectl get pvc -A | rg -v Bound   # пусто (все PVC Bound)
+curl -s --resolve alertmanager.homelab.lan:443:192.168.88.212 'https://alertmanager.homelab.lan/api/v2/alerts?active=true' | jq -r '.[].labels.alertname'
+# InfoInhibitor, Watchdog (алертов по topolvm-system нет)
+```
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
