@@ -79,6 +79,38 @@ kubectl apply -f k8s/valkey/rbac.yaml -f k8s/valkey/metrics-rbac.yaml
 образом из `192.168.88.210:5000`, CRD `*.hyperspike.io` установлены, у
 ServiceMonitor/PrometheusRule метка `release=monitoring`.
 
+## Доступ разработчика (Keycloak)
+
+Отдельная группа для Valkey не нужна — достаточно обычной группы разработчика
+**`k8s-dev-<логин>`** в realm `homelab` (например, `k8s-dev-alice`):
+
+- `k8s/access/tenant.sh <логин>` даёт этой группе `ClusterRole edit` в namespace
+  `dev-<логин>`;
+- `ClusterRole valkey-editor` (`k8s/valkey/rbac.yaml`) агрегирован в `edit`
+  (`aggregate-to-edit: "true"`, `hyperspike.io`: `valkeys`, `valkeyusers`) —
+  права на `Valkey`/`ValkeyUser` в своём namespace появляются автоматически.
+
+В консоли Keycloak (realm `homelab`):
+
+1. Groups → создать группу `k8s-dev-<логин>`, если её ещё нет (имя строго
+   `k8s-dev-<логин>`, без префикса `/`; для существующих тенантов группы уже
+   импортированы из `k8s/keycloak/realm-homelab.json`).
+2. Users → пользователь → Groups → добавить его в `k8s-dev-<логин>`.
+3. Пользователь перелогинивается (группы попадают в токен при входе).
+
+Проверка:
+
+```bash
+kubectl auth whoami -o yaml            # в groups — k8s-dev-<логин> без префикса
+kubectl auth can-i create valkeys.hyperspike.io -n dev-<логин>   # → yes
+```
+
+Смежные группы (не для Valkey): `k8s-postgresql-cnpg-clients` — просмотр/правка
+объектов CNPG в `dev-*`; `k8s-admins` — `cluster-admin` (администратор,
+для повседневного заказа Valkey не нужен). Без созданного тенанта
+(`k8s/access/tenant.sh <логин>` → namespace `dev-<логин>`) группа даст `edit`,
+но применять `Valkey` будет некуда.
+
 ## Как заказать Valkey
 
 Команда применяет пример в своём namespace (для тенанта — `dev-<логин>`):
