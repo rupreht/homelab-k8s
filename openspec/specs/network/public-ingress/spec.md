@@ -2,48 +2,40 @@
 
 ## Purpose
 
-Публичный вход из интернета в кластер: MikroTik принимает внешний TCP/443 на
-свой WAN-адрес и направляет его на выделенный LB-IP публичного Cilium Gateway,
-который терминирует TLS Let's Encrypt и маршрутизирует запросы по hostname до
-сервисов кластера.
+Публичный вход из интернета в кластер отсутствует: объекты `public-gateway`
+(Gateway `.220`, HTTPRoute `keycloak-public`, Certificate/ClusterIssuer'ы) и
+DNS-запись `sso.homelab.rupreht.ru` удалены 23.12.2026 (change
+`retire-public-gateway`), правила MikroTik 443/6443 удалены ранее. cert-manager
+оставлен установленным; LAN-доступ `https://sso.homelab.lan` не меняется.
 
 ## Requirements
 
-### Requirement: LAN-доступ Keycloak не меняется
+### Requirement: Объекты публичного входа Keycloak удалены
 
-LAN-вход `https://sso.homelab.lan` (LB-IP `192.168.88.211`, TLS от `homelab-ca`)
-SHALL остаться без изменений после включения публичного входа: те же адреса, тот же
-сертификат, тот же путь к backend'у.
+Кластерные и git-объекты публичного входа Keycloak (HTTPRoute `keycloak-public`,
+ReferenceGrant `keycloak-http-public-gateway`, Gateway `public-gateway`,
+Certificate/ClusterIssuer'ы, namespace и Argo CD Application `public-gateway`,
+каталоги `k8s/public-gateway`/`apps/public-gateway`) и A-запись
+`sso.homelab.rupreht.ru` SHALL быть удалены; LB-IP `.220` освобождён.
+cert-manager с Secret'ами и LAN-доступы (`*.homelab.lan`, VIP `.2:6443`) SHALL
+оставаться без изменений.
 
-#### Scenario: LAN-доступ работает после включения public ingress
+#### Scenario: Кластерные объекты public-gateway отсутствуют
 
-- **WHEN** из LAN выполняют `curl -fsS -o /dev/null -w '%{http_code}' https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration` и `openssl s_client -connect sso.homelab.lan:443 </dev/null 2>/dev/null | openssl x509 -noout -issuer`
-- **THEN** возвращается `200`, issuer содержит `homelab-ca` (не Let's Encrypt)
+- **WHEN** выполняют `kubectl get ns public-gateway`, `kubectl get gateway,httproute -A | rg 'public-gateway|keycloak-public'`, `kubectl get clusterissuer` и `kubectl -n keycloak get referencegrant`
+- **THEN** namespace `public-gateway` — `NotFound`, Gateway/HTTPRoute `public-gateway`/`keycloak-public` отсутствуют, `ClusterIssuer`'ов нет, в ns `keycloak` остался только ReferenceGrant `keycloak-tls`
 
-### Requirement: WAN-доступ к публичному Gateway закрыт на MikroTik
+#### Scenario: LB-IP .220 освобождён, Application удалён
 
-MikroTik SHALL NOT содержать правил dst-nat `<WAN-IP>:443 → 192.168.88.220:443` и
-forward accept на `.220:443`; запросы к `sso.homelab.rupreht.ru` из интернета SHALL
-быть недоступны. Кластерные объекты `public-gateway` (Gateway `.220`, HTTPRoute
-`keycloak-public`, Certificate `sso-homelab-rupreht-ru`) SHALL сохраняться, а
-LAN-доступ `https://sso.homelab.lan` SHALL оставаться без изменений.
+- **WHEN** выполняют `kubectl get svc -A | rg '192.168.88.220'` и `kubectl -n argocd get application public-gateway`
+- **THEN** оба вывода пусты (`NotFound`/нет сервиса)
 
-#### Scenario: Внешний клиент не достигает публичного Gateway
+#### Scenario: DNS-запись удалена
 
-- **WHEN** с внешнего хоста (не LAN) выполняют `curl -m 5 -o /dev/null -w '%{http_code}' https://sso.homelab.rupreht.ru/`
-- **THEN** соединение не устанавливается (`000` / timeout), а не `200`
+- **WHEN** выполняют `dig +short @1.1.1.1 sso.homelab.rupreht.ru`
+- **THEN** вывод пуст (записи A и TXT `_acme-challenge` удалены)
 
-#### Scenario: На MikroTik нет правил публичного входа
+#### Scenario: cert-manager оставлен, LAN-доступы работают
 
-- **WHEN** на MikroTik выполняют `/ip/firewall/nat/print where comment~"public ingress"` и `/ip/firewall/filter/print where comment~"public ingress"`
-- **THEN** оба вывода пусты; в `/ip/firewall/nat/print` остаются только `redirect dns-query` и `defconf: masquerade`
-
-#### Scenario: Кластерные объекты public-gateway сохранены
-
-- **WHEN** выполняют `kubectl -n public-gateway get gateway public-gateway -o jsonpath='{.status.addresses[0].value}'` и `kubectl -n public-gateway get httproute keycloak-public -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {end}'`
-- **THEN** Gateway отдаёт `192.168.88.220` (`Programmed=True`), HTTPRoute — `Accepted=True ResolvedRefs=True`
-
-#### Scenario: LAN-доступ к IdP не изменился
-
-- **WHEN** из LAN выполняют `curl -sk -o /dev/null -w '%{http_code}' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration`
-- **THEN** возвращается `200`
+- **WHEN** выполняют `kubectl -n cert-manager get pods` и проверяют `curl -sk -o /dev/null -w '%{http_code}' https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration`, `https://argocd.homelab.lan/`, `https://192.168.88.2:6443/livez`
+- **THEN** 3 пода cert-manager в `Running`, discovery IdP — `200`, Argo CD — `200`, `livez` — `200`, `kubectl get nodes` — 3 ноды `Ready`

@@ -33,12 +33,12 @@
   один Cilium Gateway `monitoring-gateway`).
 - `dns-static-argocd.rsc` — статическая A-запись `argocd.homelab.lan` → `192.168.88.213`
   (LAN-вход Argo CD, Cilium Gateway `argocd-gateway`; в WAN не публикуется).
-- `close-public-ingress.rsc` — закрытие публичного WAN-входа: идемпотентно
-  удаляет правила dst-nat/forward для `WAN:443 → 192.168.88.220:443`
-  (public-gateway, `sso.homelab.rupreht.ru`) и `WAN:6443 → 192.168.88.2:6443`
-  (VIP kube-vip, `kube.homelab.rupreht.ru:6443`). Прежние create-скрипты
-  `public-ingress.rsc` и `kube-api-public-ingress.rsc` удалены из репозитория
-  (история git) — WAN-доступ закрыт 23.12.2026.
+- `close-public-ingress.rsc` — закрытие публичного WAN-входа Kubernetes API:
+  идемпотентно удаляет правила dst-nat/forward `WAN:6443 → 192.168.88.2:6443`
+  (VIP kube-vip, `kube.homelab.rupreht.ru:6443`). Публичный Gateway
+  (`WAN:443 → .220`, `sso.homelab.rupreht.ru`) и его объекты удалены 23.12.2026;
+  create-скрипты `public-ingress.rsc` и `kube-api-public-ingress.rsc` удалены из
+  репозитория (история git).
 
 ## Предварительные требования
 
@@ -162,22 +162,22 @@ Keycloak (IdP для OIDC-входа разработчиков) опублик�
 
 ## Закрытие публичного WAN-входа (`close-public-ingress.rsc`)
 
-WAN-доступ к IdP (`sso.homelab.rupreht.ru`, WAN:443 → `192.168.88.220:443`) и
-Kubernetes API (`kube.homelab.rupreht.ru:6443`, WAN:6443 → `192.168.88.2:6443`)
-закрыт 23.12.2026: правила dst-nat/forward удалены на MikroTik, кластерные
-объекты `public-gateway` и настройки apiserver оставлены. Скрипт закрытия
-идемпотентен и не требует `wanIp` (удаляет по comment):
+WAN-доступ к Kubernetes API (`kube.homelab.rupreht.ru:6443`, WAN:6443 →
+`192.168.88.2:6443`) закрыт 23.12.2026: правила dst-nat/forward удалены на
+MikroTik. Публичный Gateway `public-gateway` (`WAN:443 → .220`,
+`sso.homelab.rupreht.ru`) и его DNS-запись удалены тогда же (change
+`retire-public-gateway`). Скрипт идемпотентен и не требует `wanIp` (удаляет по
+comment):
 
 ```text
 scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
 ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
 ```
 
-Ожидаемо: `Already absent ...` ×4 (после первого запуска — `Removed ...`),
-выводы `/ip/firewall/nat/print where comment~"public ingress"` и
+Ожидаемо: `Already absent ...` (после первого запуска — `Removed ...`), выводы
+`/ip/firewall/nat/print where comment~"public ingress"` и
 `/ip/firewall/filter/print where comment~"public ingress"` пусты. LAN-доступы
-`*.homelab.lan` и VIP `192.168.88.2:6443` не затрагиваются. Runbook'и:
-[`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md),
+`*.homelab.lan` и VIP `192.168.88.2:6443` не затрагиваются. Runbook:
 [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md).
 
 ## Проверка

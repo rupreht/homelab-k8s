@@ -6,9 +6,11 @@
 #   * destinations — только namespace'ы, перечисленные явно (нет server: '*'
 #     с namespace: '*');
 #   * clusterResourceWhitelist — ровно те кластерные виды, что создают
-#     пилотные манифесты (Namespace, ClusterRole/ClusterRoleBinding,
-#     CiliumClusterwideNetworkPolicy, ClusterIssuer cert-manager, AppProject
-#     для app-of-apps). Всё остальное кластерное Argo CD отклонит.
+#     манифесты Applications (Namespace, ClusterRole/ClusterRoleBinding,
+#     CiliumClusterwideNetworkPolicy, AppProject для app-of-apps; ClusterIssuer
+#     cert-manager оставлен в whitelist — cert-manager установлен, хотя
+#     Application'ов с ClusterIssuer сейчас нет — public-gateway удалён
+#     23.12.2026). Всё остальное кластерное Argo CD отклонит.
 #
 # Почему так:
 #   * Argo CD — control plane кластера: AppProject ограничивает ущерб от
@@ -40,8 +42,6 @@ spec:
       namespace: keycloak
     - server: https://kubernetes.default.svc
       namespace: registry
-    - server: https://kubernetes.default.svc
-      namespace: public-gateway
     - server: https://kubernetes.default.svc
       namespace: argocd
     # kube-system — только ради ReferenceGrant hubble-ui-monitoring (нужен

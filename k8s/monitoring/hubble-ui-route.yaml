@@ -9,7 +9,7 @@
 # Почему ReferenceGrant в kube-system: hubble-ui живёт в kube-system, а
 # HTTPRoute — в monitoring (все маршруты мониторинга в одном namespace).
 # Gateway API запрещает cross-namespace backendRef без ReferenceGrant в
-# namespace backend'а (паттерн k8s/public-gateway/referencegrant-keycloak.yaml);
+# namespace backend'а (паттерн — как в k8s/keycloak/referencegrant* / hubble-ui);
 # разрешение минимальное — только Service hubble-ui для HTTPRoute из monitoring.
 #
 # Предусловия:

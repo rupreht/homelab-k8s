@@ -3,10 +3,11 @@
 **Статус 23.12.2026: WAN-доступ закрыт.** Правила MikroTik `kube api 6443 -> vip .2`
 и `kube api forward 6443` удалены (`mikrotik/close-public-ingress.rsc`); внешний
 вход `kube.homelab.rupreht.ru:6443` из интернета недоступен. API-сервер доступен
-только из LAN через VIP `192.168.88.2:6443`. Аналогично закрыт WAN-доступ к
-публичному Gateway ([`../public-gateway/README.md`](../public-gateway/README.md),
-`sso.homelab.rupreht.ru`). DNS-запись Cloudflare остаётся, но порт 6443 на WAN
-закрыт. Разделы ниже — исторический runbook публикации/отката.
+только из LAN через VIP `192.168.88.2:6443`. Публичный Gateway `public-gateway`
+(`sso.homelab.rupreht.ru`, LB-IP `.220`) и его DNS-запись удалены 23.12.2026
+(change `retire-public-gateway`); DNS-запись `kube.homelab.rupreht.ru` пока
+остаётся (порт 6443 на WAN закрыт). Разделы ниже — исторический runbook
+публикации/отката.
 
 Историческое назначение: MikroTik принимал TCP/6443 на WAN-IP и dst-nat'ил на
 VIP `192.168.88.2:6443` (kube-vip); TLS терминировал kube-apiserver
@@ -16,11 +17,11 @@ VIP `192.168.88.2:6443` (kube-vip); TLS терминировал kube-apiserver
 
 | Файл | Назначение |
 | --- | --- |
-| `mikrotik/close-public-ingress.rsc` | MikroTik: идемпотентное удаление правил `kube api 6443 -> vip .2` и `kube api forward 6443` (а также правил public-gateway 443) |
+| `mikrotik/close-public-ingress.rsc` | MikroTik: идемпотентное удаление правил `kube api 6443 -> vip .2` и `kube api forward 6443` |
 | `k8s/kube-api-public-ingress/README.md` | Этот runbook (историческое описание публикации, проверка, откат) |
 
 Смежные файлы: [`../../mikrotik/close-public-ingress.rsc`](../../mikrotik/close-public-ingress.rsc)
-(закрытие WAN-входа 443 и 6443), [`../kube-vip/README.md`](../kube-vip/README.md) (VIP
+(закрытие WAN-входа 6443), [`../kube-vip/README.md`](../kube-vip/README.md) (VIP
 `192.168.88.2` и HA), [`../access/README.md`](../access/README.md) (OIDC-вход и
 аудит), [`../../docs/plan.md`](../../docs/plan.md) (IP-план).
 

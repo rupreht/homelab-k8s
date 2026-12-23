@@ -190,8 +190,9 @@ Argo CD SHALL переводить Application в `OutOfSync`, если живо
   `kubectl -n argocd get application homelab-root -o jsonpath='{.status.sync.status}{"\n"}{.status.health.status}'`
   и `kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=homelab -o name`
 - **THEN** `homelab-root` в `Synced`/`Healthy`, а дочерние Applications
-  (LAN-gateway'и мониторинга и Hubble, `victoriametrics`, `keycloak`,
-  `public-gateway`, `registry`) перечислены и имеют статус `Synced`
+  (LAN-gateway'и мониторинга и Hubble, `victoriametrics`, `keycloak`, `registry`)
+  перечислены и имеют статус `Synced`; Application `public-gateway` отсутствует
+  (удалён 23.12.2026, change `retire-public-gateway`)
 
 #### Scenario: Управляемые компоненты живы после перехода на GitOps
 
