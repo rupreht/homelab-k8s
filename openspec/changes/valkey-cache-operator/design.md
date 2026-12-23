@@ -119,19 +119,23 @@ spec:
   standalone: true                  # cluster mode выключен, один под
   image: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c008379…
   exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d1…
-  nodeAffinity:                     # nuc3 — taint dedicated=blocked:NoSchedule
-    requiredDuringSchedulingIgnoredDuringExecution: … [nuc1, nuc2]
+  affinity:
+    nodeAffinity:                   # nuc3 — taint dedicated=blocked:NoSchedule
+      requiredDuringSchedulingIgnoredDuringExecution: … [nuc1, nuc2]
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits:   {cpu: 500m, memory: 512Mi}
   exporterResources:
     requests: {cpu: 20m, memory: 32Mi}
     limits:   {cpu: 100m, memory: 64Mi}
-  extraConfig:
-    maxmemory: 384Mi
-    maxmemory-policy: noeviction
+  extraConfig: |                    # строка valkey.conf, не map
+    maxmemory 384mb
+    maxmemory-policy noeviction
   persistence: {mode: rdb+aof}
-  storage: {storageClassName: topolvm-thin-retain, resources.requests.storage: 1Gi}
+  storage:                          # шаблон PVC (spec.storage.spec)
+    spec:
+      storageClassName: topolvm-thin-retain
+      resources: {requests: {storage: 1Gi}}
   persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}
   networkPolicy:
     enabled: true

@@ -1,0 +1,36 @@
+# Самообслуживание Valkey: право edit в namespace даёт управление Valkey/ValkeyUser
+# (openspec/changes/valkey-cache-operator, design.md D3).
+#
+# Назначение: aggregated ClusterRole `valkey-editor` с меткой
+# `aggregate-to-edit: "true"` — Kubernetes сам добавляет эти правила в
+# ClusterRole `edit`. В dev-* уже выдан `edit` (k8s/access/tenant.sh), поэтому
+# тенант может создавать/править/удалять Valkey и ValkeyUser в своём namespace
+# без правки tenant.sh и персональных RoleBinding.
+#
+# Почему только valkeys и valkeyusers: админские CRD оператора
+# (valkeybackups, valkeyglobals, valkeyscheduledbackups, valkeystreamgroups)
+# командам не выдаются — бэкапы/restore и мультикластер остаются у
+# администраторов.
+#
+# Предусловия: установлен оператор (k8s/valkey/README.md, «Установка»).
+# Применение (идемпотентно): kubectl apply -f k8s/valkey/rbac.yaml
+#
+# Проверка:
+#   kubectl get clusterrole valkey-editor \
+#     -o jsonpath='{.metadata.labels.rbac\.authorization\.k8s\.io/aggregate-to-edit}'
+#   → true
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: valkey-editor
+  labels:
+    app.kubernetes.io/part-of: homelab
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+rules:
+  - apiGroups:
+      - hyperspike.io
+    resources:
+      - valkeys
+      - valkeyusers
+    verbs:
+      - "*"

@@ -121,7 +121,8 @@ NOT создаваться.
 #### Scenario: Без пароля команды отклоняются
 
 - **WHEN** выполняют
-  `kubectl -n dev-<логин> exec valkey-0 -c valkey -- valkey-cli PING`
+  `kubectl -n dev-<логин> exec valkey-0 -c valkey -- env -u REDISCLI_AUTH -u VALKEY_PASSWORD valkey-cli PING`
+  (в контейнере оператор выставляет `REDISCLI_AUTH`, его снимаем)
 - **THEN** вывод содержит `NOAUTH`
 
 #### Scenario: Пароль берётся из Secret и работает
@@ -147,8 +148,8 @@ NOT создаваться.
 #### Scenario: Пользователь создан и ограничен своими ключами
 
 - **WHEN** применяют `kubectl -n dev-<логин> apply -f k8s/valkey/examples/valkeyuser.yaml`
-  и выполняют `kubectl -n dev-<логин> get valkeyuser app-user -o jsonpath='{.status.ready}'`
-- **THEN** вывод `true`, а `kubectl -n dev-<логин> get secret app-user-valkey-user -o jsonpath='{.data}'`
+  и выполняют `kubectl -n dev-<логин> get valkeyuser app-user -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'`
+- **THEN** вывод `True`, а `kubectl -n dev-<логин> get secret app-user-valkey-user -o jsonpath='{.data}'`
   содержит ключи `username`, `password`, `host`, `port`, `uri`
 
 #### Scenario: Права ACL не выходят за пределы выданных шаблонов

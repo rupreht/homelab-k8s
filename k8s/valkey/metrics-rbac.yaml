@@ -1,0 +1,35 @@
+# Права VMAgent на чтение метрик оператора Valkey (openspec/changes/valkey-cache-operator,
+# design.md D6).
+#
+# Назначение: менеджер оператора отдаёт /metrics на HTTPS :8443 и проверяет
+# токен через TokenReview + SubjectAccessReview; чарт создаёт ClusterRole
+# `valkey-operator-metrics-reader` (nonResourceURLs: [/metrics]). Без binding
+# ServiceMonitor оператора получает 403, а алерт ValkeyOperatorDown срабатывает
+# ложно.
+#
+# Почему subject — ServiceAccount monitoring/vmagent-scraper: VMAgent `scraper`
+# (k8s/monitoring/victoriametrics.yaml) ходит в API под этим ServiceAccount —
+# он и есть «Prometheus» этого кластера.
+#
+# Предусловия: установлен оператор Valkey (k8s/valkey/README.md, «Установка»),
+# VMAgent работает в namespace monitoring.
+# Применение (идемпотентно): kubectl apply -f k8s/valkey/metrics-rbac.yaml
+#
+# Проверка:
+#   kubectl get clusterrolebinding valkey-operator-metrics-reader \
+#     -o jsonpath='{.subjects[0].namespace}{"/"}{.subjects[0].name}{" → "}{.roleRef.name}'
+#   → monitoring/vmagent-scraper → valkey-operator-metrics-reader
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: valkey-operator-metrics-reader
+  labels:
+    app.kubernetes.io/part-of: homelab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: valkey-operator-metrics-reader
+subjects:
+  - kind: ServiceAccount
+    name: vmagent-scraper
+    namespace: monitoring

@@ -69,6 +69,7 @@ tempo 1.24.4).
 | MikroTik RouterOS | **7.25.3** (фактическая прошивка; было 7.21.1) | [`../mikrotik/README.md`](../mikrotik/README.md) | `/system/resource/print` на роутере, 17.12.2026 |
 | Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | `wrangler@4.176.0`, `compatibility_date = "2026-12-18"`; рантайм — Cloudflare Workers (вне кластера) | [`../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | `npm view wrangler version` → `4.176.0` (19.12.2026); Node `v26.15.0` / npx `11.21.3` на машине оператора |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
+| Valkey-оператор (самообслуживание Valkey) | чарт **valkey-operator 0.6.0** (app `v0.6.0`), tgz `sha256:0b22a3ad9716198aeb516ecc30faef636a159eb6fb0bab4b5aee44e93361eff9`; образы `192.168.88.210:5000/hyperspike/valkey-operator:v0.6.0` (`sha256:409fd56d431fc160e2a6fea60051f307a25b83453f11a4a3558db36c2bb09a08`), `hyperspike/valkey:9.2.1` (`sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6`), `hyperspike/valkey-sidecar:v0.0.51` (`sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba`) | [`../k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`../k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_VALKEY_OPERATOR`), `images/cloud/scripts/05-assets.sh` | релиз `hyperspike/valkey-operator` `v0.6.0` от 22.12.2026 (asset `valkey-operator-0.6.0.tgz`), OCI `oci://ghcr.io/hyperspike/charts/valkey-operator` 0.6.0; дефолты `VALKEY_VERSION ?= 9.2.1` и `config.exporterImage v0.0.51` в `v0.6.0`; дайджесты — GHCR API 23.12.2026 |
 
 > **Пины совпадают с фактическим состоянием (19.12.2026).** Все три ноды
 > переведены на **v1.36.8** (`1.36.8-1.1`) по
@@ -1280,6 +1281,42 @@ kubelet не было `systemReserved`/`kubeReserved` и стоял дефолт
   `kube-scheduler-*`, `kube-controller-manager-*`, `etcd-*` — `1/1 Running`,
   x509-ошибок в логах нет, лидер-лизы выбираются, etcd 3/3 `started` и
   healthy.
+
+### 2026-12-23 — Самообслуживание Valkey (`valkey-cache-operator`)
+
+Пины новой фичи (таблица «Пины» выше) сверены 23.12.2026:
+
+- чарт `valkey-operator` **0.6.0** (app `v0.6.0`) — релиз
+  `hyperspike/valkey-operator v0.6.0` от 22.12.2026, asset
+  `valkey-operator-0.6.0.tgz` `sha256:0b22a3ad…`; OCI-чарт
+  `oci://ghcr.io/hyperspike/charts/valkey-operator` той же версии;
+- образы: `hyperspike/valkey-operator:v0.6.0`
+  (`sha256:409fd56d…`), `hyperspike/valkey:9.2.1` (`sha256:5c008379…` — дефолт
+  `VALKEY_VERSION ?= 9.2.1` в Makefile `v0.6.0`), `hyperspike/valkey-sidecar:v0.0.51`
+  (`sha256:54bf27d1…` — дефолт `config.exporterImage` чарта). Дайджесты —
+  manifest list (GHCR registry API 23.12.2026), копии в `192.168.88.210:5000`
+  (`crane copy` без `--platform` сохраняет дайджест manifest list; с
+  `--platform linux/amd64` дайджест меняется — так копировать нельзя).
+
+Установлено 23.12.2026 (проверено на живом кластере): оператор в
+`valkey-operator-system` (cluster-wide), `ClusterRole valkey-editor`
+(aggregate-to-edit: `valkeys`/`valkeyusers`), `ClusterRoleBinding`
+`valkey-operator-metrics-reader` → `monitoring/vmagent-scraper`; пример
+`k8s/valkey/examples/valkey.yaml` проверен в временном `dev-demo`
+(`k8s/access/tenant.sh demo`): `Ready=true`, под `2/2` на `nuc2`, PVC
+`1Gi` `topolvm-thin-retain` `Bound`, `appendonly yes`, переживает удаление пода;
+из чужого namespace (`keycloak`) порт 6379 недоступен (`nc` rc=1); `ValkeyUser`
+`app-user` — `Ready`, `SET app:1` → `OK`, `SET other:1` → `NOPERM`; метрики
+`valkey_cluster_ready{namespace="dev-demo",name="valkey"}=1`, `up` оператора и
+экспортёра `=1`, правила `valkey-operator.valkeys`/`.operator` в VMAlert;
+повторный `helm upgrade --install` и `kubectl apply` не перекатывают поды;
+после `helm uninstall` CRD и `Valkey` CR живы, данные читаются; после
+`kubectl delete valkey` PVC остаётся `Bound` (`Retain`). Демо-объекты удалены
+(PVC/PV и ns `dev-demo`; LV `pvc-<uuid>` на ноде — вручную, если остался).
+
+Замечания по ходу: `spec.extraConfig` — строка `valkey.conf` (юниты памяти
+Valkey `mb`, а не `Mi`: `maxmemory 384mb`); в контейнере выставлен
+`REDISCLI_AUTH`, для проверки `NOAUTH` его снимают (`env -u REDISCLI_AUTH`, иначе `PONG`).
 
 ## 5. Как проверить самому
 
