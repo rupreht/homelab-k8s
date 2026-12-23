@@ -135,12 +135,22 @@ Moved-редиректов Cluster-протокола), ресурсы — од�
 
 ### D4. Хранилище и персистентность
 
-PVC 8Gi, `storageClassName: topolvm-thin-retain`, `persistence.mode: rdb+aof`
+PVC **1Gi**, `storageClassName: topolvm-thin-retain`, `persistence.mode: rdb+aof`
 (`aof.fsync: everysec`), `persistentVolumeClaimRetentionPolicy` — `Retain`
 (дефолт). Данные переживают пересоздание пода и рестарт контейнера. TopoLVM без
 репликации: том живёт на ноде пода — риск зафиксирован ниже. Альтернатива
 `emptyDir`/`persistence.mode: none` отклонена: общий кэш/сессии не должны
 обнуляться при каждом rollout пода.
+
+Почему 1Gi, а не дефолт оператора 8Gi (docs `storage.md`: «8Gi by default», задаётся
+`spec.storage`): при `maxmemory: 384Mi` (D3) объём данных — сотни MiB, а на
+момент AOF-перезаписи одновременно живут старый и новый файл (~2× данных) плюс
+RDB-снапшот — всё укладывается в 1Gi с запасом; 8Gi на TopoLVM расходовал бы
+thin-pool `nuc-vg/topolvm_thinpool` без пользы. 1Gi — тот же размер, что у PVC
+CNPG (`keycloak-db`) и Alertmanager в лаборатории. Альтернатива 512Mi отклонена:
+запас под AOF-rewrite+RDB слишком мал (риск `ENOSPC` и остановки записи AOF).
+Шаблон PVC неизменяем после создания (`StorageSynced`), поэтому размер
+фиксируется сразу.
 
 ### D5. Аутентификация и ACL
 

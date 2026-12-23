@@ -78,7 +78,7 @@
 - `docs/versions.md` (пины и журнал проверок), `docs/plan.md` (текущее
   состояние и решения) — обновляются по ходу реализации.
 - Внешние эффекты: namespaces `valkey-operator-system` и `valkey`; Service
-  `valkey.valkey.svc:6379` (ClusterIP, только внутри кластера); PVC 8Gi на
+  `valkey.valkey.svc:6379` (ClusterIP, только внутри кластера); PVC 1Gi на
   TopoLVM (том закрепляется на `nuc1` или `nuc2`, `nuc3` отгорожена taint'ом
   `dedicated=blocked:NoSchedule`); ClusterRoleBinding на чтение метрик
   оператора; новые правила алертов (VMRule из PrometheusRule чарта) в общем

@@ -67,7 +67,7 @@ ClusterIP Service `valkey.valkey.svc` на порту `6379`; инстанс MUS
 
 ### Requirement: Данные хранятся на PVC TopoLVM и переживают рестарт пода
 
-Инстанс SHALL иметь PVC 8Gi (`storageClassName: topolvm-thin-retain`, политика
+Инстанс SHALL иметь PVC 1Gi (`storageClassName: topolvm-thin-retain`, политика
 `persistentVolumeClaimRetentionPolicy` `Retain`) с персистентностью `rdb+aof`;
 под Valkey MUST NOT размещаться на `nuc3` (taint
 `dedicated=blocked:NoSchedule`), допустимые ноды — `nuc1` или `nuc2`.
@@ -77,7 +77,7 @@ ClusterIP Service `valkey.valkey.svc` на порту `6379`; инстанс MUS
 - **WHEN** выполняют
   `kubectl -n valkey get pvc -o custom-columns='NAME:.metadata.name,SC:.spec.storageClassName,SIZE:.spec.resources.requests.storage,STATUS:.status.phase'`
 - **THEN** в выводе есть PVC инстанса в статусе `Bound`, класс
-  `topolvm-thin-retain`, размер `8Gi`
+  `topolvm-thin-retain`, размер `1Gi`
 
 #### Scenario: Персистентность включена и данные переживают удаление пода
 

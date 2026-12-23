@@ -89,7 +89,7 @@
   `resources` Valkey `100m/256Mi` → `500m/512Mi`, `exporterResources`
   `20m/32Mi` → `100m/64Mi`, `extraConfig: {maxmemory: 384Mi,
   maxmemory-policy: noeviction}`, `persistence.mode: rdb+aof`,
-  `storage` PVC 8Gi `topolvm-thin-retain`,
+  `storage` PVC 1Gi `topolvm-thin-retain`,
   `persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}`,
   `networkPolicy` (Cilium, clients — `app.kubernetes.io/part-of: homelab`,
   metrics — ns `monitoring`), `prometheus: true`, `serviceMonitor: true`,
@@ -110,7 +110,7 @@
 - [ ] 4.4 Проверить сценарии US3 «PVC создан и привязан», «Персистентность
   включена и данные переживают удаление пода», «Под не попадает на nuc3»:
   `kubectl -n valkey get pvc -o custom-columns='NAME:.metadata.name,SC:.spec.storageClassName,SIZE:.spec.resources.requests.storage,STATUS:.status.phase'`
-  → `Bound`, `topolvm-thin-retain`, `8Gi`; `CONFIG GET appendonly` → `yes`;
+  → `Bound`, `topolvm-thin-retain`, `1Gi`; `CONFIG GET appendonly` → `yes`;
   `SET persist:probe 1`, `kubectl -n valkey delete pod valkey-0`, после `Ready`
   `GET persist:probe` → `"1"`; `kubectl -n valkey get pod -l
   app.kubernetes.io/instance=valkey -o jsonpath='{.items[0].spec.nodeName}'`
@@ -201,7 +201,7 @@
   остающимися PVC и CRD. Проверка: `rg -n "Ожидаемо|Удаление|Как выдать" 
   k8s/valkey/README.md` → все три раздела на месте (трассировка: DoD).
 - [ ] 9.2 Обновить `docs/plan.md`: «Текущее состояние» (Valkey-оператор 0.6.0 /
-  Valkey 9.2.1, ns `valkey`, одиночный standalone, PVC 8Gi, `release=monitoring`)
+  Valkey 9.2.1, ns `valkey`, одиночный standalone, PVC 1Gi, `release=monitoring`)
   и «Что развёрнуто» (строка компонента Valkey со ссылкой на
   `k8s/valkey/README.md`), «Ключевые решения» при необходимости. Проверка:
   `rg -n "Valkey|valkey" docs/plan.md` → строки в таблицах состояния.
