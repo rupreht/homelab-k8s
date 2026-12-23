@@ -288,6 +288,13 @@ keycloak-admin-private-only` (`Valid: True`): с ноутбука LAN (`192.168.
 > используется; решение — принять как ограничение без изменений (согласовано
 > с оператором 15.12.2026).
 
+> **Keycloak hostname зафиксирован (23.12.2026, change `retire-public-gateway`):**
+> `k8s/keycloak/deployment.yaml` запускает Keycloak с `--hostname=https://sso.homelab.lan`
+> (было `--hostname-strict=false` для двух входов). Публичный вход
+> `sso.homelab.rupreht.ru` и объекты `public-gateway` удалены; единственный вход —
+> LAN `https://sso.homelab.lan` через `keycloak-gateway` (`.211`), discovery отдаёт
+> `issuer=https://sso.homelab.lan/realms/homelab`.
+
 ## Перевыпуск сертификата
 
 Плановый перевыпуск — **за неделю до истечения** `notAfter` (проверить:

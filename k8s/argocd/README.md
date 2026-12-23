@@ -14,7 +14,7 @@ Argo CD (чарт `argo-cd` 10.20.12, образ Argo CD `v3.6.7` — security-�
 
 Связанные файлы (вне каталога):
 
-- `apps/` — GitOps-манифесты: `homelab-project.yaml` (AppProject), `root/application.yaml` (app-of-apps), `<app>/application.yaml` для `monitoring-gateway`, `victoriametrics`, `keycloak`, `public-gateway`, `registry`;
+- `apps/` — GitOps-манифесты: `homelab-project.yaml` (AppProject), `root/application.yaml` (app-of-apps), `<app>/application.yaml` для `monitoring-gateway`, `victoriametrics`, `keycloak`, `registry` (`public-gateway` удалён 23.12.2026, change `retire-public-gateway`);
 - `k8s/monitoring/argocd-alerts.yaml` — `PrometheusRule` (VMRule) алертов Argo CD;
 - `mikrotik/dns-static-argocd.rsc` — A-запись `argocd.homelab.lan → 192.168.88.213`;
 - `images/common/images.list` — образы `argoproj/argocd:v3.6.7` и `docker/library/redis:8.6.4-alpine` (те же дайджесты).
@@ -46,8 +46,9 @@ Argo CD (чарт `argo-cd` 10.20.12, образ Argo CD `v3.6.7` — security-�
 | `monitoring-gateway` | `monitoring/{monitoring-gateway.yaml, hubble-ui-route.yaml, hubble-alerts.yaml, argocd-alerts.yaml}` | `monitoring` | Gateway `.212`, HTTPRoute'ы Grafana/Alertmanager/Hubble, правила алертов |
 | `victoriametrics` | `monitoring/victoriametrics.yaml` | `monitoring` | `VMCluster metrics`, `VMAgent scraper`, `VMAlert ruler`, ServiceMonitor'ы, RBAC `victoriametrics-scrape` |
 | `keycloak` | `keycloak/{db-cluster,deployment,ciliumnetworkpolicy-admin-private}.yaml` | `keycloak` | CNPG `Cluster keycloak-db`, Deployment IdP, политика `/admin` |
-| `public-gateway` | `public-gateway/{namespace,gateway,httproute-keycloak,referencegrant-keycloak,cert-issuer}.yaml` | `public-gateway` | Gateway `.220`, ClusterIssuer/Certificate Let's Encrypt, HTTPRoute Keycloak |
 | `registry` | `registry/registry.yaml` | `registry` | namespace, PVC, Deployment, Service `.210:5000` |
+
+`public-gateway` (Gateway `.220`, ClusterIssuer/Certificate Let's Encrypt, HTTPRoute Keycloak) удалён 23.12.2026 (change `retire-public-gateway`); cert-manager и его Secret'ы остаются установленными.
 
 Вне GitOps (намеренно): Helm-релизы (Cilium, TopoLVM, monitoring-стек, CNPG,
 Keycloak, cert-manager), bootstrap-слой (`kube-vip`, `priority-classes`,
@@ -125,7 +126,6 @@ argocd login argocd.homelab.lan --grpc-web --skip-test-tls
 argocd app sync homelab-root
 argocd app sync monitoring-gateway
 argocd app sync victoriametrics
-argocd app sync public-gateway
 argocd app sync registry
 argocd app sync keycloak
 
@@ -316,14 +316,13 @@ CRD `Application`/`AppProject`/`ApplicationSet` остаются (`crds.keep: tr
 ```bash
 # 1. Удалить Applications (БЕЗ каскадного удаления ресурсов: без --cascade)
 argocd app delete homelab-root --cascade=false --yes
-argocd app delete monitoring-gateway victoriametrics keycloak public-gateway registry --cascade=false --yes
+argocd app delete monitoring-gateway victoriametrics keycloak registry --cascade=false --yes
 
 # 2. Снять метки/аннотации Argo CD с управлявшихся объектов
 kubectl -n monitoring label gateway,httproute,vmcluster,vmalert,vmagent,servicemonitor,prometheusrule \
   -l app.kubernetes.io/part-of=homelab argocd.argoproj.io/instance- 2>/dev/null || true
 kubectl -n keycloak label cluster,deployment -l app.kubernetes.io/part-of=homelab argocd.argoproj.io/instance- 2>/dev/null || true
 kubectl -n registry label deploy,svc,pvc -l app.kubernetes.io/part-of=homelab argocd.argoproj.io/instance- 2>/dev/null || true
-kubectl -n public-gateway label gateway,httproute,certificate -l app.kubernetes.io/part-of=homelab argocd.argoproj.io/instance- 2>/dev/null || true
 
 # 3. Удалить релиз Argo CD (CRD остаются из-за crds.keep: true)
 helm uninstall argo-cd --namespace argocd

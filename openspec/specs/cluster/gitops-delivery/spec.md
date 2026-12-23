@@ -66,11 +66,12 @@ TLS-сертификатом от лабораторного CA `homelab-ca`; HT
 
 #### Scenario: Адрес Argo CD не опубликован в WAN
 
-- **WHEN** проверяют `mikrotik/public-ingress.rsc` и вывод
+- **WHEN** проверяют `mikrotik/close-public-ingress.rsc` и вывод
   `/ip/firewall/nat/print where dst-port=443` на MikroTik
-- **THEN** правило dst-nat ведёт только на `192.168.88.220` (public-gateway);
-  для `192.168.88.213` правил dst-nat нет, а в LAN DNS есть A-запись
-  `argocd.homelab.lan → 192.168.88.213` (проверка: `getent hosts argocd.homelab.lan`)
+- **THEN** правил dst-nat на порт 443 нет (в том числе на `192.168.88.220` и
+  `192.168.88.213`); закрытие WAN-входа — в `mikrotik/close-public-ingress.rsc`,
+  а в LAN DNS есть A-запись `argocd.homelab.lan → 192.168.88.213`
+  (проверка: `getent hosts argocd.homelab.lan`)
 
 ### Requirement: Вход людей через OIDC Keycloak с RBAC по группам
 
@@ -189,8 +190,9 @@ Argo CD SHALL переводить Application в `OutOfSync`, если живо
   `kubectl -n argocd get application homelab-root -o jsonpath='{.status.sync.status}{"\n"}{.status.health.status}'`
   и `kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=homelab -o name`
 - **THEN** `homelab-root` в `Synced`/`Healthy`, а дочерние Applications
-  (LAN-gateway'и мониторинга и Hubble, `victoriametrics`, `keycloak`,
-  `public-gateway`, `registry`) перечислены и имеют статус `Synced`
+  (LAN-gateway'и мониторинга и Hubble, `victoriametrics`, `keycloak`, `registry`)
+  перечислены и имеют статус `Synced`; Application `public-gateway` отсутствует
+  (удалён 23.12.2026, change `retire-public-gateway`)
 
 #### Scenario: Управляемые компоненты живы после перехода на GitOps
 

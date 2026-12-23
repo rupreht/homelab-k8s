@@ -62,7 +62,7 @@ tempo 1.24.4).
 | CloudNativePG (оператор БД IdP) | чарт **0.30.0** / app **1.31.0** | [`../k8s/databases/README.md`](../k8s/databases/README.md), `images/common/images.list` | `helm search repo cnpg/cloudnative-pg --versions` |
 | PostgreSQL (образ CNPG для IdP) | `18.7-system-trixie` (`sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5`) | [`../k8s/keycloak/db-cluster.yaml`](../k8s/keycloak/db-cluster.yaml), `images/common/images.list` | тег `18.7-system-trixie` образа `ghcr.io/cloudnative-pg/postgresql`; digest сверен `crane digest` 15.12.2026. Патч внутри ветки 18 — каталог данных совместим, живой кластер переводится rolling-апгрейдом; см. журнал 15.12.2026 |
 | Keycloak (IdP, OIDC-вход разработчиков) | чарт **keycloakx 7.4.0** / app **26.8.1**, образ `quay.io/keycloak/keycloak:26.8.1` (`sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332`) | [`../k8s/keycloak/values.yaml`](../k8s/keycloak/values.yaml), `images/common/images.list` | `helm search repo codecentric/keycloakx --versions` (чарт `codecentric/keycloak` 18.10.0 — legacy Keycloak 17, не используем) |
-| cert-manager (TLS Let's Encrypt, DNS-01 через Cloudflare) | чарт **v1.21.3** / app **v1.21.3**, образы `quay.io/jetstack/cert-manager-{controller,cainjector,webhook,startupapicheck}:v1.21.3` (дайджесты в [`../images/common/images.list`](../images/common/images.list)) | [`../k8s/public-gateway/`](../k8s/public-gateway/), `images/common/images.list` | `helm search repo jetstack/cert-manager --versions` (charts.jetstack.io); digest'и сверены `crane digest` 17.12.2026 |
+| cert-manager (TLS Let's Encrypt, DNS-01 через Cloudflare) | чарт **v1.21.3** / app **v1.21.3**, образы `quay.io/jetstack/cert-manager-{controller,cainjector,webhook,startupapicheck}:v1.21.3` (дайджесты в [`../images/common/images.list`](../images/common/images.list)) | `images/common/images.list` (установлен в `cert-manager`; оставлен после удаления `public-gateway` 23.12.2026) | `helm search repo jetstack/cert-manager --versions` (charts.jetstack.io); digest'и сверены `crane digest` 17.12.2026 |
 | kubelogin (клиент разработчика, на ноды не ставится) | **v1.36.5** | [`../k8s/access/README.md`](../k8s/access/README.md) | releases `int128/kubelogin` |
 | helm | `v3.22.1` (linux-amd64) | `images/onprem/build.sh` (`HELM_TGZ`), `images/cloud/build.sh` | `get.helm.sh` |
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
@@ -1317,6 +1317,96 @@ kubelet не было `systemReserved`/`kubeReserved` и стоял дефолт
 Замечания по ходу: `spec.extraConfig` — строка `valkey.conf` (юниты памяти
 Valkey `mb`, а не `Mi`: `maxmemory 384mb`); в контейнере выставлен
 `REDISCLI_AUTH`, для проверки `NOAUTH` его снимают (`env -u REDISCLI_AUTH`, иначе `PONG`).
+
+### 2026-12-23 — Закрытие публичного WAN-входа (`close-public-ingress`)
+
+Новых пинов нет. По решению оператора внешний доступ к IdP (`sso.homelab.rupreht.ru`,
+WAN:443 → `192.168.88.220:443`) и Kubernetes API (`kube.homelab.rupreht.ru:6443`,
+WAN:6443 → `192.168.88.2:6443`) закрыт на MikroTik; кластерные объекты
+`public-gateway` и настройки apiserver оставлены. На момент проверки на MikroTik
+всё ещё был 4 правила публичного входа (`public ingress 443 -> gateway .220`,
+`public ingress forward 443`, `kube api 6443 -> vip .2`, `kube api forward 6443`) —
+удалены 23.12.2026; create-скрипты `mikrotik/public-ingress.rsc` и
+`mikrotik/kube-api-public-ingress.rsc` удалены из git, вместо них добавлен
+идемпотентный `mikrotik/close-public-ingress.rsc` (удаление по comment, без
+`wanIp`; повторный импорт — `Already absent` ×4). DNS-записи Cloudflare
+(`sso`/`kube` → WAN-IP) оставлены, порты с WAN закрыты.
+
+Проверено 23.12.2026:
+
+```bash
+# MikroTik: правил публичного входа нет
+ssh rupreht@192.168.88.1 '/ip/firewall/nat/print where comment~"public ingress" or comment~"kube api"; /ip/firewall/filter/print where comment~"public ingress" or comment~"kube api"'
+# -> пусто; в /ip/firewall/nat остались только redirect dns-query и defconf: masquerade
+
+# Внешний хост (h31.netangels.ru, не LAN): оба входа недоступны
+curl -m 5 -o /dev/null -w '%{http_code}\n' https://sso.homelab.rupreht.ru/              # -> 000 (timeout, curl 28)
+curl -m 5 -o /dev/null -w '%{http_code}\n' https://kube.homelab.rupreht.ru:6443/livez   # -> 000 (timeout, curl 28)
+
+# LAN-доступы не затронуты
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration  # 200
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve argocd.homelab.lan:443:192.168.88.213 https://argocd.homelab.lan/                                       # 200
+curl -s -o /dev/null -w '%{http_code}\n' --resolve grafana.homelab.lan:443:192.168.88.212 https://grafana.homelab.lan/                                        # 302
+curl -sk https://192.168.88.2:6443/livez                                                 # ok
+kubectl get nodes --no-headers                                                           # nuc1..nuc3 Ready
+
+# Кластерные объекты public-gateway сохранены
+kubectl -n public-gateway get gateway public-gateway,httproute keycloak-public,certificate sso-homelab-rupreht-ru  # Programmed=True .220, Accepted=True, Ready=True
+argocd app get public-gateway                                                            # Synced/Healthy
+```
+
+Откат (если понадобится): вернуть create-скрипты из истории git, заполнить
+`wanIp` в локальной копии и импортировать — кластерные объекты и Certificate уже
+на месте.
+
+### 2026-12-23 — Удаление публичного входа Keycloak (`retire-public-gateway`)
+
+Новых пинов нет. По решению оператора удалены `keycloak-public` и всё связанное
+(кластер, git, Argo CD, Cloudflare DNS); cert-manager и его Secret'ы
+(`cloudflare-api-token`, ACME-ключи) оставлены установленными. Keycloak возвращён
+к фиксированному `--hostname=https://sso.homelab.lan` (был `--hostname-strict=false`
+для двух входов).
+
+Удалено 23.12.2026 (живой кластер): Argo CD Application `public-gateway`;
+namespace `public-gateway` (каскадом: Gateway `public-gateway` + Service
+`cilium-gateway-public-gateway`, HTTPRoute `keycloak-public`, Certificate/Secret
+`sso-homelab-rupreht-ru`); ReferenceGrant `keycloak-http-public-gateway` (ns
+`keycloak`; `keycloak-tls` остался); ClusterIssuer'ы `letsencrypt-prod` и
+`letsencrypt-staging`. Из репозитория удалены `k8s/public-gateway/`,
+`apps/public-gateway/`, `public-gateway` убран из `apps/homelab-project.yaml`;
+`mikrotik/close-public-ingress.rsc` упрощён до правил kube-api 6443. В Cloudflare
+удалена A-запись `sso.homelab.rupreht.ru` (TXT `_acme-challenge` не было).
+`k8s/keycloak/deployment.yaml`: `--hostname-strict=false` →
+`--hostname=https://sso.homelab.lan`, применено `kubectl apply -f
+k8s/keycloak/deployment.yaml` (один рестарт пода `keycloak`, новый под
+`keycloak-56c7c88667-6bcj9` 1/1 Running).
+
+Проверено 23.12.2026:
+
+```bash
+kubectl get ns public-gateway                          # NotFound
+kubectl get gateway,httproute -A | rg 'public-gateway|keycloak-public'   # пусто
+kubectl get clusterissuer,certificate -A               # No resources found
+kubectl -n keycloak get referencegrant                 # только keycloak-tls
+kubectl get svc -A | rg '192.168.88.220'               # пусто (LB-IP .220 свободен)
+kubectl -n argocd get application public-gateway       # NotFound
+kubectl -n argocd get applications                     # homelab-root, keycloak, monitoring-gateway, registry, victoriametrics
+kubectl -n cert-manager get pods                       # 3 пода Running (cert-manager оставлен)
+dig +short @1.1.1.1 sso.homelab.rupreht.ru             # пусто (Cloudflare API: records [])
+kubectl -n keycloak get deploy keycloak -o jsonpath='{.spec.template.spec.containers[0].args}'  # --hostname=https://sso.homelab.lan, без --hostname-strict=false
+kubectl -n keycloak rollout status deploy/keycloak     # successfully rolled out
+curl -sk https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration | jq -r .issuer  # https://sso.homelab.lan/realms/homelab
+curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/admin/   # 302 (LAN)
+curl -s -o /dev/null -D - --resolve argocd.homelab.lan:443:192.168.88.213 https://argocd.homelab.lan/auth/login | rg -i '^location'
+# 303 -> https://sso.homelab.lan/realms/homelab/protocol/openid-connect/auth?...client_id=argocd...
+curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration  # 200
+curl -sk -o /dev/null -w '%{http_code}\n' https://192.168.88.2:6443/livez   # 200
+kubectl get nodes --no-headers | wc -l                 # 3 (все Ready)
+```
+
+Примечание: `homelab-root` в Argo CD остаётся `OutOfSync`, пока удаление
+`apps/public-gateway/` не попадёт в `main` (Argo CD читает remote-репозиторий);
+после merge PR — `Synced`.
 
 ## 5. Как проверить самому
 
