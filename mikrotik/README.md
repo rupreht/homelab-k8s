@@ -33,11 +33,12 @@
   один Cilium Gateway `monitoring-gateway`).
 - `dns-static-argocd.rsc` — статическая A-запись `argocd.homelab.lan` → `192.168.88.213`
   (LAN-вход Argo CD, Cilium Gateway `argocd-gateway`; в WAN не публикуется).
-- `public-ingress.rsc` — публичный вход: dst-nat `WAN:443 → 192.168.88.220:443`
-  (Cilium Gateway `public-gateway`, `sso.homelab.rupreht.ru`) + forward accept.
-- `kube-api-public-ingress.rsc` — публичный Kubernetes API: dst-nat
-  `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip) + forward accept
-  (`kube.homelab.rupreht.ru:6443`).
+- `close-public-ingress.rsc` — закрытие публичного WAN-входа: идемпотентно
+  удаляет правила dst-nat/forward для `WAN:443 → 192.168.88.220:443`
+  (public-gateway, `sso.homelab.rupreht.ru`) и `WAN:6443 → 192.168.88.2:6443`
+  (VIP kube-vip, `kube.homelab.rupreht.ru:6443`). Прежние create-скрипты
+  `public-ingress.rsc` и `kube-api-public-ingress.rsc` удалены из репозитория
+  (история git) — WAN-доступ закрыт 23.12.2026.
 
 ## Предварительные требования
 
@@ -159,31 +160,25 @@ Keycloak (IdP для OIDC-входа разработчиков) опублик�
 создаёт запись (create-if-missing) и печатает её состояние. Повторный импорт
 ничего не дублирует; если запись уже есть — она не меняется.
 
-## Применение `public-ingress.rsc`
+## Закрытие публичного WAN-входа (`close-public-ingress.rsc`)
 
-Публичный вход HTTP/HTTPS (порт 443) — dst-nat `WAN:443 → 192.168.88.220:443`
-(Cilium Gateway `public-gateway`, `sso.homelab.rupreht.ru`) + forward accept.
-Порядок применения и проверка — [`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md).
-
-## Применение `kube-api-public-ingress.rsc`
-
-Публикация Kubernetes API: dst-nat `WAN:6443 → 192.168.88.2:6443` (VIP kube-vip)
-+ forward accept только на этот адрес и порт. NAT указывает на VIP, поэтому
-failover kube-vip продолжает работать без правки правил. Запускать **после**
-перевыпуска сертификата apiserver с SAN `kube.homelab.rupreht.ru` и создания
-DNS-записи (порядок — [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md)).
-
-1. В **локальной копии** вне git заполните `SETTINGS`: `wanIp` — фактический
-   WAN-адрес `ether1` (`/ip/address/print`; в git — пустая строка/placeholder),
-   при необходимости `wanInterface`, `vipIp`, `apiPort`.
-2. Скопируйте файл на роутер и импортируйте:
+WAN-доступ к IdP (`sso.homelab.rupreht.ru`, WAN:443 → `192.168.88.220:443`) и
+Kubernetes API (`kube.homelab.rupreht.ru:6443`, WAN:6443 → `192.168.88.2:6443`)
+закрыт 23.12.2026: правила dst-nat/forward удалены на MikroTik, кластерные
+объекты `public-gateway` и настройки apiserver оставлены. Скрипт закрытия
+идемпотентен и не требует `wanIp` (удаляет по comment):
 
 ```text
-/import file=kube-api-public-ingress.rsc
+scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
+ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
 ```
 
-Скрипт падает, если `wanIp` пуст или не настроен на роутере; создаёт два правила
-(create-if-missing, повторный импорт → `already present`) и печатает их.
+Ожидаемо: `Already absent ...` ×4 (после первого запуска — `Removed ...`),
+выводы `/ip/firewall/nat/print where comment~"public ingress"` и
+`/ip/firewall/filter/print where comment~"public ingress"` пусты. LAN-доступы
+`*.homelab.lan` и VIP `192.168.88.2:6443` не затрагиваются. Runbook'и:
+[`../k8s/public-gateway/README.md`](../k8s/public-gateway/README.md),
+[`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md).
 
 ## Проверка
 
@@ -200,14 +195,15 @@ DNS-записи (порядок — [`../k8s/kube-api-public-ingress/README.md`
 # полученные от Cilium /32 маршруты LB-адресов
 /ip/route/print where dst-address~"192.168.88"
 
-# публичный вход (443 → Gateway .220) и публичный API (6443 → VIP .2)
+# публичный WAN-вход закрыт (443 → Gateway .220, 6443 → VIP .2): правил нет
 /ip/firewall/nat/print detail where comment~"public ingress|kube api"
 /ip/firewall/filter/print where comment~"public ingress|kube api"
 ```
 
-Ожидаемо: 3× `ESTABLISHED` в `/routing/bgp/session` (по одной сессии на ноду), и
+Ожидаемо: 3× `ESTABLISHED` в `/routing/bgp/session` (по одной сессии на ноду),
 маршруты `/32` на LB-IP с несколькими nexthop (ECMP) после того, как сервис
-`LoadBalancer` будет анонсирован.
+`LoadBalancer` будет анонсирован, и пустой вывод по правилам публичного входа
+(закрыт 23.12.2026, см. `close-public-ingress.rsc`).
 
 NTP (на роутере и на ноде):
 

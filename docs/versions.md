@@ -1318,6 +1318,47 @@ kubelet не было `systemReserved`/`kubeReserved` и стоял дефолт
 Valkey `mb`, а не `Mi`: `maxmemory 384mb`); в контейнере выставлен
 `REDISCLI_AUTH`, для проверки `NOAUTH` его снимают (`env -u REDISCLI_AUTH`, иначе `PONG`).
 
+### 2026-12-23 — Закрытие публичного WAN-входа (`close-public-ingress`)
+
+Новых пинов нет. По решению оператора внешний доступ к IdP (`sso.homelab.rupreht.ru`,
+WAN:443 → `192.168.88.220:443`) и Kubernetes API (`kube.homelab.rupreht.ru:6443`,
+WAN:6443 → `192.168.88.2:6443`) закрыт на MikroTik; кластерные объекты
+`public-gateway` и настройки apiserver оставлены. На момент проверки на MikroTik
+всё ещё был 4 правила публичного входа (`public ingress 443 -> gateway .220`,
+`public ingress forward 443`, `kube api 6443 -> vip .2`, `kube api forward 6443`) —
+удалены 23.12.2026; create-скрипты `mikrotik/public-ingress.rsc` и
+`mikrotik/kube-api-public-ingress.rsc` удалены из git, вместо них добавлен
+идемпотентный `mikrotik/close-public-ingress.rsc` (удаление по comment, без
+`wanIp`; повторный импорт — `Already absent` ×4). DNS-записи Cloudflare
+(`sso`/`kube` → WAN-IP) оставлены, порты с WAN закрыты.
+
+Проверено 23.12.2026:
+
+```bash
+# MikroTik: правил публичного входа нет
+ssh rupreht@192.168.88.1 '/ip/firewall/nat/print where comment~"public ingress" or comment~"kube api"; /ip/firewall/filter/print where comment~"public ingress" or comment~"kube api"'
+# -> пусто; в /ip/firewall/nat остались только redirect dns-query и defconf: masquerade
+
+# Внешний хост (h31.netangels.ru, не LAN): оба входа недоступны
+curl -m 5 -o /dev/null -w '%{http_code}\n' https://sso.homelab.rupreht.ru/              # -> 000 (timeout, curl 28)
+curl -m 5 -o /dev/null -w '%{http_code}\n' https://kube.homelab.rupreht.ru:6443/livez   # -> 000 (timeout, curl 28)
+
+# LAN-доступы не затронуты
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration  # 200
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve argocd.homelab.lan:443:192.168.88.213 https://argocd.homelab.lan/                                       # 200
+curl -s -o /dev/null -w '%{http_code}\n' --resolve grafana.homelab.lan:443:192.168.88.212 https://grafana.homelab.lan/                                        # 302
+curl -sk https://192.168.88.2:6443/livez                                                 # ok
+kubectl get nodes --no-headers                                                           # nuc1..nuc3 Ready
+
+# Кластерные объекты public-gateway сохранены
+kubectl -n public-gateway get gateway public-gateway,httproute keycloak-public,certificate sso-homelab-rupreht-ru  # Programmed=True .220, Accepted=True, Ready=True
+argocd app get public-gateway                                                            # Synced/Healthy
+```
+
+Откат (если понадобится): вернуть create-скрипты из истории git, заполнить
+`wanIp` в локальной копии и импортировать — кластерные объекты и Certificate уже
+на месте.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

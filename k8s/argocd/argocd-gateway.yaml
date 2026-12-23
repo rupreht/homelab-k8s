@@ -14,8 +14,9 @@
 #   * allowedRoutes monitoring-gateway ограничены namespace monitoring
 #     (from: Same), Argo CD живёт в argocd — потребовался бы ReferenceGrant.
 #
-# В WAN не публикуется: dst-nat на MikroTik для .213 не настраивается
-# (mikrotik/public-ingress.rsc ведёт только на .220). UI доступен только из LAN.
+# В WAN не публикуется: dst-nat на Микротик для .213 не настраивается. WAN-вход
+# на 443 закрыт 23.12.2026 — правил dst-nat на порт 443 нет (закрытие:
+# mikrotik/close-public-ingress.rsc). UI доступен только из LAN.
 #
 # Почему TLS терминируется на Gateway: до argocd-server:80 идёт plaintext внутри
 # кластера (configs.params."server.insecure": true в k8s/argocd/values.yaml) —

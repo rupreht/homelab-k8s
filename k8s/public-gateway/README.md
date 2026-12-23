@@ -1,11 +1,16 @@
 # Public Gateway — публичный вход в кластер (TLS Let's Encrypt + Keycloak)
 
-Единственный вход из интернета в кластер: MikroTik принимает TCP/443 на WAN
-и dst-nat'ит на выделенный LB-IP `192.168.88.220` Cilium Gateway
-`public-gateway`; Gateway терминирует TLS сертификатом Let's Encrypt (DNS-01
-через Cloudflare, cert-manager) и HTTPRoute'ом маршрутизирует hostname
-`sso.homelab.rupreht.ru` до `keycloak-http` (IdP Keycloak). LAN-доступ
-`https://sso.homelab.lan` не меняется.
+**Статус 23.12.2026: WAN-доступ закрыт.** Правила MikroTik `public ingress 443 ->
+gateway .220` и `public ingress forward 443` удалены (`mikrotik/close-public-ingress.rsc`);
+кластерные объекты (Gateway `public-gateway` .220, HTTPRoute `keycloak-public`,
+cert-manager/Certificate) по решению оператора сохранены и доступны только из LAN.
+
+Историческое назначение (до закрытия): MikroTik принимал TCP/443 на WAN и
+передавал на выделенный LB-IP `192.168.88.220` Cilium Gateway `public-gateway`;
+Gateway терминирует TLS сертификатом Let's Encrypt (DNS-01 через Cloudflare,
+cert-manager) и HTTPRoute'ом маршрутизирует hostname `sso.homelab.rupreht.ru`
+до `keycloak-http` (IdP Keycloak). LAN-доступ `https://sso.homelab.lan` не
+меняется.
 
 ## Файлы
 
@@ -20,15 +25,16 @@
 
 Смежные файлы: `images/onprem/build.sh` (чарт cert-manager в offline-наборе),
 `images/common/images.list` + `docs/versions.md` (пины образов cert-manager),
-`mikrotik/public-ingress.rsc` (dst-nat + forward accept на `.220:443`),
-`docs/plan.md` (IP-план `.220`, схема публичного входа).
+`mikrotik/close-public-ingress.rsc` (идемпотентное удаление WAN-правил на
+`.220:443` и `.2:6443`), `docs/plan.md` (IP-план `.220`, схема публичного входа).
 
 ## Схема
 
 ```
-WAN-клиент ──▶ MikroTik WAN:443 (92.54.127.201)
-                 │ dst-nat WAN:443 → 192.168.88.220:443
-                 │ forward accept только .220:443 (mikrotik/public-ingress.rsc)
+WAN-клиент ──✕ MikroTik WAN:443 (92.54.127.201)   [закрыто 23.12.2026]
+                 │ dst-nat WAN:443 → 192.168.88.220:443 — удалён
+                 │ forward accept на .220:443 — удалён
+                 │ (mikrotik/close-public-ingress.rsc)
                  ▼
            Cilium Gateway public-gateway (ns public-gateway, LB-IP .220)
                  │ TLS terminate: Let's Encrypt (Secret sso-homelab-rupreht-ru)
@@ -116,17 +122,22 @@ kubectl apply -f k8s/public-gateway/cert-issuer.yaml
 TLD (`ops@rupreht.ru`): `.local` Let's Encrypt отклоняет
 (`invalidContact: Domain name does not end with a valid public suffix`).
 
-### 4. MikroTik: dst-nat WAN:443 → `.220:443`
+### 4. MikroTik: WAN-доступ закрыт (`.220:443` не публикуется)
+
+Прежние правила dst-nat/forward на MikroTik удалены 23.12.2026 скриптом
+`mikrotik/close-public-ingress.rsc` (идемпотентное удаление по comment, без
+`wanIp`); create-скрипт `mikrotik/public-ingress.rsc` удалён из репозитория.
+Повторный импорт закрывающего скрипта безопасен:
 
 ```bash
-# В копии mikrotik/public-ingress.rsc вне git заполните :local wanIp "<WAN-IP>"
-# (фактический адрес ether1: 92.54.127.201; в git — placeholder).
-scp public-ingress.rsc rupreht@192.168.88.1:public-ingress.rsc
-ssh rupreht@192.168.88.1 '/import file=public-ingress.rsc'
+scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
+ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
+# -> Already absent ... (4 раза), вывод правил пуст
 ```
 
-Скрипт create-if-missing — повторный импорт безопасен (идемпотентен). Порт 80
-не открывается.
+Порт 80 не открывается. Кластерные объекты (Gateway/HTTPRoute/Certificate) при
+этом остаются — из LAN `https://sso.homelab.rupreht.ru` через `.220` продолжает
+отвечать `200`.
 
 ### 5. Переключение staging → production (после успешной проверки)
 
@@ -178,19 +189,20 @@ curl -sk --resolve sso.homelab.lan:443:192.168.88.211 \
   https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration
 # -> 200
 
-# Из LAN через public Gateway (.220)
+# Из LAN через public Gateway (.220) — кластерные объекты сохранены
 curl -sk --resolve sso.homelab.rupreht.ru:443:192.168.88.220 \
   -o /dev/null -w '%{http_code}\n' \
   https://sso.homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration
 # -> 200
 
-# С внешнего хоста (не LAN): доверие TLS без -k, issuer Let's Encrypt
-curl -fsS -o /dev/null -w '%{http_code}\n' \
+# С внешнего хоста (не LAN): WAN-доступ закрыт 23.12.2026
+curl -m 5 -o /dev/null -w '%{http_code}\n' \
   https://sso.homelab.rupreht.ru/realms/homelab/.well-known/openid-configuration
-# -> 200
-echo | openssl s_client -connect sso.homelab.rupreht.ru:443 \
-  -servername sso.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer
-# -> issuer=C=US, O=Let's Encrypt, CN=YR1
+# -> 000 (timeout; правила dst-nat/forward на MikroTik удалены)
+
+# На MikroTik правил публичного входа нет
+ssh rupreht@192.168.88.1 '/ip/firewall/nat/print where comment~"public ingress"; /ip/firewall/filter/print where comment~"public ingress"'
+# -> пусто
 
 # Чужой Host отклоняется (404), /admin публично закрыт (403)
 curl -sk -o /dev/null -w '%{http_code}\n' \
@@ -205,9 +217,10 @@ curl -m 5 -o /dev/null https://192.168.88.211/    # -> timeout (000)
 
 Ожидаемо: все поды cert-manager `Running/Ready`, Gateway `Programmed=True` с
 адресом `192.168.88.220`, `HTTPRoute` `Accepted=True ResolvedRefs=True`,
-сертификат `Ready=True` от Let's Encrypt (prod-issuer), discovery по внешнему
-hostname отдаёт `200` с доверенным TLS, `sso.homelab.lan` из LAN — `200`,
-чужой Host — `404`, `/admin` снаружи — `403`, `.211` из WAN недоступен.
+сертификат `Ready=True` от Let's Encrypt (prod-issuer), discovery из LAN через
+`.220` — `200`, `sso.homelab.lan` из LAN — `200`, чужой Host — `404`, `/admin`
+из LAN — не `200`, а из WAN порт 443 недоступен (timeout), правил публичного
+входа на MikroTik нет.
 
 > Замечания по фактическому поведению:
 > - `issuer` в discovery-документе Keycloak остаётся
@@ -243,7 +256,10 @@ hostname отдаёт `200` с доверенным TLS, `sso.homelab.lan` из 
 ## Удаление / откат
 
 ```bash
-# 1) MikroTik: убрать правила публичного входа (доступ закрывается сразу)
+# 1) MikroTik: WAN-доступ уже закрыт 23.12.2026 (идемпотентно)
+scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
+ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
+# (или вручную)
 ssh rupreht@192.168.88.1 '
   /ip firewall nat remove [find comment="public ingress 443 -> gateway .220"];
   /ip firewall filter remove [find comment="public ingress forward 443"]'

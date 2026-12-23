@@ -1,36 +1,43 @@
 # kube-api-public-ingress — публикация Kubernetes API (`kube.homelab.rupreht.ru:6443`)
 
-Внешний вход в Kubernetes API-сервер лаборатории: MikroTik принимает TCP/6443 на
-WAN-IP и dst-nat'ит на VIP `192.168.88.2:6443` (kube-vip); TLS терминирует сам
-kube-apiserver сертификатом с DNS SAN `kube.homelab.rupreht.ru`. Порт 443 остаётся
-за публичным Cilium Gateway ([`../public-gateway/README.md`](../public-gateway/README.md),
-`sso.homelab.rupreht.ru`), остальные порты и адреса LAN из WAN закрыты.
+**Статус 23.12.2026: WAN-доступ закрыт.** Правила MikroTik `kube api 6443 -> vip .2`
+и `kube api forward 6443` удалены (`mikrotik/close-public-ingress.rsc`); внешний
+вход `kube.homelab.rupreht.ru:6443` из интернета недоступен. API-сервер доступен
+только из LAN через VIP `192.168.88.2:6443`. Аналогично закрыт WAN-доступ к
+публичному Gateway ([`../public-gateway/README.md`](../public-gateway/README.md),
+`sso.homelab.rupreht.ru`). DNS-запись Cloudflare остаётся, но порт 6443 на WAN
+закрыт. Разделы ниже — исторический runbook публикации/отката.
+
+Историческое назначение: MikroTik принимал TCP/6443 на WAN-IP и dst-nat'ил на
+VIP `192.168.88.2:6443` (kube-vip); TLS терминировал kube-apiserver
+сертификатом с DNS SAN `kube.homelab.rupreht.ru`.
 
 ## Файлы
 
 | Файл | Назначение |
 | --- | --- |
-| `mikrotik/kube-api-public-ingress.rsc` | MikroTik: dst-nat `WAN:6443 → 192.168.88.2:6443` + forward accept с WAN-интерфейса (create-if-missing) |
-| `k8s/kube-api-public-ingress/README.md` | Этот runbook: DNS, `certSANs` + перевыпуск сертификата apiserver, проверка, откат |
+| `mikrotik/close-public-ingress.rsc` | MikroTik: идемпотентное удаление правил `kube api 6443 -> vip .2` и `kube api forward 6443` (а также правил public-gateway 443) |
+| `k8s/kube-api-public-ingress/README.md` | Этот runbook (историческое описание публикации, проверка, откат) |
 
-Смежные файлы: [`../../mikrotik/public-ingress.rsc`](../../mikrotik/public-ingress.rsc)
-(443 → публичный Gateway), [`../kube-vip/README.md`](../kube-vip/README.md) (VIP
+Смежные файлы: [`../../mikrotik/close-public-ingress.rsc`](../../mikrotik/close-public-ingress.rsc)
+(закрытие WAN-входа 443 и 6443), [`../kube-vip/README.md`](../kube-vip/README.md) (VIP
 `192.168.88.2` и HA), [`../access/README.md`](../access/README.md) (OIDC-вход и
 аудит), [`../../docs/plan.md`](../../docs/plan.md) (IP-план).
 
 ## Схема
 
 ```
-внешний клиент ──▶ https://kube.homelab.rupreht.ru:6443
+внешний клиент ──✕ https://kube.homelab.rupreht.ru:6443   [закрыто 23.12.2026]
                      │ DNS A → 92.54.127.201 (Cloudflare, DNS only)
                      ▼
                MikroTik WAN:6443
-                     │ dst-nat → 192.168.88.2:6443
-                     │ forward accept: in-interface=ether1 → .2:6443
+                     │ dst-nat → 192.168.88.2:6443 — удалён
+                     │ forward accept на .2:6443 — удалён
+                     │ (mikrotik/close-public-ingress.rsc)
                      ▼
                VIP 192.168.88.2:6443 (kube-vip, держит лидер Lease plndr-cp-lock)
                      ▼
-               kube-apiserver (TLS: SAN kube.homelab.rupreht.ru; аутентификация + аудит Metadata)
+               kube-apiserver (LAN-доступ; OIDC + аудит Metadata)
 ```
 
 NAT указывает на **VIP**, а не на адрес ноды: failover kube-vip (ARP + Lease)
@@ -183,21 +190,18 @@ curl -sk https://192.168.88.2:6443/livez   # ожидаемо ok
 > `nuc2` (`/tmp/apiserver.{crt,key}.bak`); на `nuc3` перегенерация выполнена без
 > бэкапа (SAN проверены до рестарта, сертификат подписан тем же CA).
 
-### 4. MikroTik: dst-nat WAN:6443 → VIP `.2:6443`
+### 4. MikroTik: WAN-доступ закрыт (`6443` не публикуется)
+
+Правила MikroTik `kube api 6443 -> vip .2` и `kube api forward 6443` удалены
+23.12.2026 скриптом `mikrotik/close-public-ingress.rsc` (идемпотентное удаление по
+comment); create-скрипт `mikrotik/kube-api-public-ingress.rsc` удалён из
+репозитория (история git). Повторный импорт закрывающего скрипта безопасен:
 
 ```bash
-# В локальной копии mikrotik/kube-api-public-ingress.rsc вне git заполните
-# :local wanIp "<WAN-IP>" (в git — пустая строка/placeholder).
-scp mikrotik/kube-api-public-ingress.rsc rupreht@192.168.88.1:kube-api-public-ingress.rsc
-ssh rupreht@192.168.88.1 '/import file=kube-api-public-ingress.rsc'
+scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
+ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
+# -> Already absent ... (4 раза), вывод правил пуст
 ```
-
-Скрипт создаёт правила create-if-missing (повторный импорт → `already present`):
-
-- `chain=dstnat protocol=tcp dst-address=<WAN-IP> dst-port=6443 action=dst-nat
-  to-addresses=192.168.88.2 to-ports=6443`, comment `kube api 6443 -> vip .2`;
-- `chain=forward in-interface=ether1 protocol=tcp dst-address=192.168.88.2
-  dst-port=6443 action=accept`, comment `kube api forward 6443`.
 
 ## Проверка
 
@@ -309,7 +313,7 @@ OIDC-вход (`kubelogin`) из интернета в этом change не ра
 
 | Параметр | Значение | Зачем |
 | --- | --- | --- |
-| `:local wanIp` в `.rsc` | `<WAN-IP>` (факт 17.12.2026: `92.54.127.201`) | WAN-адрес `ether1`; в git не коммитим |
+| `:local wanIp` в `.rsc` (исторически) | `<WAN-IP>` (факт 17.12.2026: `92.54.127.201`) | create-скрипт удалён из репозитория; `close-public-ingress.rsc` `wanIp` не требует |
 | `:local vipIp` / `:local apiPort` | `192.168.88.2` / `6443` | VIP kube-vip и порт API; NAT на VIP → failover без правок NAT |
 | DNS A-запись | `kube.homelab.rupreht.ru` → `<WAN-IP>`, `proxied=false` | порт 6443 — нестандартный, прокси Cloudflare не подходит |
 | `apiServer.certSANs` в `kubeadm-config` | `kube.homelab.rupreht.ru` | SAN для `kubectl`/client-go без обхода проверки TLS |
@@ -319,8 +323,8 @@ OIDC-вход (`kubelogin`) из интернета в этом change не ра
 
 | Симптом | Причина и решение |
 | --- | --- |
-| `curl` с внешнего хоста: TLS timeout/refuse | нет правила NAT/forward или оно удалено — переимпортировать `kube-api-public-ingress.rsc`; проверить `/ip/firewall/nat/print detail`, `/ip/firewall/filter/print` |
-| `curl` из LAN по `kube.homelab.rupreht.ru` — timeout | это dst-nat без hairpin: проверяйте с внешнего хоста или через VIP `192.168.88.2` |
+| `curl` с внешнего хоста: TLS timeout/refuse | ожидаемо: WAN-доступ закрыт 23.12.2026 (`public ingress 6443 -> vip .2` и `forward` удалены); проверьте `/ip/firewall/nat/print detail`, `/ip/firewall/filter/print` → правил `kube api` нет |
+| `curl` из LAN по `kube.homelab.rupreht.ru` — timeout | это dst-nat без hairpin; проверяйте через VIP `192.168.88.2:6443` |
 | `x509: certificate is valid for ... not kube.homelab.rupreht.ru` | на ноде, отвечающей через VIP, старый сертификат без SAN — повторить перевыпуск на этой ноде (`kubeadm init phase certs apiserver --config ...` + рестарт apiserver) |
 | `unable to get local issuer certificate` | используется системный store вместо кластерного CA: укажите `certificate-authority-data` (или `--cacert`) из `admin.conf` |
 | `kubeadm certs renew apiserver` не добавил SAN | так и задумано: renew берёт SAN из старого сертификата; перегенерируйте через `kubeadm init phase certs apiserver --config` (шаг 3) |
@@ -330,12 +334,18 @@ OIDC-вход (`kubelogin`) из интернета в этом change не ра
 
 ## Удаление / откат
 
+WAN-доступ закрыт 23.12.2026: dst-nat и forward accept для 6443 на MikroTik удалены
+(`mikrotik/close-public-ingress.rsc`); `certSANs`/apiserver уже без публичного SAN
+(21.12.2026). DNS A-запись `kube.homelab.rupreht.ru` в Cloudflare оставлена (при
+закрытом порте доступа не даёт; удаление — опционально вручную в Cloudflare UI).
+Повторное закрытие (идемпотентно):
+
 ```bash
 # 1) MikroTik: закрыть доступ (действует сразу)
-ssh rupreht@192.168.88.1 '
-  /ip firewall nat remove [find comment="kube api 6443 -> vip .2"];
-  /ip firewall filter remove [find comment="kube api forward 6443"]'
-# проверка с внешнего хоста: curl -m 5 -o /dev/null https://kube.homelab.rupreht.ru:6443/ -> timeout
+scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
+ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
+# проверка: в /ip/firewall/nat и /ip/firewall/filter нет comment~"kube api";
+# с внешнего хоста: curl -m 5 -o /dev/null https://kube.homelab.rupreht.ru:6443/ -> timeout
 
 # 2) DNS: удалить A-запись kube.homelab.rupreht.ru (Cloudflare, зона rupreht.ru)
 curl -sS -X DELETE -H "Authorization: Bearer $CF_TOKEN" \
