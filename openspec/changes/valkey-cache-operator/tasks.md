@@ -2,12 +2,12 @@
 
 ## 1. Подготовка
 
-- [ ] 1.1 Проверить предусловия кластера: `kubectl get node nuc3 -o
-  jsonpath='{.spec.taints}'` → `dedicated=blocked:NoSchedule`; `kubectl -n valkey
-  get all` → namespace отсутствует (или пуст); `kubectl get crd valkeys.hyperspike.io`
-  → `NotFound` (оператор ещё не установлен); `kubectl get ns monitoring -o
-  jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}'` → `homelab`
-  (трассировка: D3, D6, R6–R7).
+- [ ] 1.1 Проверить предусловия: `kubectl get node nuc3 -o
+  jsonpath='{.spec.taints}'` → `dedicated=blocked:NoSchedule`; `kubectl get ns
+  valkey --ignore-not-found` → пусто; `kubectl get crd valkeys.hyperspike.io
+  --ignore-not-found` → пусто; `kubectl get ns dev-demo --ignore-not-found` →
+  пусто; `kubectl get clusterrole valkey-editor --ignore-not-found` → пусто
+  (трассировка: D2, D3, US1–US3).
 - [ ] 1.2 Зарегистрировать пины в `docs/versions.md` (раздел 1 «Пины» и журнал
   проверок): чарт `valkey-operator` 0.6.0 (tgz sha256 `0b22a3ad…`), оператор
   `ghcr.io/hyperspike/valkey-operator:v0.6.0` (`sha256:409fd56d…`), Valkey
@@ -44,162 +44,174 @@
   <chart>/valkey-operator-0.6.0.tgz -n valkey-operator-system -f
   k8s/valkey/operator-values.yaml | rg -n "image:|release:|valkeyImage|exporterImage"`
   → образ из `192.168.88.210:5000/hyperspike/valkey-operator:v0.6.0`, метка
-  `release: monitoring` у ServiceMonitor и PrometheusRule (трассировка: D1, D7, D10).
+  `release: monitoring` у ServiceMonitor и PrometheusRule (трассировка: D1, D6, D10).
 - [ ] 2.5 Установить оператор (идемпотентно):
   `helm upgrade --install valkey-operator /opt/offline/charts/valkey-operator-0.6.0.tgz
   --namespace valkey-operator-system --create-namespace --version 0.6.0 -f
   k8s/valkey/operator-values.yaml` (в сети с интернетом — путь к скачанному tgz).
-  Проверка (сценарий «Оператор запущен образом из закрытого контура»):
+  Проверка (сценарий US1 «Оператор запущен образом из закрытого контура»):
   `kubectl -n valkey-operator-system get deploy valkey-operator-controller-manager
   -o jsonpath='{.spec.template.spec.containers[0].image}'` → образ из
   `192.168.88.210:5000/hyperspike/valkey-operator:v0.6.0`; `kubectl -n
-  valkey-operator-system get pods` → `Running`, `Ready 1/1`; `kubectl get crd
-  valkeys.hyperspike.io valkeyusers.hyperspike.io -o name` → оба CRD
-  (трассировка: US1, D1).
+  valkey-operator-system get pods` → `Running`, `Ready 1/1`; `kubectl get crd -o
+  name | rg hyperspike.io` → 6 CRD (`valkeys`, `valkeyusers`, `valkeybackups`,
+  `valkeyglobals`, `valkeyscheduledbackups`, `valkeystreamgroups`)
+  (трассировка: US1).
 - [ ] 2.6 Проверить идемпотентность Helm: зафиксировать UID пода менеджера
   (`kubectl -n valkey-operator-system get pods -o
   jsonpath='{.items[0].metadata.uid}'`), повторить шаг 2.5, снова прочитать UID.
-  Проверка: UID совпадает, под не перезапускался (трассировка: US8).
+  Проверка: UID совпадает, под не перезапускался (трассировка: US9).
 
-## 3. Метрики оператора (US7)
+## 3. Самообслуживание, RBAC и метрики оператора (US2, US3, US8)
 
-- [ ] 3.1 Создать `k8s/valkey/metrics-rbac.yaml`: `ClusterRoleBinding
+- [ ] 3.1 Создать `k8s/valkey/rbac.yaml`: aggregated `ClusterRole
+  valkey-editor` (метка `rbac.authorization.k8s.io/aggregate-to-edit: "true"`,
+  правила `apiGroups: [hyperspike.io]`, `resources: [valkeys, valkeyusers]`,
+  `verbs: ["*"]`) и применить `kubectl apply -f k8s/valkey/rbac.yaml`.
+  Проверка: `kubectl get clusterrole valkey-editor -o
+  jsonpath='{.metadata.labels.rbac\.authorization\.k8s\.io/aggregate-to-edit}'`
+  → `true` (трассировка: US3, D3).
+- [ ] 3.2 Создать `k8s/valkey/metrics-rbac.yaml`: `ClusterRoleBinding
   valkey-operator-metrics-reader` (`roleRef: ClusterRole
   valkey-operator-metrics-reader`, subject — ServiceAccount `vmagent-scraper`,
-  namespace `monitoring`). Применить: `kubectl apply -f k8s/valkey/metrics-rbac.yaml`.
-  Проверка: `kubectl get clusterrolebinding valkey-operator-metrics-reader -o
+  namespace `monitoring`) и применить. Проверка: `kubectl get
+  clusterrolebinding valkey-operator-metrics-reader -o
   jsonpath='{.subjects[0].namespace}{"/"}{.subjects[0].name}{" → "}{.roleRef.name}'`
-  → `monitoring/vmagent-scraper → valkey-operator-metrics-reader` (трассировка: D7, US7).
-- [ ] 3.2 Проверить, что ServiceMonitor и PrometheusRule оператора подхвачены:
-  `kubectl -n valkey-operator-system get servicemonitor,prometheusrule -l
-  release=monitoring` → 2 объекта; `kubectl -n monitoring get
-  vmservicescrapes,vmrules -o name | rg valkey` → есть `VMServiceScrape` и
-  `VMRule` с `valkey-operator` в имени (трассировка: US7, D7).
+  → `monitoring/vmagent-scraper → valkey-operator-metrics-reader` (трассировка: US8, D6).
+- [ ] 3.3 Подготовить временный тенантский namespace: `k8s/access/tenant.sh demo`
+  → `kubectl get ns dev-demo -o
+  jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}'` =
+  `restricted`; проверить US3 «Тенант может создать Valkey и ValkeyUser в своём
+  namespace»: `kubectl auth can-i create valkeys.hyperspike.io -n dev-demo
+  --as=alice --as-group=k8s-dev-demo` → `yes`, `kubectl auth can-i delete
+  valkeyusers.hyperspike.io -n dev-demo --as=alice --as-group=k8s-dev-demo` →
+  `yes`; US3 «Чужой namespace и админские CRD закрыты»: `… -n monitoring …` →
+  `no`, `kubectl auth can-i create valkeybackups.hyperspike.io -n dev-demo
+  --as=alice --as-group=k8s-dev-demo` → `no` (трассировка: US3, D3, D7).
+- [ ] 3.4 Проверить US2: `kubectl -n valkey-operator-system get deploy
+  valkey-operator-controller-manager -o
+  jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WATCH_NAMESPACE")].value}'`
+  → пусто; `kubectl get clusterrole valkey-operator-manager-role -o name`
+  существует; `kubectl get ns valkey --ignore-not-found` → пусто;
+  `kubectl get valkey -A` → пусто (трассировка: US2, D2).
+- [ ] 3.5 Проверить US8 (часть оператора): `kubectl -n valkey-operator-system get
+  servicemonitor,prometheusrule -l release=monitoring` → 2 объекта; `kubectl -n
+  monitoring get vmservicescrapes,vmrules -o name | rg valkey` → есть
+  `VMServiceScrape`/`VMRule` с `valkey-operator`; `kubectl -n monitoring
+  port-forward svc/vmselect-metrics 8481:8481` и `curl -s
+  'http://127.0.0.1:8481/select/0/prometheus/api/v1/query?query=up{namespace="valkey-operator-system"}==1'`
+  → хотя бы один результат; `curl -s
+  http://127.0.0.1:8080/api/v1/rules | jq -r '.data.groups[].name' | sort -u`
+  (port-forward `svc/vmalert-ruler 8080:8080`) → группы `valkey-operator.valkeys`
+  и `valkey-operator.operator` (трассировка: US8, D6).
 
-## 4. Namespace и инстанс Valkey (US2, US3, US4, US6)
+## 4. Пример Valkey и ValkeyUser (US4–US8)
 
-- [ ] 4.1 Создать `k8s/valkey/namespace.yaml` (Namespace `valkey`, метка
-  `app.kubernetes.io/part-of: homelab`) и применить `kubectl apply -f
-  k8s/valkey/namespace.yaml`. Проверка: `kubectl get ns valkey -o
-  jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}'` → `homelab`
-  (трассировка: D6, D8).
-- [ ] 4.2 Создать `k8s/valkey/valkey.yaml` (CR `Valkey` `valkey`, ns `valkey`)
-  по design.md D2–D7: `standalone: true`, `image` и `exporterImage` — приватный
-  registry с дайджестами, `nodeAffinity` `kubernetes.io/hostname In [nuc1, nuc2]`,
-  `resources` Valkey `100m/256Mi` → `500m/512Mi`, `exporterResources`
+- [ ] 4.1 Создать `k8s/valkey/examples/valkey.yaml` по design.md D4 (без
+  `metadata.namespace`): `standalone: true`, `image`/`exporterImage` из
+  приватного registry с дайджестами, `nodeAffinity` `kubernetes.io/hostname In
+  [nuc1, nuc2]`, `resources` `100m/256Mi` → `500m/512Mi`, `exporterResources`
   `20m/32Mi` → `100m/64Mi`, `extraConfig: {maxmemory: 384Mi,
   maxmemory-policy: noeviction}`, `persistence.mode: rdb+aof`,
   `storage` PVC 1Gi `topolvm-thin-retain`,
   `persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}`,
-  `networkPolicy` (Cilium, clients — `app.kubernetes.io/part-of: homelab`,
-  metrics — ns `monitoring`), `prometheus: true`, `serviceMonitor: true`,
-  `prometheusLabels: {release: monitoring}`. Применить и дождаться готовности:
-  `kubectl -n valkey wait valkey/valkey --for=jsonpath='{.status.ready}'=true
-  --timeout=10m`. Проверка: команда завершилась без ошибки, `kubectl -n valkey
-  get pod valkey-0` → `Running`, `Ready 2/2` (valkey + экспортёр) (трассировка: D2–D7).
-- [ ] 4.3 Проверить сценарии US2 «Инстанс готов и отвечает по сети кластера»,
-  «Cluster mode выключен», «Наружу не публикуется»:
-  `PASSWORD=$(kubectl -n valkey get secret valkey -o jsonpath='{.data.password}' | base64 -d)`;
-  из пода namespace `registry`
-  `valkey-cli -h valkey.valkey.svc -p 6379 -a "$PASSWORD" --no-auth-warning PING`
-  → `PONG`; `kubectl -n valkey exec valkey-0 -c valkey -- valkey-cli -a
-  "$PASSWORD" --no-auth-warning CLUSTER INFO` → `cluster_enabled:0`;
-  `kubectl -n valkey get svc valkey -o jsonpath='{.spec.type}{" "}{.status.loadBalancer.ingress}'`
-  → `ClusterIP` и пусто; `kubectl -n valkey get gateway,httproute` → пусто.
-  **Выполнено**: фактические выводы — в README (трассировка: US2).
-- [ ] 4.4 Проверить сценарии US3 «PVC создан и привязан», «Персистентность
-  включена и данные переживают удаление пода», «Под не попадает на nuc3»:
-  `kubectl -n valkey get pvc -o custom-columns='NAME:.metadata.name,SC:.spec.storageClassName,SIZE:.spec.resources.requests.storage,STATUS:.status.phase'`
-  → `Bound`, `topolvm-thin-retain`, `1Gi`; `CONFIG GET appendonly` → `yes`;
-  `SET persist:probe 1`, `kubectl -n valkey delete pod valkey-0`, после `Ready`
-  `GET persist:probe` → `"1"`; `kubectl -n valkey get pod -l
-  app.kubernetes.io/instance=valkey -o jsonpath='{.items[0].spec.nodeName}'`
-  → `nuc1` или `nuc2` (трассировка: US3, D3–D4).
-- [ ] 4.5 Проверить сценарии US4 «Без пароля команды отклоняются», «Пароль
-  берётся из Secret и работает», «В манифестах репозитория нет паролей»:
-  `kubectl -n valkey exec valkey-0 -c valkey -- valkey-cli PING` → `NOAUTH`;
-  `kubectl -n valkey get secret valkey -o jsonpath='{.data.password}' | base64 -d`
-  → непустая строка, `PING` с ней → `PONG`; `rg -n -i 'password|secret'
-  k8s/valkey/` → только ссылки на Secret/placeholder'ы (трассировка: US4, D5).
-- [ ] 4.6 Проверить сценарии US6 «Политика создана с нужными селекторами»,
-  «Посторонний namespace не подключается»: `kubectl -n valkey get
+  `networkPolicy` (Cilium, `clients` не задаётся, `metrics` — ns `monitoring`),
+  `prometheus: true`, `serviceMonitor: true`, `prometheusLabels: {release:
+  monitoring}`, без `volumePermissions`. Проверка: `kubectl -n dev-demo apply
+  --dry-run=server -f k8s/valkey/examples/valkey.yaml` → `valkey.hyperspike.io/valkey
+  created (server dry run)` (трассировка: US4, D4, D7).
+- [ ] 4.2 Применить пример в `dev-demo`: `kubectl -n dev-demo apply -f
+  k8s/valkey/examples/valkey.yaml` и `kubectl -n dev-demo wait valkey/valkey
+  --for=jsonpath='{.status.ready}'=true --timeout=10m`. Проверка (сценарий US4
+  «Пример применяется в namespace тенанта и становится готовым»): `kubectl -n
+  dev-demo get pod valkey-0` → `Running`, `Ready 2/2`; `kubectl -n dev-demo get
+  pvc` → `Bound`, `topolvm-thin-retain`, `1Gi` (трассировка: US4, D2, D7).
+- [ ] 4.3 Проверить сценарий US4 «Под проходит restricted Pod Security и квоты,
+  не попадает на nuc3»: `kubectl -n dev-demo get pod valkey-0 -o
+  jsonpath='{.spec.containers[*].resources}{"\n"}{.spec.nodeName}{"\n"}{.spec.initContainers}'`
+  → у `valkey` и `metrics-exporter` есть requests/limits, `nodeName` —
+  `nuc1`/`nuc2`, `initContainers` пуст (нет `volume-permissions`)
+  (трассировка: US4, D7).
+- [ ] 4.4 Проверить US5 «Аутентификация обязательна, пароль только в Secret»:
+  `kubectl -n dev-demo exec valkey-0 -c valkey -- valkey-cli PING` → `NOAUTH`;
+  `kubectl -n dev-demo get secret valkey -o jsonpath='{.data.password}' | base64
+  -d` → непустая строка, `PING` с ней → `PONG`; `rg -n -i 'password|secret'
+  k8s/valkey/` → только ссылки на Secret/placeholder'ы (трассировка: US5, D5).
+- [ ] 4.5 Проверить US4 «Данные лежат на PVC TopoLVM и переживают удаление
+  пода»: `CONFIG GET appendonly` → `yes`; `SET persist:probe 1`; `kubectl -n
+  dev-demo delete pod valkey-0`; дождаться `Ready`; `GET persist:probe` → `"1"`
+  (трассировка: US4, D4).
+- [ ] 4.6 Проверить US7 «Сетевые ограничения Cilium»: `kubectl -n dev-demo get
   ciliumnetworkpolicies.cilium.io valkey -o yaml` → порт `6379` с
-  `namespaceSelector.matchLabels.app\.kubernetes\.io/part-of: homelab` и порт
-  `9121` с namespace `monitoring`; из пода `keycloak`
-  `valkey-cli -h valkey.valkey.svc -p 6379 -a "$PASSWORD" --no-auth-warning PING`
-  → timeout/отказ (не `PONG`); из пода `registry` → `PONG` (трассировка: US6, D6).
+  `namespaceSelector` namespace `dev-demo`, порт `9121` — `monitoring`; из пода
+  `keycloak` `valkey-cli -h valkey.dev-demo.svc -p 6379 -a "$PASSWORD"
+  --no-auth-warning PING` → timeout/отказ; `kubectl -n dev-demo get svc valkey -o
+  jsonpath='{.spec.type}{" "}{.status.loadBalancer.ingress}'` → `ClusterIP` и
+  пусто; `kubectl -n dev-demo get gateway,httproute` → пусто (трассировка: US7, D4).
+- [ ] 4.7 Создать `k8s/valkey/examples/valkeyuser.yaml` (`ValkeyUser` `app-user`,
+  `valkeyRef.name: valkey`, `keys: ["app:*"]`, `commands: ["+@read", "+@write",
+  "-@dangerous"]`), применить `kubectl -n dev-demo apply -f
+  k8s/valkey/examples/valkeyuser.yaml`. Проверка (US6): `kubectl -n dev-demo get
+  valkeyuser app-user -o jsonpath='{.status.ready}'` → `true`; `kubectl -n
+  dev-demo get secret app-user-valkey-user -o jsonpath='{.data}'` содержит
+  `username`, `password`, `host`, `port`, `uri`; `valkey-cli -u "$URI" SET app:1
+  x` → `OK`, `valkey-cli -u "$URI" SET other:1 x` → `NOPERM` (трассировка: US6, D5).
+- [ ] 4.8 Проверить US8 «Метрики инстанса и оператора собираются»: `kubectl -n
+  monitoring port-forward svc/vmselect-metrics 8481:8481` и `curl -s
+  'http://127.0.0.1:8481/select/0/prometheus/api/v1/query?query=valkey_cluster_ready{namespace="dev-demo",name="valkey"}'`
+  → значение `1`; `kubectl -n monitoring get vmservicescrapes -o name | rg valkey`
+  → ServiceMonitor Valkey и оператора конвертированы (трассировка: US8, D6).
 
-## 5. ACL-пользователь на приложение (US5)
+## 5. Идемпотентность и удаление (US9)
 
-- [ ] 5.1 Создать временный `ValkeyUser` `demo-app` в ns `valkey` (`keys:
-  ["demo:*"]`, `commands: ["+@read", "+@write", "-@dangerous"]`) и проверить
-  сценарий US5: `kubectl -n valkey get valkeyuser demo-app -o
-  jsonpath='{.status.ready}'` → `true`; `kubectl -n valkey get secret
-  demo-app-valkey-user -o jsonpath='{.data}'` содержит `username`, `password`,
-  `host`, `port`, `uri`; `valkey-cli -u "$URI" SET demo:1 x` → `OK`, `SET other:1
-  x` → `NOPERM` (трассировка: US5, D5).
-- [ ] 5.2 Удалить демонстрационный объект (`kubectl -n valkey delete valkeyuser
-  demo-app`) — в git пример не коммитится; проверка: `kubectl -n valkey get
-  valkeyuser,secret demo-app-valkey-user` → `NotFound` (трассировка: D5).
-  Пример «как выдать Valkey приложению» (ValkeyUser + перенос Secret в
-  namespace потребителя) — в README (шаг 8.1).
+- [ ] 5.1 Проверить US9 «Повторное применение не перезапускает оператор и
+  инстанс»: зафиксировать UID пода менеджера и `kubectl -n dev-demo get pod
+  valkey-0 -o jsonpath='{.metadata.uid}'`, повторить `helm upgrade --install`
+  (шаг 2.5) и `kubectl -n dev-demo apply -f k8s/valkey/examples/valkey.yaml`,
+  снова прочитать UID. Проверка: оба UID совпадают, `kubectl -n dev-demo get
+  valkey valkey -o jsonpath='{.status.ready}'` = `true` (трассировка: US9).
+- [ ] 5.2 Проверить US9 «Удаление оператора оставляет CRD и CR»: `helm uninstall
+  valkey-operator -n valkey-operator-system` → `kubectl get crd valkeys.hyperspike.io
+  -o name` существует, `kubectl -n dev-demo get valkey valkey` существует, под
+  `valkey-0` продолжает работать (`PING` с паролем → `PONG`); затем вернуть
+  оператор: `helm upgrade --install` (шаг 2.5) → `status.ready` = `true`
+  (трассировка: US9, «Порядок применения и откат»).
+- [ ] 5.3 Проверить US9 «Удаление инстанса сохраняет PVC»: `kubectl -n dev-demo
+  delete valkey valkey` → `kubectl -n dev-demo get pvc` показывает PVC в
+  `Bound` (политика `Retain`), Secret'ы и StatefulSet удалены (трассировка: US9, D4).
+- [ ] 5.4 Убрать демо-стенд: `kubectl -n dev-demo delete pvc -l
+  app.kubernetes.io/instance=valkey`, удалить оставшиеся PV демо (`kubectl get
+  pv | rg dev-demo` → `kubectl delete pv <имя>`), `kubectl delete ns dev-demo`.
+  Проверка: `kubectl get ns dev-demo --ignore-not-found` → пусто, `kubectl get
+  pv | rg dev-demo` → пусто (в кластере не остаётся демо-объектов; оператор и
+  RBAC остаются установленными) (трассировка: DoD).
 
-## 6. Метрики инстанса и алерты (US7)
+## 6. Доводка
 
-- [ ] 6.1 Проверить сценарий US7 «Метрики инстанса собираются»: `kubectl -n
-  monitoring port-forward svc/vmselect-metrics 8481:8481` и
-  `curl -s 'http://127.0.0.1:8481/select/0/prometheus/api/v1/query?query=valkey_cluster_ready{namespace="valkey",name="valkey"}'`
-  → значение `1`; `…?query=up{namespace="valkey-operator-system"}==1` → хотя бы
-  один результат; `kubectl -n monitoring get vmservicescrapes -o name | rg
-  valkey` → ServiceMonitor Valkey и оператора (трассировка: US7, D7).
-- [ ] 6.2 Проверить сценарий US7 «Правила алертов загружены в VMAlert»:
-  `kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080` и
-  `curl -s http://127.0.0.1:8080/api/v1/rules | jq -r '.data.groups[].name' |
-  sort -u` → присутствуют `valkey-operator.valkeys` и `valkey-operator.operator`;
-  `curl -s --resolve alertmanager.homelab.lan:443:192.168.88.212
-  https://alertmanager.homelab.lan/api/v2/alerts` → нет активных алертов
-  `ValkeyUnavailable`/`ValkeyOperatorDown` (трассировка: US7).
-
-## 7. Идемпотентность и откат (US8)
-
-- [ ] 7.1 Проверить сценарий US8 «Повторное применение не перезапускает
-  Valkey»: зафиксировать `kubectl -n valkey get pod valkey-0 -o
-  jsonpath='{.metadata.uid}'`, повторно применить `kubectl apply -f
-  k8s/valkey/namespace.yaml -f k8s/valkey/valkey.yaml`, снова прочитать UID.
-  Проверка: UID совпадает, `status.ready` = `true` (трассировка: US8).
-- [ ] 7.2 Проверить сценарий US8 «Удаление инстанса сохраняет PVC, удаление
-  оператора оставляет CRD»: `kubectl -n valkey delete valkey valkey` → `kubectl
-  -n valkey get pvc` показывает PVC в `Bound`; `helm uninstall valkey-operator -n
-  valkey-operator-system` → `kubectl get crd valkeys.hyperspike.io -o name` всё
-  ещё существует. Затем восстановить: `helm upgrade --install` (шаг 2.5),
-  `kubectl apply -f k8s/valkey/namespace.yaml -f k8s/valkey/valkey.yaml`,
-  `status.ready` = `true` — повторная установка на сохранённом PVC работает
-  (трассировка: US8, D4).
-
-## 8. Доводка
-
-- [ ] 8.1 `k8s/valkey/README.md` по шаблону `.clinerules/IaC.md`: разделы
+- [ ] 6.1 `k8s/valkey/README.md` по шаблону `.clinerules/IaC.md`: разделы
   «Файлы», «Схема», «Предварительные требования», «Установка» (порядок: Helm
-  оператора → RBAC метрик → `kubectl apply` namespace и CR; компонент вне
-  GitOps), «Проверка» с фактическими выводами и «Ожидаемо: …», «Как выдать
-  Valkey приложению» (ValkeyUser + перенос Secret), «Полезные параметры»
-  (ресурсы, `maxmemory`, персистентность), «Удаление» с остающимися PVC и CRD.
-  Проверка: `rg -n "Ожидаемо|Удаление|Как выдать" k8s/valkey/README.md` → все
-  три раздела на месте (трассировка: DoD).
-- [ ] 8.2 Обновить `docs/plan.md`: «Текущее состояние» (Valkey-оператор 0.6.0 /
-  Valkey 9.2.1, ns `valkey`, одиночный standalone, PVC 1Gi, `release=monitoring`)
-  и «Что развёрнуто» (строка компонента Valkey со ссылкой на
-  `k8s/valkey/README.md`), «Ключевые решения» при необходимости. Проверка:
-  `rg -n "Valkey|valkey" docs/plan.md` → строки в таблицах состояния.
-- [ ] 8.3 Обновить `docs/versions.md`: пины (шаг 1.2) и запись в журнале
-  проверок от даты фактической установки. Проверка: `rg -n "valkey" docs/versions.md`
-  → таблица пинов + журнал.
-- [ ] 8.4 Проверить `openspec validate --all --strict` → без ошибок; закрыть
+  оператора → `kubectl apply` rbac.yaml и metrics-rbac.yaml; компонент вне
+  GitOps), «Как заказать Valkey» (`kubectl -n <ns> apply -f
+  examples/valkey.yaml`, как открыть доступ из другого namespace), «Как выдать
+  Valkey приложению» (`ValkeyUser`, перенос Secret в namespace потребителя),
+  «Проверка» с фактическими выводами и «Ожидаемо: …», «Полезные параметры»
+  (ресурсы, `maxmemory`, персистентность, `nodeAffinity`), «Удаление» с
+  остающимися PVC и CRD. Проверка: `rg -n "Ожидаемо|Удаление|Как заказать|Как
+  выдать" k8s/valkey/README.md` → все разделы на месте (трассировка: DoD).
+- [ ] 6.2 Обновить `docs/plan.md`: «Текущее состояние» (Valkey-оператор 0.6.0 /
+  Valkey 9.2.1 в `valkey-operator-system`, самообслуживание через `edit`,
+  платформенного инстанса нет), «Что развёрнуто» (строка компонента Valkey со
+  ссылкой на `k8s/valkey/README.md`), «Ключевые решения» при необходимости.
+  Проверка: `rg -n "Valkey|valkey" docs/plan.md` → строки в таблицах состояния.
+- [ ] 6.3 Обновить `docs/versions.md`: пины (шаг 1.2) и запись в журнале
+  проверок от даты фактической установки. Проверка: `rg -n "valkey"
+  docs/versions.md` → таблица пинов + журнал.
+- [ ] 6.4 Проверить `openspec validate --all --strict` → без ошибок; закрыть
   чекбоксы `tasks.md`; зафиксировать фактические выводы Scenario в README.
 
 ## Workflow follow-up
 
 - Архивация change: `openspec archive valkey-cache-operator` — обновляет
-  `openspec/specs/cluster/valkey-cache/spec.md` и переносит change в
+  `openspec/specs/cluster/valkey-operator/spec.md` и переносит change в
   `openspec/changes/archive/`.
 - Коммит и Pull Request в `main` (ветка `docs/valkey-cache-operator`).

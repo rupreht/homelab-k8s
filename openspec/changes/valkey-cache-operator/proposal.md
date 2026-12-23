@@ -2,85 +2,84 @@
 
 ## Why
 
-В кластере нет общего key-value хранилища для приложений: кэш, сессии, счётчики
-и очереди разработчики вынуждены поднимать каждому у себя в namespace (или
-обходиться без них), а единственный Redis в кластере — встроенный в Argo CD
-(`argocd-redis`), недоступный приложениям и без ACL. Платформенный Valkey под
-управлением оператора закрывает эту потребность один раз: один адрес
-`valkey.valkey.svc:6379`, отдельный ACL-пользователь и пароль на приложение,
-метрики и алерты в общем контуре наблюдения, сетевые ограничения и
-воспроизводимая установка из закрытого контура.
+Командам (dev-тенанты и приложения кластера) нужен декларативный способ завести
+себе key-value хранилище (кэш, сессии, счётчики, очереди), но в кластере нет ни
+оператора, ни платформенного инстанса: единственный Redis встроен в Argo CD
+(`argocd-redis`) и приложениям недоступен. Платформа ставит **только
+Valkey-оператор** и даёт проверенный пример: с этого момента команда сама
+заказывает `Valkey` в своём namespace (`kubectl apply` CR), без участия
+администратора и без общего на всех инстанса.
 
 ## What Changes
 
-- Установка Valkey-оператора (hyperspike/valkey-operator) в namespace
-  `valkey-operator-system`: CRD `valkeys`/`valkeyusers`/`valkeybackups` и др.,
-  образы из приватного registry по дайджесту, чарт из офлайн-набора.
-- Один инстанс Valkey `valkey` в namespace `valkey` в режиме одиночного сервера
-  (cluster mode выключен, одна реплика-под — решение 3 оператора, вариант C):
-  PVC на TopoLVM, персистентность RDB+AOF, автогенерируемый пароль в Secret.
-- Выдача доступа приложениям и dev-тенантам: пароль пользователя `default` из
-  Secret `valkey` либо отдельный ACL-пользователь (`ValkeyUser`) с паролем и
-  `uri` в сгенерированном Secret; сам Valkey наружу (LAN/WAN) не публикуется.
-- Сетевые ограничения: политика Cilium от оператора — порт `6379` только
-  подам с меткой участия в homelab (namespace приложений и `dev-*`), порт
-  метрик `9121` — только из `monitoring`.
-- Наблюдаемость: ServiceMonitor и PrometheusRule оператора с меткой
-  `release=monitoring` (существующий VMAgent `scraper` + VMAlert `ruler`),
-  RBAC на чтение метрик оператора.
-- Манифесты в `k8s/valkey/` + README по шаблону `.clinerules/IaC.md`;
-  применение — вручную (`helm`/`kubectl`), как у компонентов с Helm-оператором
-  (CNPG, VictoriaMetrics).
-- Пины в `docs/versions.md` и `images/common/images.list`, чарт в
-  офлайн-набор (`images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`),
-  запись в `docs/plan.md`.
+- Установка Valkey-оператора (hyperspike/valkey-operator 0.6.0) в namespace
+  `valkey-operator-system`: CRD (`valkeys`, `valkeyusers`, …), образы из
+  приватного registry по дайджесту, чарт из офлайн-набора; оператор следит за
+  всеми namespace (`watchNamespaces: []`).
+- Самообслуживание команд: aggregated `ClusterRole` `valkey-editor` (входит в
+  `edit`) — в namespace тенанта (`dev-<логин>`, где уже есть `edit`) можно
+  создавать/править/удалять `valkeys.hyperspike.io` и
+  `valkeyusers.hyperspike.io`; `tenant.sh` и квоты не меняются.
+- Пример-шаблон в `k8s/valkey/examples/`: `Valkey` (одиночный standalone, PVC
+  1Gi на TopoLVM, RDB+AOF, размещение `nuc1`/`nuc2`, ресурсы + `exporterResources`,
+  Cilium-политика, метрики `release=monitoring`) и `ValkeyUser` (ACL-пользователь
+  на приложение) — совместим с `restricted` Pod Security и ResourceQuota `dev-*`.
+- Наблюдаемость оператора: ServiceMonitor и PrometheusRule чарта с меткой
+  `release=monitoring` (VMAgent `scraper` + VMAlert `ruler`), ClusterRoleBinding
+  на чтение метрик оператора для `monitoring/vmagent-scraper`.
+- `k8s/valkey/README.md` по шаблону `.clinerules/IaC.md`: установка оператора,
+  «как заказать Valkey» (применить пример в своём namespace), «как выдать доступ
+  приложению», проверка, удаление; пины в `docs/versions.md` и
+  `images/common/images.list`, чарт в офлайн-набор.
 
 ### Вне области
 
-- Отказоустойчивость (реплики, Sentinel+HAProxy, Valkey Cluster из нескольких
-  шардов) — сознательно одиночный сервер; HA — отдельный change.
-- Резервные копии в S3 (`ValkeyBackup`, MinIO) — отдельный change после
-  `keycloak-db-backup-s3`.
-- TLS внутри кластера (`spec.tls` через cert-manager, `rediss://`) — трафик
-  ограничен политикой Cilium; TLS — отдельный change при необходимости.
-- Публикация в LAN/WAN (LoadBalancer/LB-IP, Gateway, HTTPRoute, DNS MikroTik) —
-  не требуется, доступ только изнутри кластера через ClusterIP.
-- Доставка через Argo CD: Application в `apps/` не заводится, манифесты
-  применяются вручную (см. выше).
-- Замена `argocd-redis` / собственных Redis приложений на общий Valkey.
-- Отдельный Valkey-инстанс на каждого dev-тенанта (свой CR в `dev-*`).
-- Автоматическая выдача секретов приложениям (копирование Secret в их
-  namespace) — секреты передаются вручную/скриптом вне этого change.
+- Платформенный общий инстанс Valkey и namespace `valkey` — не создаются:
+  каждый заказывает себе сам.
+- Отказоустойчивость (реплики, Sentinel+HAProxy, многошардовый cluster mode) —
+  в примере одиночный сервер; HA — отдельный change.
+- Резервные копии в S3 (`ValkeyBackup`) и восстановление — отдельный change.
+- TLS внутри кластера (`spec.tls`, `rediss://`) — отдельный change при
+  необходимости.
+- Публикация в LAN/WAN (LoadBalancer/LB-IP, Gateway, HTTPRoute, DNS MikroTik).
+- Доставка через Argo CD (Application в `apps/`): всё применяется вручную
+  (`helm` / `kubectl apply`), как CNPG и VictoriaMetrics.
+- Создание CR за команду, правки `k8s/access/tenant.sh` и квот тенанта,
+  замена `argocd-redis` / собственных Redis приложений.
+- Права команд на админские CRD оператора (`valkeybackups`, `valkeyglobals`,
+  `valkeyscheduledbackups`, `valkeystreamgroups`).
 
 ## Capabilities
 
 ### New Capabilities
 
-- `cluster/valkey-cache`: платформенный Valkey под управлением оператора —
-  установка оператора из закрытого контура, одиночный инстанс с PVC и
-  персистентностью, аутентификация и ACL-пользователи на приложение, сетевые
-  ограничения Cilium, метрики/алерты `release=monitoring`, идемпотентность и
-  откат.
+- `cluster/valkey-operator`: самообслуживание Valkey — оператор установлен из
+  закрытого контура и обслуживает все namespace, `edit` в своём namespace даёт
+  право заказать `Valkey`/`ValkeyUser`, пример совместим с `restricted` и
+  квотами тенанта, инстансы и оператор наблюдаемы (`release=monitoring`),
+  удаление оператора не теряет данные.
 
 ### Modified Capabilities
 
-<!-- нет: существующие спеки (cluster/gitops-delivery, observability/*,
-     access/developer-access) не меняют требований — Valkey добавляется как
-     новый потребитель их контрактов (ServiceMonitor с release=monitoring,
-     Namespace dev-* с меткой участия в homelab) -->
+<!-- нет: access/developer-access (edit в dev-* уже есть, tenant.sh не меняется),
+     cluster/gitops-delivery (Argo CD не участвует), observability/* (контракт
+     release=monitoring просто используется) — требования не меняются -->
 
 ## Impact
 
-- `k8s/valkey/` — новый компонент: `operator-values.yaml`, манифест
-  `Valkey`, RBAC метрик, README по шаблону `.clinerules/IaC.md`.
+- `k8s/valkey/` — новый компонент: `operator-values.yaml`, `rbac.yaml`
+  (aggregated `valkey-editor`), `metrics-rbac.yaml`, `examples/valkey.yaml`,
+  `examples/valkeyuser.yaml`, `README.md`.
 - `images/common/images.list` — дайджесты образов оператора, Valkey и
   экспортёра; `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh` —
   чарт `valkey-operator` в офлайн-наборе.
 - `docs/versions.md` (пины и журнал проверок), `docs/plan.md` (текущее
   состояние и решения) — обновляются по ходу реализации.
-- Внешние эффекты: namespaces `valkey-operator-system` и `valkey`; Service
-  `valkey.valkey.svc:6379` (ClusterIP, только внутри кластера); PVC 1Gi на
-  TopoLVM (том закрепляется на `nuc1` или `nuc2`, `nuc3` отгорожена taint'ом
-  `dedicated=blocked:NoSchedule`); ClusterRoleBinding на чтение метрик
-  оператора; новые правила алертов (VMRule из PrometheusRule чарта) в общем
-  Alertmanager/Telegram. LB-IP, DNS и правила MikroTik не затрагиваются.
+- Внешние эффекты: namespace `valkey-operator-system` (Deployment оператора,
+  Service метрик); cluster-scoped объекты — 6 CRD `*.hyperspike.io`,
+  `ClusterRole valkey-operator-manager-role`, `ClusterRole valkey-editor`
+  (входит в `edit`), `ClusterRoleBinding valkey-operator-metrics-reader`;
+  ServiceMonitor + PrometheusRule (→ `VMRule`) в общем Alertmanager/Telegram.
+  IP-план, LB-IP, DNS и MikroTik не затрагиваются; инстансы Valkey появятся
+  позже в namespace команд (PVC TopoLVM на `nuc1`/`nuc2`, `nuc3` отгорожена
+  taint `dedicated=blocked:NoSchedule`).
