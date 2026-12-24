@@ -1557,14 +1557,17 @@ upstream. Просканированы 40 образов (все работаю�
 
 | Нода | CRIT/HIGH | no-DSA (Debian не фиксит) | fix pending | доступно исправление |
 | --- | --- | --- | --- | --- |
-| `nuc1` | 219 (7 CRIT) | 171 | 47 | `sudo` CVE-2026-150135: `1.9.16p2-3+deb13u5` → `+deb13u8` |
-| `nuc2` | 216 | 169 | 47 | 0 (`sudo` уже `+deb13u8`) |
-| `nuc3` | 216 | 169 | 47 | 0 |
+| `nuc1` | 218 (7 CRIT) | 171 | 47 | 0 — обновлён 24.12.2026: `sudo` `1.9.16p2-3+deb13u9`, CVE-2026-150135 закрыт |
+| `nuc2` | 216 | 169 | 47 | `sudo` `+deb13u8` → `+deb13u9` (планово) |
+| `nuc3` | 216 | 169 | 47 | `sudo` `+deb13u8` → `+deb13u9` (планово) |
 
-- Действие по CVE на нодах: `apt-get update && apt-get upgrade` — `sudo` до
-  `1.9.16p2-3+deb13u9` (`trixie-security`; apt-листы на нодах от 19.12.2026,
-  поэтому нужен `apt-get update`); на `nuc1` закрывает HIGH CVE-2026-150135,
-  на `nuc2`/`nuc3` — плановая гигиена.
+- Действие по CVE на нодах: `nuc1` обновлён 24.12.2026 (`apt-get update &&
+  apt-get upgrade`: `sudo` `1.9.16p2-3+deb13u5` → `+deb13u9`, HIGH CVE-2026-150135
+  закрыт; изменился только `sudo` — `containerd.io` 2.4.2, kube* 1.36.8-1.1,
+  ядро 6.12.122-1 без изменений; trivy по новому `dpkg`: 218 CRIT/HIGH, 7 CRIT
+  (все no-DSA), 0 с доступным фиксом). На `nuc2`/`nuc3` — то же действие:
+  `apt-get update && apt-get upgrade` → `sudo` `+deb13u9` (`trixie-security`;
+  apt-листы от 19.12.2026, стоит `+deb13u8`).
 - Все 7 CRITICAL — no-DSA («Minor issue»): `liblmdb0`
   (CVE-2019-16224/16225/16227), `libxml2` CVE-2026-6653, `openssh-client`/
   `-server`/`-sftp-server` CVE-2026-60002. 47 «fix pending» — `grub2` (25),
@@ -1600,7 +1603,8 @@ upstream. Просканированы 40 образов (все работаю�
    kube-prometheus-stack 96.8.1 → **96.9.5** (Grafana 13.4.1, sidecar 2.18.1,
    certgen 1.11.3); Loki 7.7.0 → **7.8.0** + образ **3.6.24** +
    `sidecar.image.tag: 2.18.1`; kube-vip v1.3.2 → **v1.3.3**; Valkey 9.2.1 →
-   **9.2.2**; на нодах — `apt-get update && apt-get upgrade` (`sudo`).
+   **9.2.2**; на нодах — `apt-get update && apt-get upgrade` (`sudo`):
+   `nuc1` уже обновлён 24.12.2026 (`+deb13u9`), `nuc2`/`nuc3` — pending.
 2. **Отдельным change / ждать:** Kubernetes **1.36.9** (12.01.2027 — Go
    stdlib/grpc в control-plane, CoreDNS 1.14.3+/etcd 3.6.9+ в бандле);
    registry 2.8.3 → **3.1.5** (мажорный апгрейд).
