@@ -47,7 +47,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: dialog-service
-          image: 192.168.88.210:5000/raspisatr-dialog-service:dev
+          image: 192.168.88.210:5000/raspisatr/dialog-service:dev
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 65532
