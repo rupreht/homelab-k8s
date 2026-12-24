@@ -76,7 +76,7 @@ tempo 1.24.4).
 | kubelogin (клиент разработчика, на ноды не ставится) | **v1.36.5** | [`k8s/access/README.md`](../k8s/access/README.md) | [`int128/kubelogin`](https://github.com/int128/kubelogin/releases) |
 | helm | **v3.22.1** | [`images/onprem/build.sh`](../images/onprem/build.sh) (`HELM_TGZ`), [`images/cloud/build.sh`](../images/cloud/build.sh) | [`get.helm.sh`](https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz) |
 | Debian | **13.8** | [`usb-install-debian.md`](usb-install-debian.md), [`images/onprem/preseed.cfg`](../images/onprem/preseed.cfg), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/build.sh`](../images/cloud/build.sh) | [`debian.org`](https://www.debian.org/releases/trixie/) |
-| MikroTik RouterOS | **7.25.3** | [`mikrotik/README.md`](../mikrotik/README.md) | [`mikrotik.com/download`](https://mikrotik.com/download) (проверено на роутере 17.12.2026) |
+| MikroTik RouterOS | **7.25.3** | [`mikrotik/README.md`](../mikrotik/README.md) | [`mikrotik.com/download`](https://mikrotik.com/download) (проверено на роутере 24.12.2026: `7.25.3` — up to date) |
 | Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | **4.176.0** | [`k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | [`wrangler`](https://www.npmjs.com/package/wrangler), [`Cloudflare Workers`](https://developers.cloudflare.com/workers/) |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) | [`@fission-ai/openspec`](https://www.npmjs.com/package/@fission-ai/openspec) |
 | Valkey-оператор (самообслуживание Valkey) | **0.6.0** | [`k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_VALKEY_OPERATOR`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`hyperspike/valkey-operator`](https://github.com/hyperspike/valkey-operator/releases/tag/v0.6.0) |
@@ -1498,6 +1498,9 @@ kubectl get pods -A -o json | jq -r '.items[] | .spec.containers[].image' | sort
 # теги и дайджесты совпадают с images/common/images.list
 ssh 192.168.88.11 'dpkg-query -W kubeadm kubelet kubectl cri-tools kubernetes-cni containerd.io base-files'
 # 1.36.8-1.1 / 1.36.8-1.1 / 1.36.8-1.1 / 1.36.0-1.1 / 1.9.1-1.1 / 2.4.2-4~debian.13~trixie / 13.8+deb13u8 (все три ноды)
+ssh 192.168.88.1 '/system/resource/print'          # version: 7.25.3, build-time 2026-12-07, hAP ac
+ssh 192.168.88.1 '/system/package/update/check-for-updates; :delay 10s; /system/package/update/print'
+# installed-version: 7.25.3, latest-version: 7.25.3, status: System is already up to date (channel stable)
 curl -s https://dl.k8s.io/release/stable.txt        # v1.38.0
 curl -s https://dl.k8s.io/release/stable-1.36.txt   # v1.36.8
 helm repo update && helm search repo <chart> --versions | head -3
@@ -1524,7 +1527,7 @@ curl -s https://api.github.com/repos/<org>/<repo>/releases?per_page=5
 | containerd | 2.4.2-4~debian.13~trixie | 2.4.4 (22.12.2026); также 2.3.9 / 2.0.15 | кандидат, отдельным окном |
 | helm | v3.22.1 | v3.22.2 (06.12.2026), v4.3.3 | v4 (мажор) не берём; v3.22.2 — при следующей пересборке |
 | kubelogin | v1.36.5 | v1.36.5 — последняя | — |
-| MikroTik RouterOS | 7.25.3 | по сети не проверялось (роутер недоступен без пароля) | пин не менялся (последняя проверка 17.12.2026) |
+| MikroTik RouterOS | 7.25.3 | на роутере: installed 7.25.3, latest 7.25.3, `System is already up to date` (channel stable) | пин актуален, апгрейд не нужен (`/system/resource/print` → 7.25.3, build 2026-12-07, hAP ac, uptime 1w5h) |
 | tg-relay | wrangler@4.176.0, compatibility_date 2026-12-18 | wrangler@4.177.0 | не деплоим; обновляется при следующем изменении Worker |
 | OpenSpec CLI | 2.4.1 | 2.4.2 | dev-инструмент, не на нодах; вне пинов кластера |
 
