@@ -12,6 +12,15 @@
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 36000,
   "ssoSessionMaxLifespan": 43200,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxTemporaryLockouts": 0,
+  "failureFactor": 30,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "quickLoginCheckMilliSeconds": 1000,
+  "minimumQuickLoginWaitSeconds": 60,
+  "maxDeltaTimeSeconds": 43200,
   "eventsEnabled": true,
   "eventsExpiration": 604800,
   "enabledEventTypes": [
@@ -245,7 +254,7 @@
     {
       "clientId": "grafana",
       "name": "Grafana",
-      "baseUrl": "https://grafana.homelab.lan/",
+      "baseUrl": "https://grafana.homelab.rupreht.ru/",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
@@ -255,13 +264,15 @@
       "serviceAccountsEnabled": false,
       "fullScopeAllowed": true,
       "redirectUris": [
+        "https://grafana.homelab.rupreht.ru/login/generic_oauth",
         "https://grafana.homelab.lan/login/generic_oauth"
       ],
       "webOrigins": [
+        "https://grafana.homelab.rupreht.ru",
         "https://grafana.homelab.lan"
       ],
       "attributes": {
-        "post.logout.redirect.uris": "https://grafana.homelab.lan/*"
+        "post.logout.redirect.uris": "https://grafana.homelab.rupreht.ru/*##https://grafana.homelab.lan/*"
       },
       "defaultClientScopes": [
         "profile",

@@ -40,9 +40,16 @@
   create-скрипты `public-ingress.rsc` и `kube-api-public-ingress.rsc` удалены из
   репозитория (история git).
 - `dns-static-raspisatr.rsc` — LAN A-запись `raspisatr.homelab.rupreht.ru` →
-  `192.168.88.214` (Gateway `raspisatr-gateway`; не меняется при публичном входе).
-- `public-ingress-raspisatr.rsc` — **публичный WAN-вход raspisatr** (change
-  `raspisatr-public-ingress`, 24.12.2026): 2 dst-nat (`<WAN-IP>:80` и
+  `192.168.88.214` (Gateway `public-gateway`, ex-`raspisatr-gateway`; не меняется при публичном входе).
+- `dns-static-sso.rsc`, `dns-static-grafana-public.rsc` — LAN A-записи
+  `sso.homelab.rupreht.ru` и `grafana.homelab.rupreht.ru` → `192.168.88.214`
+  (change `open-external-grafana-sso`: публичные имена на `public-gateway`, в
+  LAN резолвятся в `.214`, чтобы не уходить на WAN-IP без hairpin; скрипты
+  create-if-missing + исправляют устаревший адрес записи).
+- `public-ingress-raspisatr.rsc` — **публичный WAN-вход** (change
+  `raspisatr-public-ingress`, 24.12.2026; с change `open-external-grafana-sso`
+  через него же публикуются `sso.homelab.rupreht.ru` и
+  `grafana.homelab.rupreht.ru`): 2 dst-nat (`<WAN-IP>:80` и
   `<WAN-IP>:443` → `192.168.88.214`) + 2 точечных forward accept для `.214`;
   `wanIp` — placeholder в SETTINGS; остальной WAN (6443, `.211`/`.212`/`.213`)
   остаётся закрытым.
@@ -191,7 +198,7 @@ raspisatr на `.214` :80/:443, см. следующий раздел).
 
 Открыт 24.12.2026 (change `raspisatr-public-ingress`): из интернета доступен
 только `raspisatr.homelab.rupreht.ru` (и wildcard-зона `*.homelab.rupreht.ru`)
-через Cilium Gateway `raspisatr-gateway` (LB-IP `192.168.88.214`). Почему :80 и
+через Cilium Gateway `public-gateway` (LB-IP `192.168.88.214`). Почему :80 и
 :443: DNS в Cloudflare — **DNS only** (`proxied=false`), редирект HTTP → HTTPS
 (301) делает Envoy на Gateway, поэтому WAN-порт 80 тоже DNAT'ится.
 

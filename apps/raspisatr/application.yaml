@@ -10,8 +10,10 @@
 #     nginx-unprivileged), ops; выключенные (replicas 0): bot-telegram,
 #     bot-max, mail-relay, billing-driver-yookassa;
 #   * Job'ы миграций raspisatr-migrate / -crm (ArgoCD PreSync);
-#   * Gateway raspisatr-gateway (LB-IP 192.168.88.214, raspisatr.homelab.rupreht.ru),
-#     HTTPRoute'ы (webui /app,/static,/calendar; api /arrival,/cancel,/media);
+#   * HTTPRoute'ы raspisatr (k8s/raspisatr/http-routes.yaml) на публичном
+#     Gateway public-gateway (gateway-system, LB-IP 192.168.88.214,
+#     Application gateway-api): webui /app,/static,/calendar; api
+#     /arrival,/cancel,/media; сам Gateway и TLS — вне этого Application;
 #   * мониторинг: ServiceMonitor + VMServiceScrape (release: monitoring),
 #     VMRule-алерты, дашборд Grafana (grafana_dashboard=1).
 #

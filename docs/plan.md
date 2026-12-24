@@ -92,14 +92,16 @@
 > > 5 мин, восстановление). Change `alerting-fault-tolerance`, runbook —
 > [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md).
 >
-> **Доступ разработчиков (15.12.2026):** кластер аутентифицирует разработчиков
-> по OIDC-токену IdP лаборатории (`https://sso.homelab.lan`, realm `homelab`,
-> клиент `kubernetes` — public + PKCE); RBAC — только по группам IdP
+> **Доступ разработчиков (15.12.2026; issuer обновлён 24.12.2026):** кластер
+> аутентифицирует разработчиков по OIDC-токену IdP лаборатории
+> (`https://sso.homelab.rupreht.ru`, realm `homelab`, клиент `kubernetes` —
+> public + PKCE; change `open-external-grafana-sso`, LAN-алиас
+> `sso.homelab.lan`); RBAC — только по группам IdP
 > (`k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>`);
 > тенант заводится `k8s/access/tenant.sh <логин>`; аудит API-сервера — `Metadata`
 > в `/var/log/kubernetes/audit/audit.log` на каждой ноде; сертификатная админская
 > учётка остаётся как break-glass. Консоль администратора IdP и Admin REST API
-> `https://sso.homelab.lan/admin/` доступны только из приватных сетей
+> `https://sso.homelab.rupreht.ru/admin/` (и `sso.homelab.lan`) доступны только из приватных сетей
 > (RFC1918/loopback + IPv6 ULA/link-local/loopback); публичным источникам — `403`
 > (`CiliumClusterwideNetworkPolicy`), change `idp-admin-console-private-ips`.
 > Runbook — [`../k8s/access/README.md`](../k8s/access/README.md),
@@ -195,11 +197,13 @@
 > (Helm + kubectl), change `valkey-cache-operator`, runbook —
 > [`../k8s/valkey/README.md`](../k8s/valkey/README.md).
 
-> **Вход Grafana через Keycloak (24.12.2026):** Grafana (`https://grafana.homelab.lan`)
-> аутентифицирует пользователей через Keycloak OIDC (realm `homelab`, клиент
+> **Вход Grafana через Keycloak (24.12.2026; публичный вход — change
+> `open-external-grafana-sso`):** Grafana (`https://grafana.homelab.rupreht.ru`,
+> LAN-алиас `grafana.homelab.lan`) аутентифицирует пользователей через Keycloak
+> OIDC (issuer `https://sso.homelab.rupreht.ru/realms/homelab`, клиент
 > `grafana`, confidential; секрет клиента — Secret `monitoring/grafana-oauth`,
-> CA `homelab-ca` — ConfigMap `monitoring/grafana-oauth-ca` и `tls_client_ca`,
-> `server.root_url: https://grafana.homelab.lan/`); роли — по группам Keycloak:
+> CA `ISRG Root X1` — ConfigMap `monitoring/grafana-oauth-ca` и `tls_client_ca`,
+> `server.root_url: https://grafana.homelab.rupreht.ru/`); роли — по группам Keycloak:
 > `k8s-admins` → Admin, `grafana-users` → Viewer, без групп — отказ
 > (`role_attribute_strict: true`); учётная запись Grafana создаётся при первом
 > входе (`allow_sign_up: true`), у пользователей Keycloak — `email` и
@@ -223,7 +227,7 @@
 | IdP Keycloak (OIDC) | `keycloak` (Deployment, `codecentric/keycloakx` 7.4.0 / Keycloak 26.8.1) в `keycloak`, Service `keycloak-http` — LB-IP `192.168.88.211` (`sso.homelab.lan`, `bgp: advertise`), TLS от `homelab-ca`; realm `homelab` из [`../k8s/keycloak/realm-homelab.json`](../k8s/keycloak/realm-homelab.json); ресурсы `requests 250m/512Mi`, `limits cpu "4"`/`memory 2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с), `readinessProbe.timeoutSeconds: 5`, `nodeAffinity` `nuc1`/`nuc2` (под работает на `nuc1` или `nuc2`, не на `nuc3`) — change `nuc3-node-memory-resilience`; `/admin` только из приватных сетей (`CiliumClusterwideNetworkPolicy keycloak-admin-private-only`, публичным — `403`, change `idp-admin-console-private-ips`) — [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md) |
 | БД IdP (CNPG) | оператор `cnpg/cloudnative-pg` 0.30.0 (app 1.31.0) в `cnpg-system`; `Cluster keycloak-db` — 2 инстанса PostgreSQL 18.7-system-trixie на `nuc1`/`nuc2` (PVC 1Gi `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2`, синхронная репликация `number: 1`, автоматический primary) — change `nuc3-node-memory-resilience` — [`../k8s/databases/README.md`](../k8s/databases/README.md) |
 | Публичный вход (public-gateway) | **Удалён 23.12.2026** (change `retire-public-gateway`): WAN-правила 443 удалены ранее (`close-public-ingress`), затем удалены HTTPRoute `keycloak-public`, ReferenceGrant `keycloak-http-public-gateway`, Gateway `public-gateway` + Service `.220`, Certificate/Secret `sso-homelab-rupreht-ru`, ClusterIssuer'ы `letsencrypt-prod`/`letsencrypt-staging`, namespace `public-gateway`, Argo CD Application `public-gateway`, каталоги `k8s/public-gateway` и `apps/public-gateway`, A-запись `sso.homelab.rupreht.ru` в Cloudflare (LB-IP `.220` освобождён; `ReferenceGrant keycloak-tls` не тронут); cert-manager v1.21.3 (ns `cert-manager`, 3 пода Running, Secret `cloudflare-api-token` и ACME-ключи) оставлен установленным; **публичный WAN-вход raspisatr** открыт 24.12.2026 (change `raspisatr-public-ingress`): MikroTik dst-nat/forward WAN :80/:443 → `192.168.88.214` (`mikrotik/public-ingress-raspisatr.rsc`), Cloudflare wildcard A `*.homelab.rupreht.ru` → WAN-IP (DNS only), wildcard-сертификат Let's Encrypt (`*.homelab.rupreht.ru`), wildcard-listener'ы Gateway с 301 HTTP → HTTPS; Keycloak и остальной кластер из WAN недоступны |
-| Dev-стенд raspisatr | `dev-raspisatr`: CNPG `raspisatr-db` (2 инстанса), Valkey, api/webui/dialog-service/ops, Gateway `raspisatr-gateway` в `gateway-system` (LB-IP `192.168.88.214`, `raspisatr.homelab.rupreht.ru`, HTTP :80 → HTTPS 301), TLS — Let's Encrypt (cert-manager DNS-01 Cloudflare: `ClusterIssuer letsencrypt-prod` + `Certificate raspisatr-tls` в `gateway-system`, автопродление; fallback — `homelab-ca`), Argo CD Application `raspisatr` — change `raspisatr-letsencrypt-tls`; **публичный WAN-вход** с 24.12.2026 (change `raspisatr-public-ingress`): MikroTik WAN :80/:443 → `.214` (`mikrotik/public-ingress-raspisatr.rsc`), Cloudflare DNS only — A `raspisatr.homelab.rupreht.ru` и wildcard A `*.homelab.rupreht.ru` → WAN-IP, wildcard-сертификат Let's Encrypt (`Certificate raspisatr-tls`, SAN `*.homelab.rupreht.ru`), listener'ы `http|https-homelab-rupreht` (`*.homelab.rupreht.ru`) с 301 HTTP → HTTPS; наружу только пути webui/api, прочие хосты — 404; будущие `raspisatr-tg`/`raspisatr-max` покрыты wildcard'ом (нужен только HTTPRoute) — [`../k8s/raspisatr/README.md`](../k8s/raspisatr/README.md) |
+| Dev-стенд raspisatr | `dev-raspisatr`: CNPG `raspisatr-db` (2 инстанса), Valkey, api/webui/dialog-service/ops, HTTPRoute'ы `raspisatr-webui`/`raspisatr-api` на публичном Gateway `public-gateway` (ns `gateway-system`, LB-IP `192.168.88.214`, `raspisatr.homelab.rupreht.ru`, HTTP :80 → HTTPS 301, Application `gateway-api`), TLS — Let's Encrypt (cert-manager DNS-01 Cloudflare: `ClusterIssuer letsencrypt-prod` + `Certificate raspisatr-tls` в `gateway-system`, автопродление; fallback — `homelab-ca`), Argo CD Application `raspisatr` — change `raspisatr-letsencrypt-tls`; **публичный WAN-вход** с 24.12.2026 (change `raspisatr-public-ingress`): MikroTik WAN :80/:443 → `.214` (`mikrotik/public-ingress-raspisatr.rsc`), Cloudflare DNS only — A `raspisatr.homelab.rupreht.ru` и wildcard A `*.homelab.rupreht.ru` → WAN-IP, wildcard-сертификат Let's Encrypt (`Certificate raspisatr-tls`, SAN `*.homelab.rupreht.ru`), listener'ы `http|https-homelab-rupreht` (`*.homelab.rupreht.ru`) с 301 HTTP → HTTPS; с 24.12.2026 там же публично sso и grafana (change `open-external-grafana-sso`); наружу только пути webui/api (raspisatr) и `/realms/...`+Grafana, прочие хосты — 404; будущие `raspisatr-tg`/`raspisatr-max` покрыты wildcard'ом (нужен только HTTPRoute) — [`../k8s/raspisatr/README.md`](../k8s/raspisatr/README.md), [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md) |
 | Публичный Kubernetes API (`192.168.88.2:6443`) | **WAN-доступ закрыт 23.12.2026**: правила MikroTik `kube api 6443 -> vip .2` и `kube api forward 6443` удалены (`mikrotik/close-public-ingress.rsc`, create-скрипт удалён из git; в плане снятие значилось 21.12.2026); из `apiServer.certSANs` в `kubeadm-config` и из `apiserver.crt` на всех трёх нодах удалён публичный DNS SAN, добавлен `IP:127.0.0.1`; `kubelet.conf`/`scheduler.conf`/`controller-manager.conf` переведены на `https://127.0.0.1:6443` (резервные копии — `/var/backups/cp-loopback-*`); публичное имя API выведено из использования (DNS-запись Cloudflare удалена 25.12.2026) |
 | Доступ разработчиков (OIDC + аудит) | structured authentication API-сервера (`/etc/kubernetes/oidc/authentication-config.yaml`) и аудит `Metadata` (`/var/log/kubernetes/audit/audit.log`, ротация 100 MiB×10×30d) на всех трёх control-plane нодах; `kubeadm-config` обновлён (`apiServer.extraArgs/extraVolumes`); RBAC — `k8s-admins` → `cluster-admin`, `k8s-dev-<логин>` → `edit` в `dev-<логин>` (`k8s/access/tenant.sh`); шаблон kubeconfig с `kubelogin` — [`../k8s/access/README.md`](../k8s/access/README.md); SSO Grafana (клиент `grafana`, группа `grafana-users` → Viewer, `k8s-admins` → Admin, change `grafana-sso-keycloak`) |
 | Наблюдаемость (Observability) | `monitoring`: **VictoriaMetrics** (оператор 0.76.0 / чарт `victoria-metrics-operator` 0.69.0, VictoriaMetrics v1.158.0): `VMCluster` `metrics` — 2× vmstorage по 10Gi на `nuc1`/`nuc2` (`nodeAffinity` `nuc1`/`nuc2`, `replicationFactor: 2`, retention 15d; change `nuc3-node-memory-resilience`), 2× vminsert (`rollingUpdate.maxUnavailable: 1`)/vmselect на `nuc1`/`nuc2`; `VMAgent` `scraper` ×2 (scrape 30s, `release: monitoring`), `VMAlert` `ruler` ×2 (правила `PrometheusRule` → `VMRule`, notifier → Alertmanager); `kube-prometheus-stack` 96.8.1 / app v0.96.0 без Prometheus (`prometheus.enabled: false`: Grafana 13.4.0 — 1Gi `nuc2`, Alertmanager v0.35.1 — **2 реплики** PVC 1Gi `nuc1`/`nuc2`, node-exporter ×3, kube-state-metrics v2.21.0, prometheus-operator v0.96.0, CRD `ServiceMonitor`/`PrometheusRule`); Loki 7.7.0 / 3.6.20 (single-binary, 10Gi `nuc2`, retention 168h); Tempo 3.2.2 / 3.1.2 (monolithic, 10Gi `nuc2` — перенесён с `nuc3` change `nuc3-node-memory-resilience`, retention 168h); OpenTelemetry Operator 0.132.0 / 0.165.0 + Collector contrib (`otel-agent` DaemonSet ×3, `otel-gateway` OTLP 4317/4318 → `remote_write` в `vminsert-metrics`); Grafana — `https://grafana.homelab.lan` (вход через Keycloak OIDC: `k8s-admins` → Admin, `grafana-users` → Viewer, локальный `admin` — break-glass; change `grafana-sso-keycloak`) и Alertmanager UI/API — `https://alertmanager.homelab.lan` на одном LB-IP `.212` (единый Cilium Gateway `monitoring-gateway`, SNI/Host, TLS `homelab-ca`, только LAN), datasource Prometheus → `vmselect-metrics:8481/select/0/prometheus`; metrics-server подключён ServiceMonitor'ом; доставка алертов в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`, receiver `alerts`, шаблон `telegram.bounded.message`), `Watchdog` → `/heartbeat` релея (dead-man switch на Durable Object: тревога при молчании > 5 мин, восстановление); мониторинг kube-proxy отключён (`kubeProxy.enabled: false`); метрики control-plane (`kube-scheduler`/`kube-controller-manager`/`etcd`) слушают `0.0.0.0` (`10257`/`10259`/`2381`) — скрейп без ошибок, алертов `kube-system` нет (20.12.2026); дублирующий `lens-metrics` удалён; старый PVC Prometheus 15Gi удалён при отключении Prometheus (ownerRef); **Hubble** (Cilium 1.20.5): `hubble-relay` ×2 (`nuc1`/`nuc2`, PDB), `hubble-ui` ×1, метрики `hubble_*` (ServiceMonitor'ы `release=monitoring`), правила `hubble.rules` (5 `warning`), 4 дашборда Hubble, UI — LAN `https://hubble.homelab.lan` на `.212`; правила памяти нод `node-memory.rules` (`node-memory-alerts.yaml`: `NodeMemoryAvailableLow`, `NodePodFailed`, `MonitoringDaemonSetDegraded`; `KubeNodePressure` 2m/warning и `KubeNodeEviction` 1m/warning через `customRules`) и `priorityClassName: high-priority` у `node-exporter`/`otel-agent` — change `nuc3-memory-rebalance-and-alerts` — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md), [`../k8s/cilium/README.md`](../k8s/cilium/README.md) |
@@ -267,11 +271,11 @@
 | Service CIDR | `10.96.0.0/12` |
 | LB-пул Cilium | `192.168.88.200–240` |
 | IdP Keycloak (`sso.homelab.lan`) | `192.168.88.211` (Service LB `keycloak-http`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`; DNS A-запись на MikroTik — `mikrotik/dns-static.rsc`) |
-| Public Gateway (`sso.homelab.rupreht.ru`, удалён 23.12.2026) | `192.168.88.220` освобождён (Gateway `public-gateway`, HTTPRoute `keycloak-public`, Certificate и DNS-запись удалены, change `retire-public-gateway`); адрес возвращён в LB-пул `.200–240` |
+| Public Gateway (`.220`, удалён 23.12.2026) | `192.168.88.220` освобождён (Gateway `public-gateway`, HTTPRoute `keycloak-public`, Certificate и DNS-запись удалены, change `retire-public-gateway`); адрес возвращён в LB-пул `.200–240`; новый публичный Gateway — `public-gateway` на `.214` (`gateway-api`) |
 | Grafana, Alertmanager и Hubble UI (`grafana.homelab.lan`, `alertmanager.homelab.lan`, `hubble.homelab.lan`) | `192.168.88.212` (единый Cilium Gateway `monitoring-gateway`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`, маршрутизация по hostname/SNI, отдельные TLS-сертификаты `grafana-tls`/`alertmanager-tls`/`hubble-tls` от `homelab-ca`; DNS A-записи на MikroTik — `mikrotik/dns-static-grafana.rsc`, `mikrotik/dns-static-alertmanager.rsc`, `mikrotik/dns-static-hubble.rsc`; только LAN, в WAN не публикуется) |
 | Argo CD (`argocd.homelab.lan`) | `192.168.88.213` (Cilium Gateway `argocd-gateway`, аннотация `lbipam.cilium.io/ips`, `bgp: advertise`, TLS `argocd-tls` от `homelab-ca`; DNS A-запись на MikroTik — `mikrotik/dns-static-argocd.rsc`; только LAN, в WAN не публикуется) |
 | Публичный Kubernetes API (`192.168.88.2:6443`) | WAN-доступ закрыт 23.12.2026: правила dst-nat/forward WAN:6443 → VIP `192.168.88.2:6443` удалены (`mikrotik/close-public-ingress.rsc`); публичное имя API выведено из использования; новых LB-IP нет |
-| raspisatr (`raspisatr.homelab.rupreht.ru`) | `192.168.88.214` (Cilium Gateway `raspisatr-gateway` в `gateway-system`, `lbipam.cilium.io/ips`, `bgp: advertise`; TLS Let's Encrypt через cert-manager DNS-01 Cloudflare — `ClusterIssuer letsencrypt-prod` + `Certificate raspisatr-tls`, автопродление; DNS A-запись на MikroTik — `mikrotik/dns-static-raspisatr.rsc`; **публичный WAN-вход** с 24.12.2026: MikroTik :80/:443 → `.214` (`mikrotik/public-ingress-raspisatr.rsc`), Cloudflare DNS only (A `raspisatr` и wildcard `*.homelab.rupreht.ru` → WAN-IP), wildcard-сертификат Let's Encrypt (`*.homelab.rupreht.ru`)) |
+| Публичные хосты `*.homelab.rupreht.ru` (raspisatr, sso, grafana) | `192.168.88.214` — Cilium Gateway `public-gateway` (ns `gateway-system`, бывший `raspisatr-gateway`, Application `gateway-api`: `k8s/gateway-api/public-gateway.yaml`, `lbipam.cilium.io/ips`, `bgp: advertise`; TLS Let's Encrypt через cert-manager DNS-01 Cloudflare — `ClusterIssuer letsencrypt-prod` + `Certificate raspisatr-tls` в `k8s/gateway-api/tls/letsencrypt.yaml`, автопродление; **публичный WAN-вход** с 24.12.2026: MikroTik :80/:443 → `.214` (`mikrotik/public-ingress-raspisatr.rsc`), Cloudflare DNS only (A `raspisatr` и wildcard `*.homelab.rupreht.ru` → WAN-IP), wildcard-сертификат Let's Encrypt (`*.homelab.rupreht.ru`); LAN DNS MikroTik: `dns-static-raspisatr.rsc`, `dns-static-sso.rsc`, `dns-static-grafana-public.rsc` → `.214`; публикуются raspisatr, sso (IdP, `/admin` закрыт снаружи) и grafana (`/admin*` закрыт снаружи), change `open-external-grafana-sso`) |
 | Динамический DHCP | `192.168.88.100–199` |
 
 ## Публичный вход (public-gateway) — удалён 23.12.2026
@@ -294,21 +298,31 @@ namespace `public-gateway` и Argo CD Application `public-gateway`; LB-IP `.220`
 - LAN-доступы `sso.homelab.lan`, `argocd.homelab.lan` (`.213`), мониторинг
   (`.212`) и VIP API `192.168.88.2:6443` не менялись.
 
-## Публичный WAN-вход raspisatr (24.12.2026)
+## Публичный WAN-вход (24.12.2026)
 
-С 24.12.2026 из интернета доступен только raspisatr и wildcard-зона
-`*.homelab.rupreht.ru` (change `raspisatr-public-ingress`):
+С 24.12.2026 из интернета доступны raspisatr, IdP `sso.homelab.rupreht.ru` и
+Grafana `grafana.homelab.rupreht.ru` на wildcard-зоне `*.homelab.rupreht.ru`
+(changes `raspisatr-public-ingress`, `open-external-grafana-sso`):
 
 ```
-внешний клиент ──▶ https://raspisatr.homelab.rupreht.ru (92.54.127.201)
+внешний клиент ──▶ https://{raspisatr,sso,grafana}.homelab.rupreht.ru (92.54.127.201)
                      │ MikroTik WAN:80/443 — dst-nat + forward accept → 192.168.88.214
                      ▼
-Cilium Gateway raspisatr-gateway (listener'ы *.homelab.rupreht.ru)
-  :80  → HTTPRoute raspisatr-http-redirect → 301 https://…:443/…
-  :443 → TLS Let's Encrypt (*.homelab.rupreht.ru) → /app*, /static*, /calendar/*,
-         /arrival/*, /cancel/*, /media/* (только raspisatr.homelab.rupreht.ru)
+Cilium Gateway public-gateway (ns gateway-system, Gateway API app, listener'ы *.homelab.rupreht.ru)
+  :80  → HTTPRoute public-http-redirect → 301 https://…:443/…
+  :443 → TLS Let's Encrypt (*.homelab.rupreht.ru) →
+         raspisatr.homelab.rupreht.ru: /app*, /static*, /calendar/*, /arrival/*, /cancel/*, /media/*
+         sso.homelab.rupreht.ru:       / (OIDC /realms/..., /admin снаружи → 403)
+         grafana.homelab.rupreht.ru:   / (Grafana UI, /admin* снаружи → 403)
   прочие хосты зоны и /internal/*, /healthz, /metrics → 404
 ```
+
+- Gateway `public-gateway` принадлежит Application `gateway-api`
+  (`k8s/gateway-api/public-gateway.yaml`, `k8s/gateway-api/tls/letsencrypt.yaml`);
+  HTTPRoute'ы — в namespace приложений (`dev-raspisatr`, `keycloak`, `monitoring`).
+- LAN DNS MikroTik: публичные имена → `.214` (`dns-static-raspisatr.rsc`,
+  `dns-static-sso.rsc`, `dns-static-grafana-public.rsc`), чтобы ноды/поды/клиенты
+  не уходили на WAN-IP (hairpin не работает).
 
 - MikroTik: `mikrotik/public-ingress-raspisatr.rsc` (2 dst-nat + 2 forward accept
   только для `.214` :80/:443; 6443 и прочие LB-IP закрыты); `wanIp` — placeholder.
@@ -498,7 +512,7 @@ homelab/
 ├── k8s/
 │   ├── cilium/            # helm values + CRD (IPPool, BGP*, Advertisement, Gateway API, CiliumGatewayClassConfig)
 │   ├── kube-vip/          # static pod + RBAC
-│   ├── gateway-api/       # Cilium Gateway API: пример Gateway/HTTPRoute + README
+│   ├── gateway-api/       # Cilium Gateway API: public-gateway (.214) + TLS Let's Encrypt, пример Gateway/HTTPRoute + README
 │   ├── priority-classes/  # PriorityClass (high/medium/low) + защита high-priority
 │   ├── metrics-server/    # metrics-server (Helm): метрики для kubectl top/HPA
 │   ├── registry/          # приватный registry в кластере (Service LB .210:5000)

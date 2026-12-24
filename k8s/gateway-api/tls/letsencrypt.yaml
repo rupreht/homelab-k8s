@@ -1,14 +1,17 @@
-# TLS Let's Encrypt для raspisatr + wildcard зоны *.homelab.rupreht.ru
-# (change raspisatr-public-ingress; ранее — raspisatr-letsencrypt-tls).
+# TLS Let's Encrypt публичного Gateway (wildcard зоны *.homelab.rupreht.ru):
+# raspisatr, IdP sso и Grafana (changes raspisatr-public-ingress и
+# open-external-grafana-sso; перенесено из k8s/raspisatr/tls/ в
+# k8s/gateway-api/tls/ вместе с Gateway public-gateway).
 #
 # Выпуск через cert-manager по DNS-01 (Cloudflare, зона rupreht.ru): входящий
 # HTTP/HTTPS-порт для ACME не нужен — валидация подтверждается временными
 # TXT-записями _acme-challenge.homelab.rupreht.ru и
 # _acme-challenge.raspisatr.homelab.rupreht.ru в Cloudflare.
 # Certificate содержит SAN *.homelab.rupreht.ru (wildcard покрывает
-# raspisatr.homelab.rupreht.ru и будущие одноуровневые хосты
-# raspisatr-tg/raspisatr-max) и обслуживается wildcard-listener'ами Gateway
-# raspisatr-gateway (gateway.yaml). Точный SAN raspisatr.homelab.rupreht.ru в
+# raspisatr.homelab.rupreht.ru, sso.homelab.rupreht.ru,
+# grafana.homelab.rupreht.ru и будущие одноуровневые хосты зоны) и
+# обслуживается wildcard-listener'ами Gateway public-gateway
+# (k8s/gateway-api/public-gateway.yaml). Точный SAN raspisatr.homelab.rupreht.ru в
 # dnsNames НЕ добавляется: Let's Encrypt отклоняет заказ с одновременно exact-
 # и wildcard-именем (400 malformed: «Domain name ... is redundant with a
 # wildcard domain in the same request»).
@@ -18,10 +21,12 @@
 #   * letsencrypt-prod-account-key — ACME-ключ аккаунта Let's Encrypt (prod),
 #     переиспользуется существующий.
 #
-# Certificate создаёт/продлевает Secret gateway-system/raspisatr-tls, на который
-# ссылается listener https-homelab-rupreht Gateway raspisatr-gateway
-# (gateway.yaml); Gateway перечитывает Secret без рестарта. Ручной сертификат
-# homelab-ca (k8s/raspisatr/tls/issue-cert.sh) — аварийный fallback.
+# Certificate создаёт/продлевает Secret gateway-system/raspisatr-tls (имя
+# историческое; покрывает всю зону и используется всеми публичными хостами), на
+# который ссылается listener https-homelab-rupreht Gateway public-gateway
+# (k8s/gateway-api/public-gateway.yaml); Gateway перечитывает Secret без
+# рестарта. Ручной сертификат homelab-ca (k8s/raspisatr/tls/issue-cert.sh) —
+# аварийный fallback.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:

@@ -1757,6 +1757,71 @@ Runbook — [`../k8s/raspisatr/README.md`](../k8s/raspisatr/README.md),
 - Runbook: `k8s/monitoring/README.md`, `k8s/keycloak/README.md`,
   `docs/plan.md`; change `openspec/changes/grafana-sso-keycloak/`.
 
+### 2026-12-24 — Публичный доступ к Grafana и IdP, Gateway переименован в public-gateway (`open-external-grafana-sso`)
+
+Новых пинов нет: переиспользованы Gateway API v1.6.3 / Cilium 1.20.5,
+cert-manager v1.21.3 (`ClusterIssuer letsencrypt-prod`), Keycloak 26.8.1,
+kube-prometheus-stack 96.8.1 (Grafana 13.4.0), argo-cd 10.20.12; в git добавлен
+публичный корневой сертификат ISRG Root X1 (`k8s/keycloak/tls/letsencrypt-root-x1.crt`,
+источник — `/etc/ssl/certs/ISRG_Root_X1.pem` ноды, SHA-256
+`96:BC:EC:06:...:08:C6`). Новых образов/чартов/загрузок в кластер нет.
+
+Проверено 24.12.2026 на живом кластере:
+
+- MikroTik static DNS (`dns-static-sso.rsc`, `dns-static-grafana-public.rsc`):
+  `sso.homelab.rupreht.ru` и `grafana.homelab.rupreht.ru` → `192.168.88.214`
+  (существовавшая запись `sso.homelab.rupreht.ru` → `.220` исправлена на
+  `.214`); повторный импорт — `already present`; `getent hosts` на ноде →
+  `192.168.88.214`; WAN-правила MikroTik не менялись (2 dst-nat + 2 forward
+  accept только для `.214:80/:443`).
+- Gateway: `raspisatr-gateway` удалён, `public-gateway` (`k8s/gateway-api/public-gateway.yaml`,
+  Application `gateway-api`) создан → `192.168.88.214 True`; `cilium-gateway-public-gateway`
+  получил EXTERNAL-IP `.214`; HTTPRoute `public-http-redirect` (ns
+  `gateway-system`), `raspisatr-webui`, `raspisatr-api`, `keycloak-public`,
+  `grafana-external` — все `Accepted=True ResolvedRefs=True`; старый
+  `raspisatr-http-redirect` удалён; TLS `raspisatr-tls` — `Ready=True`,
+  перевыпуска не было (`issuer=Let's Encrypt`, SAN `DNS:*.homelab.rupreht.ru`).
+- Keycloak: `--hostname=https://sso.homelab.rupreht.ru` (под перезапущен,
+  `rollout status` успешен); discovery на `sso.homelab.rupreht.ru` и на
+  LAN-алиасе `sso.homelab.lan` → `200`, `issuer=https://sso.homelab.rupreht.ru/realms/homelab`;
+  `sso.homelab.lan/admin/` → `302`, `/admin/realms/homelab/events` → `401`.
+- Realm `homelab`: `bruteForceProtected=true` (живой + `realm-homelab.json`),
+  клиент `grafana`: `redirectUris` += `https://grafana.homelab.rupreht.ru/login/generic_oauth`,
+  `post.logout.redirect.uris` = `https://grafana.homelab.rupreht.ru/*##https://grafana.homelab.lan/*`,
+  `baseUrl` публичный; живая политика паролей сильнее гита (`length(16) and ...`)
+  — не понижалась.
+- API-сервер: `authentication-config.yaml` разложен на 3 ноды (бэкап
+  `/etc/kubernetes/authentication-config.yaml.bak-open-external-20261224`),
+  apiserver'ы перезапущены по одной ноде (`nuc2` → `nuc3` → `nuc1`), `readyz`
+  `ok`, 3 ноды `Ready`; токен `oeg-test` (issuer публичный, `aud=kubernetes`,
+  группы `k8s-admins`) принят: `kubectl auth whoami` → `username: oidc:oeg-test`,
+  `auth can-i create namespaces` → `yes`. Временный пользователь `oeg-test` и
+  временный админ `master` удалены.
+- Argo CD: `helm upgrade` (ревизия 5, чарт 10.20.12, values: issuer публичный,
+  `rootCA` ISRG Root X1) + rollout restart `argocd-server`; `/auth/login` → `303`
+  на `https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/auth?...client_id=argocd`.
+- Grafana: ConfigMap `grafana-oauth-ca` (ключ `letsencrypt-root-x1.crt` +
+  `homelab-ca.crt`), `helm upgrade` (чарт 96.8.1; `root_url
+  https://grafana.homelab.rupreht.ru/`, OIDC URL публичные, `tls_client_ca
+  /etc/grafana/certs/letsencrypt-root-x1.crt`); `/login/generic_oauth` → `302` с
+  `redirect_uri=https%3A%2F%2Fgrafana.homelab.rupreht.ru%2Flogin%2Fgeneric_oauth`;
+  вход `oeg-test` (Authorization Code) → `/api/user` `login=oeg-test`,
+  `isGrafanaAdmin=false`, `/api/org/users` `role=Admin`; break-glass `admin`
+  basic auth → `200`, `login=admin`, `isGrafanaAdmin=true`; logout → `302` на
+  публичный logout с `post_logout_redirect_uri=https%3A%2F%2Fgrafana.homelab.rupreht.ru%2Flogin`.
+- Из интернета (внешний хост `h31`, не LAN): discovery IdP `200` (TLS без `-k`
+  валиден, `ssl_verify_result=0`); `/admin/` IdP → `403`; Grafana `/` → `302`,
+  `/admin/users` → `403`; `raspisatr /app/login` → `200`; неизвестный хост
+  `foo.homelab.rupreht.ru` → `404`; `alertmanager`/`argocd` хосты → `404`;
+  WAN `92.54.127.201:6443` и `:8091`, `:8443` → `000` (закрыто). HTTP :80 с
+  внешнего хоста `h31` вернул `426` от сети хостинга (не Envoy); из LAN через
+  `.214` `http://grafana.homelab.rupreht.ru/` → `301
+  https://grafana.homelab.rupreht.ru:443/`.
+- Runbook: `k8s/gateway-api/README.md`, `k8s/keycloak/README.md`,
+  `k8s/monitoring/README.md`, `k8s/access/README.md`, `k8s/argocd/README.md`,
+  `k8s/raspisatr/README.md`, `mikrotik/README.md`, `docs/plan.md`; change
+  `openspec/changes/open-external-grafana-sso/`.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

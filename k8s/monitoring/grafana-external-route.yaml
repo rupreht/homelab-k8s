@@ -1,0 +1,45 @@
+# Публичный HTTPRoute Grafana: grafana.homelab.rupreht.ru → Service grafana:80.
+#
+# Change open-external-grafana-sso: внешние разработчики работают с Grafana из
+# интернета через публичный Gateway public-gateway (LB-IP
+# 192.168.88.214, wildcard-listener'ы *.homelab.rupreht.ru, TLS Let's Encrypt
+# Secret raspisatr-tls). Gateway пускает HTTPRoute из ns monitoring через
+# allowedRoutes.matchExpressions (k8s/gateway-api/public-gateway.yaml). HTTP :80 → HTTPS
+# 301 делает wildcard-маршрут public-http-redirect. LAN-маршрут
+# grafana.homelab.lan на monitoring-gateway (.212) остаётся как есть.
+#
+# /admin* (server-admin Grafana) с публичных адресов закрыт глобальной
+# CiliumClusterwideNetworkPolicy keycloak-admin-private-only (403); org-роли
+# Admin/Viewer работают. OIDC/root_url — https://grafana.homelab.rupreht.ru
+# (k8s/monitoring/kube-prometheus-stack-values.yaml).
+#
+# Применение: kubectl apply -f k8s/monitoring/grafana-external-route.yaml
+# (Argo CD Application monitoring-gateway — directory.include,
+# apps/monitoring-gateway/application.yaml).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana-external
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public-gateway
+      namespace: gateway-system
+      sectionName: https-homelab-rupreht
+  hostnames:
+    - grafana.homelab.rupreht.ru
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: grafana
+          port: 80
+          weight: 1

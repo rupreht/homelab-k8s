@@ -15,8 +15,30 @@ Cilium 1.20.5 поддерживает **Gateway API v1.6.3** (support matrix �
 
 | Файл | Назначение |
 | --- | --- |
+| `public-gateway.yaml` | Публичный Gateway лаборатории `public-gateway` (ns `gateway-system`, LB-IP `192.168.88.214`, wildcard-listener'ы `*.homelab.rupreht.ru`, TLS Secret `raspisatr-tls`, `allowedRoutes`: `gateway-system`, `dev-raspisatr`, `monitoring`, `keycloak`) и HTTPRoute `public-http-redirect` (wildcard 80→443 301) |
+| `tls/letsencrypt.yaml` | ClusterIssuer `letsencrypt-prod` (ACME DNS-01 Cloudflare) и Certificate `raspisatr-tls` в `gateway-system` (Secret `raspisatr-tls`, SAN `*.homelab.rupreht.ru`, автопродление cert-manager) |
 | `httproute-example.yaml` | Namespace `gateway-demo`, nginx (Deployment + Service), `Gateway` (класс `cilium`, метка `bgp: advertise`) и `HTTPRoute` на `/` |
 | `README.md` | этот файл |
+
+Публичный Gateway `public-gateway` управляется Argo CD Application `gateway-api`
+([`../../apps/gateway-api/application.yaml`](../../apps/gateway-api/application.yaml),
+`directory.include: '{public-gateway.yaml,tls/letsencrypt.yaml}'`); HTTPRoute'ы
+приложений живут в их namespace: `dev-raspisatr` (`k8s/raspisatr/http-routes.yaml`),
+`keycloak` (`k8s/keycloak/httproute-public.yaml`), `monitoring`
+(`k8s/monitoring/grafana-external-route.yaml`). History: change
+`open-external-grafana-sso` — Gateway `raspisatr-gateway` перенесён из
+`k8s/raspisatr` и переименован в `public-gateway`; MikroTik dst-nat/forward
+(:80/:443 → `.214`) и DNS не менялись.
+
+Проверка публичного Gateway:
+
+```bash
+kubectl -n gateway-system get gateway public-gateway \
+  -o jsonpath='{.status.addresses[0].value} {.status.conditions[?(@.type=="Programmed")].status}{"\n"}'
+# Ожидаемо: 192.168.88.214 True
+kubectl get httproute -A | rg 'public-http-redirect|raspisatr-|keycloak-public|grafana-external'
+# Ожидаемо: 5 маршрутов, все Accepted=True ResolvedRefs=True
+```
 
 CRD Gateway API отдельными файлами **не хранятся в git**: на нодах, установленных
 из preseed, они лежат в `/opt/offline/gateway-api/standard-install.yaml`

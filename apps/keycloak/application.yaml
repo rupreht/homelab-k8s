@@ -26,7 +26,7 @@ spec:
     targetRevision: main
     path: k8s/keycloak
     directory:
-      include: '{db-cluster.yaml,deployment.yaml,ciliumnetworkpolicy-admin-private.yaml}'
+      include: '{db-cluster.yaml,deployment.yaml,ciliumnetworkpolicy-admin-private.yaml,httproute-public.yaml}'
   destination:
     server: https://kubernetes.default.svc
     namespace: keycloak

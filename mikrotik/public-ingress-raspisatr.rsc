@@ -7,7 +7,8 @@
 #          ssh 192.168.88.1 '/import file=public-ingress-raspisatr.rsc'
 #
 #  Why: change raspisatr-public-ingress (2026-12-24). Cilium Gateway
-#  raspisatr-gateway (LB-IP 192.168.88.214) serves *.homelab.rupreht.ru with a
+#  public-gateway (LB-IP 192.168.88.214, ex-raspisatr-gateway) serves
+#  *.homelab.rupreht.ru with a
 #  Let's Encrypt wildcard cert; DNS in Cloudflare is DNS only (proxied=false), so
 #  HTTP :80 is DNAT'ed too and Envoy answers 301 -> HTTPS. Only .214:80 and
 #  .214:443 are published; the default "drop all from WAN not DSTNATed" rule keeps
@@ -29,7 +30,7 @@
 :local wanIp ""
 # WAN interface
 :local wanInterface "ether1"
-# LB-IP of Gateway raspisatr-gateway (Cilium LB IPAM pool 192.168.88.200-240)
+# LB-IP of Gateway public-gateway (Cilium LB IPAM pool 192.168.88.200-240)
 :local gatewayIp "192.168.88.214"
 # Published ports (80 = HTTP->HTTPS redirect on Envoy, 443 = HTTPS)
 :local httpPort 80
