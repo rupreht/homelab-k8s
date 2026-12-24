@@ -28,23 +28,23 @@ resources:
   - tls/letsencrypt.yaml
   - monitoring.yaml
 images:
-  - name: 192.168.88.210:5000/raspisatr-api
+  - name: 192.168.88.210:5000/raspisatr/api
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-ops
+  - name: 192.168.88.210:5000/raspisatr/ops
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-dialog-service
+  - name: 192.168.88.210:5000/raspisatr/dialog-service
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-webui
+  - name: 192.168.88.210:5000/raspisatr/webui
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-bot-telegram
+  - name: 192.168.88.210:5000/raspisatr/bot-telegram
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-bot-max
+  - name: 192.168.88.210:5000/raspisatr/bot-max
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-mail-relay
+  - name: 192.168.88.210:5000/raspisatr/mail-relay
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-billing-driver-yookassa
+  - name: 192.168.88.210:5000/raspisatr/billing-driver-yookassa
     newTag: 1de5fdc
-  - name: 192.168.88.210:5000/raspisatr-migrate
+  - name: 192.168.88.210:5000/raspisatr/migrate
     newTag: 1de5fdc
   - name: 192.168.88.210:5000/library/nginx-unprivileged
     newTag: 1.29-alpine

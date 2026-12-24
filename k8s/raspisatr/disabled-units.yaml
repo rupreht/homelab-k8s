@@ -40,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: bot-telegram
-          image: 192.168.88.210:5000/raspisatr-bot-telegram:dev
+          image: 192.168.88.210:5000/raspisatr/bot-telegram:dev
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 65532
@@ -103,7 +103,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: bot-max
-          image: 192.168.88.210:5000/raspisatr-bot-max:dev
+          image: 192.168.88.210:5000/raspisatr/bot-max:dev
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 65532
@@ -164,7 +164,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mail-relay
-          image: 192.168.88.210:5000/raspisatr-mail-relay:dev
+          image: 192.168.88.210:5000/raspisatr/mail-relay:dev
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 65532
@@ -221,7 +221,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: billing-driver
-          image: 192.168.88.210:5000/raspisatr-billing-driver-yookassa:dev
+          image: 192.168.88.210:5000/raspisatr/billing-driver-yookassa:dev
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 65532

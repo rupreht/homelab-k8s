@@ -39,7 +39,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ops
-          image: 192.168.88.210:5000/raspisatr-ops:dev
+          image: 192.168.88.210:5000/raspisatr/ops:dev
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 65532
