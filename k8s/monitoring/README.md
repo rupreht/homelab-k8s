@@ -17,7 +17,10 @@ Change: `openspec/changes/centralized-observability/`,
 `openspec/changes/alerting-fault-tolerance/` (замена Prometheus на
 VictoriaMetrics и отказоустойчивость алертов),
 `openspec/changes/tempo-stable-upgrade/` (Tempo переведён на стабильный чарт
-`grafana-community/tempo` 3.2.2 / Tempo 3.1.2).
+`grafana-community/tempo` 3.2.2 / Tempo 3.1.2),
+`openspec/changes/grafana-sso-keycloak/` (вход в Grafana через Keycloak OIDC:
+роли по группам `k8s-admins` → Admin, `grafana-users` → Viewer, локальный
+admin — break-glass).
 **Hubble** (Cilium 1.20.5): relay ×2 + UI + метрики `dns/drop/tcp/flow/icmp/http`
 → VMAgent → VictoriaMetrics, правила алертов `hubble.rules` → VMAlert →
 Alertmanager → Telegram, UI — LAN `https://hubble.homelab.lan` на общем `.212`;
@@ -28,7 +31,7 @@ change `openspec/changes/hubble-observability/`.
 | Файл | Назначение |
 |---|---|
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
-| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`) |
+| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, вход в Grafana через Keycloak OIDC (`grafana.ini.auth.generic_oauth`: роли `k8s-admins` → Admin, `grafana-users` → Viewer, `role_attribute_strict`, `allow_sign_up`; `server.root_url`; `envFromSecret: grafana-oauth`; CA `homelab-ca` через `extraConfigmapMounts` → `/etc/grafana/certs`), Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`) |
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
 | `victoriametrics.yaml` | CR `VMCluster` `metrics` (2× vmstorage по 10Gi на `nuc1`/`nuc2`, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
 | `patch-kubeadm-config-metrics.py` | Идемпотентный патч `kube-system/kubeadm-config` (`ClusterConfiguration`): `scheduler.extraArgs`/`controllerManager.extraArgs` `bind-address=0.0.0.0`, `etcd.local.extraArgs` `listen-metrics-urls=http://0.0.0.0:2381` (сохраняется при `kubeadm upgrade`); бэкап в `/tmp/kubeadm-config-<timestamp>.yaml` |
@@ -127,6 +130,14 @@ change `openspec/changes/hubble-observability/`.
    (`images/common/images.list`; доставка — `k8s/cilium/README.md`);
    применена `CiliumClusterwideNetworkPolicy` `dns-visibility`
    (`k8s/cilium/dns-visibility-policy.yaml`) — без неё нет метрик `hubble_dns_*`.
+8. Для входа Grafana через Keycloak (change `grafana-sso-keycloak`): в realm
+   `homelab` есть клиент `grafana` (confidential, redirect URI
+   `https://grafana.homelab.lan/login/generic_oauth`, scopes
+   `profile,email,groups`, мапперы `preferred_username`/`audience-grafana`) и
+   группа `grafana-users` — команды Admin REST в
+   [`../keycloak/README.md`](../keycloak/README.md); у пользователей Keycloak
+   заданы уникальные `email` и `emailVerified: true` (без email вход в Grafana
+   невозможен).
 
 ## Установка
 
@@ -152,6 +163,18 @@ kubectl -n monitoring create secret tls grafana-tls \
 # 2.5) Доставка алертов в Telegram: Worker tg-relay и Secret alertmanager-telegram
 #      (обязательно ДО helm upgrade kube-prometheus-stack: values ссылаются на Secret).
 #      Полный порядок — k8s/monitoring/alert-delivery/README.md
+
+# 2.6) Вход Grafana через Keycloak (change grafana-sso-keycloak; обязательно ДО
+#      helm upgrade: values ссылаются на Secret grafana-oauth и ConfigMap grafana-oauth-ca).
+#      Сначала — клиент grafana и группа grafana-users в живом realm (команды Admin
+#      REST — k8s/keycloak/README.md), затем секрет клиента и CA:
+#      Значение client secret — вне git (Keycloak → Clients → grafana → Credentials)
+kubectl -n monitoring create configmap grafana-oauth-ca \
+  --from-file=homelab-ca.crt=k8s/keycloak/tls/homelab-ca.crt \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n monitoring create secret generic grafana-oauth \
+  --from-literal=GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET='<client-secret>' \
+  --dry-run=client -o yaml | kubectl apply -f -
 
 # 3) Репозитории Helm (на машине с интернетом; в закрытом контуре — пропустить и
 #    использовать /opt/offline/charts/<чарт>-<V>.tgz из шага 4)
@@ -703,6 +726,59 @@ curl -m 5 -k https://192.168.88.212/     # с внешнего адреса — 
 Ожидаемо: dst-nat на `.212` отсутствует, снаружи `.212` недоступен; публичный
 Gateway `.220` не менялся.
 
+```bash
+# Вход Grafana через Keycloak (SSO, change grafana-sso-keycloak) —
+# конфигурация, редирект и break-glass администратор:
+kubectl -n monitoring get cm grafana -o jsonpath='{.data.grafana\.ini}' | rg -A18 '\[auth.generic_oauth\]'
+kubectl -n monitoring get secret grafana-oauth -o jsonpath='{.data.GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET}' | wc -c
+kubectl -n monitoring get cm grafana-oauth-ca -o go-template='{{len (index .data "homelab-ca.crt")}}{{"\n"}}'
+# 302 на Keycloak с redirect_uri=https://grafana.homelab.lan/login/generic_oauth
+curl -sk -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  --resolve grafana.homelab.lan:443:192.168.88.212 https://grafana.homelab.lan/login/generic_oauth
+# break-glass локальный admin (basic auth) — работает независимо от Keycloak
+curl -sk -u "admin:<admin-password>" https://grafana.homelab.lan/api/user | jq '{login,isGrafanaAdmin}'
+# роли пользователей в организации Grafana
+curl -sk -u "admin:<admin-password>" https://grafana.homelab.lan/api/org/users \
+  | jq -c '.[]|{login,role}'
+# клиент и группа в живом realm Keycloak (Admin REST, токен — из keycloak-admin в master)
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+  'https://sso.homelab.lan/admin/realms/homelab/clients?clientId=grafana' \
+  | jq '.[0]|{clientId,publicClient,redirectUris,defaultClientScopes}'
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+  'https://sso.homelab.lan/admin/realms/homelab/groups?search=grafana-users' | jq -c '[.[].name]'
+```
+
+Ожидаемо (проверено `24.12.2026`): в `grafana.ini` — `enabled = true`,
+`client_id = grafana`, `role_attribute_strict = true`,
+`tls_client_ca = /etc/grafana/certs/homelab-ca.crt`, `allow_sign_up = true`,
+`tls_skip_verify_insecure` отсутствует; длина значения Secret `grafana-oauth`
+больше нуля; ConfigMap `grafana-oauth-ca` содержит `homelab-ca.crt` (`1789`
+байт); `/login/generic_oauth` → `302` на
+`https://sso.homelab.lan/realms/homelab/protocol/openid-connect/auth?...client_id=grafana&redirect_uri=https%3A%2F%2Fgrafana.homelab.lan%2Flogin%2Fgeneric_oauth...`;
+`/api/user` под локальным admin — `200`, `login: admin`, `isGrafanaAdmin:
+true`; клиент `grafana` — `publicClient: false`,
+`defaultClientScopes: [profile, groups, email]`, группа `grafana-users` есть.
+
+Проверка входа и ролей (браузер из LAN, либо curl с cookie-jar —
+Authorization Code через форму Keycloak; тестовые пользователи заводятся в
+Keycloak через Admin REST с `emailVerified: true` и удаляются после проверки):
+
+| Пользователь | Группы Keycloak | Ожидаемо в Grafana (`/api/org/users`) |
+|---|---|---|
+| `gv-test` | `grafana-users` | запись `login=gv-test`, `role=Viewer`, `isGrafanaAdmin=false` |
+| `ga-test` | `k8s-admins` (или обе группы) | запись `login=ga-test`, `role=Admin`, `isGrafanaAdmin=false` |
+| `gn-test` | нет | входа нет: callback → `302 /login` без cookie `grafana_session`, `/api/user` → `401`, записи в `/api/org/users` нет |
+
+Дополнительно (проверено `24.12.2026`): `gv-test` входит и создаётся его
+учётная запись (первый вход), повторный вход не дублирует запись (в
+`/api/org/users` одна строка `gv-test`); после входа
+`curl -sk -b <cookies> -o /dev/null -w '%{http_code} %{redirect_url}'
+https://grafana.homelab.lan/logout` → `302` на
+`https://sso.homelab.lan/realms/homelab/protocol/openid-connect/logout?id_token_hint=...&post_logout_redirect_uri=https%3A%2F%2Fgrafana.homelab.lan%2Flogin`
+(сессия Keycloak завершается). Удаление учётки Grafana:
+`DELETE /api/admin/users/<userId>` (id — из `/api/org/users`), для Keycloak —
+`DELETE /admin/realms/homelab/users/{id}`.
+
 ## Как приложению отправлять телеметрию (OTLP)
 
 Внутрикластерный контракт приёма (ClusterIP, наружу не публикуется):
@@ -798,12 +874,13 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | OTLP-маппинг логов | `loki-values.yaml` (`otlp_config.resource_attributes`) | index labels `namespace`, `pod`, `container`, `node`; остальное — structured metadata |
 | Retention трейсов | `tempo-values.yaml` (`tempo.retention`) | `168h` — чарт 3.2.x рендерит в `backend_worker.compaction.block_retention` и `backend_scheduler.provider.compaction.compaction.block_retention` |
 | Tempo 3.x | `tempo-values.yaml` | чарт `grafana-community/tempo` **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (digest в `images.list`), monolithic (live-store + backend worker/scheduler, без Kafka), PVC 10Gi `nuc2`, лимит 512Mi; `memBallastSizeMbs` удалён в Tempo 3.0, `metricsGenerator`/`tempoQuery` выключены |
-| Grafana | `kube-prometheus-stack-values.yaml` | PVC 1Gi `nuc2`, Secret `grafana-admin`, datasources Loki/Tempo + VMSelect |
+| Grafana | `kube-prometheus-stack-values.yaml` | PVC 1Gi `nuc2`, Secret `grafana-admin` (break-glass admin), datasources Loki/Tempo + VMSelect |
+| Вход Grafana (SSO) | `kube-prometheus-stack-values.yaml` | Keycloak OIDC (`https://sso.homelab.lan/realms/homelab`, клиент `grafana`), роли: `k8s-admins` → Admin, `grafana-users` → Viewer, без групп — отказ (`role_attribute_strict: true`), автосоздание учётки при первом входе (`allow_sign_up: true`), `role_attribute_path` синхронизируется при каждом входе; секрет клиента — Secret `grafana-oauth` (`envFromSecret`), CA `homelab-ca` — ConfigMap `grafana-oauth-ca` в `/etc/grafana/certs` (`tls_client_ca`); `server.root_url: https://grafana.homelab.lan/`; выход завершает сессию Keycloak (`signout_redirect_url`) |
 | OTel Collector | `otel-collectors.yaml` | contrib 0.165.0 (digest), агент DaemonSet `otel-agent`, шлюз Deployment `otel-gateway`, `remote_write` → `vminsert-metrics` |
 | LB-IP / DNS | `monitoring-gateway.yaml`, `hubble-ui-route.yaml`, `mikrotik/dns-static-{grafana,alertmanager,hubble}.rsc` | `192.168.88.212` — три hostname (`grafana.homelab.lan`, `alertmanager.homelab.lan`, `hubble.homelab.lan`), `homelab-ca`, Secret'ы `grafana-tls`/`alertmanager-tls`/`hubble-tls`, только LAN |
 | Hubble | `k8s/cilium/values.yaml`, `hubble-alerts.yaml`, `hubble-ui-route.yaml`, `k8s/cilium/dns-visibility-policy.yaml` | relay ×2 (`nuc1`/`nuc2`, PDB `minAvailable: 1`), UI ×1 (`nuc1`/`nuc2`), метрики `dns:query;ignoreAAAA drop tcp flow icmp http` (:9965) и relay (:9966), ServiceMonitor'ы `release: monitoring`, 4 дашборда Hubble (`grafana_dashboard=1`), правила `hubble.rules` (warning), `dns-visibility` — L7 DNS без default-deny |
 | PVC | все бэкенды | `topolvm-thin-retain`; при переполнении — `allowVolumeExpansion: true` (расширить PVC) или сократить retention |
-| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/hubble-tls`, `monitoring/alertmanager-telegram`; в git только команды/placeholder |
+| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-oauth` (`GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/hubble-tls`, `monitoring/alertmanager-telegram`; ConfigMap `monitoring/grafana-oauth-ca` (публичный `homelab-ca.crt`); в git только команды/placeholder |
 | Мониторинг kube-proxy | `kube-prometheus-stack-values.yaml` (`kubeProxy.enabled`) | `false`: в кластере Cilium с `kubeProxyReplacement=true`, kube-proxy нет — правила `KubeProxyDown`/`KubeProxyInstanceUnreachable`, ServiceMonitor и дашборд kube-proxy отключены |
 
 ## Диагностика
@@ -840,6 +917,13 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | В логах Tempo `level=error ... backendworker.go:... "error calling scheduler" err="... no jobs found"` раз в ~15 с | штатный шум monolithic-режима Tempo 3.x при отсутствии заданий компакции (backend worker опрашивает scheduler); на приём/чтение трейсов не влияет |
 | В логах Tempo `level=warn ... wal.go:... "unowned file entry ignored during wal replay" file=blocks` | нормально после миграции 2.9 → 3.1: старый WAL ingester в `/var/tempo/wal` не используется live-store (новый WAL — `/var/tempo/live-store/traces`), файлы остаются на PVC |
 | В логах Tempo `metrics-generator is not configured` | нормально: `tempo.metricsGenerator.enabled: false` (метрики из трейсов не строятся) |
+| Вход через Keycloak: `invalid_redirect_uri` / в редиректе `redirect_uri=http://localhost:3000/...` | не задан `server.root_url` в `grafana.ini` (ingress выключен, иначе Grafana берёт дефолт `http://localhost:3000`): должно быть `server.root_url: https://grafana.homelab.lan/` и в клиенте `grafana` — redirect URI `https://grafana.homelab.lan/login/generic_oauth` |
+| Вход через Keycloak: `invalid client secret` / `oauth2: cannot fetch token` (401) | секрет клиента в Secret `grafana-oauth` не совпадает с Keycloak (Clients → grafana → Credentials) или в имени ключа нет префикса `GF_`: ключ должен быть `GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`; поправить Secret (`--dry-run=client -o yaml \| kubectl apply -f -`) и `kubectl -n monitoring rollout restart sts/grafana` |
+| Вход через Keycloak: `x509: certificate signed by unknown authority` | Grafana не видит CA: `tls_client_ca = /etc/grafana/certs/homelab-ca.crt`, ConfigMap `grafana-oauth-ca` смонтирован в `/etc/grafana/certs` (проверить `kubectl -n monitoring get sts grafana -o yaml | rg -A4 grafana-oauth-ca`); обновить CA при смене `homelab-ca` (пересоздать ConfigMap из `k8s/keycloak/tls/homelab-ca.crt` + `helm upgrade`) |
+| Вход через Keycloak: после логина возврат на `/login` (или ошибка role), `/api/user` → `401` | у пользователя нет групп `k8s-admins`/`grafana-users` (role_attribute_strict) — добавить в группу Keycloak; либо в клиенте `grafana` не включён scope `groups` / у claim `groups` нет имён (проверить `defaultClientScopes` клиента и состав групп) |
+| Вход через Keycloak: ошибка `email is required` / пользователь не создаётся | у пользователя Keycloak не задан `email` или `emailVerified: true` — задать в профиле пользователя realm; `oauth_allow_insecure_email_lookup` сознательно не включён |
+| Вход через Keycloak: после ошибки Envoy 502/503 | после `helm upgrade` Gateway/monitoring ещё не заметили новые эндпоинты или Grafana не готова (`kubectl -n monitoring get sts grafana`); повторить через 5–10 с |
+| Пользователь удалён из Keycloak, а в Grafana остался | осознанный trade-off автосоздания (`allow_sign_up: true`, `skip_org_role_sync: false`): удалить руками `DELETE /api/admin/users/<userId>` |
 | `nuc3` под memory pressure / OOM | на `nuc3` только `vmstorage` (limit 768Mi), Tempo (limit 512Mi) и DaemonSet'ы; stateless-компоненты VM/Alertmanager закреплены на `nuc1`/`nuc2`; при давлении — снизить limits Tempo/`vmstorage` |
 
 ## Удаление
@@ -936,6 +1020,35 @@ kubectl -n kube-system delete secret hubble-server-certs hubble-relay-client-cer
 
 Остаётся после отката: образы `hubble-*` в containerd на нодах (безвредны),
 ключи `~/.homelab-ca/hubble/` на рабочей машине; PVC не создавались.
+
+### Откат входа Grafana через Keycloak (openspec/changes/grafana-sso-keycloak, design «Migration Plan»)
+
+Проверено `24.12.2026`: откат на values без SSO + удаление Secret/ConfigMap →
+Grafana пускает только `grafana-admin` (`/api/user` → `200`, `/login/generic_oauth`
+→ `302 /login`, блока `[auth.generic_oauth]` в ConfigMap нет); возврат SSO
+(ConfigMap/Secret + `helm upgrade`) — снова редирект на Keycloak.
+Временные тестовые пользователи после проверки удалены.
+
+```bash
+# 1) Вернуть values без блока auth.generic_oauth/envFromSecret/extraConfigmapMounts
+#    (git checkout <база> -- k8s/monitoring/kube-prometheus-stack-values.yaml)
+#    либо helm rollback:
+helm -n monitoring history monitoring
+helm -n monitoring rollback monitoring <ревизия до grafana-sso-keycloak>
+
+# 2) Удалить Secret и ConfigMap SSO
+kubectl -n monitoring delete secret grafana-oauth configmap grafana-oauth-ca --ignore-not-found
+
+# 3) Остальное (опционально; без конфигурации Grafana не используется):
+#    клиент grafana и группа grafana-users в Keycloak — удалить через Admin REST/консоль
+#    учётные записи пользователей Grafana — DELETE /api/admin/users/<userId>
+```
+
+Остаётся после отката: PVC Grafana на `nuc2` с дашбордами и учётными записями
+пользователей (данные не теряются); Secret `grafana-admin` (break-glass работает
+всегда); клиент `grafana`/группа `grafana-users` в `realm-homelab.json` (чтобы
+применить повторно) и в живом realm, если не удалены (бездействуют); записи в
+журнале `docs/versions.md`.
 
 ### Полное удаление стека
 
