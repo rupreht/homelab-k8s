@@ -1,7 +1,8 @@
 # Железо нод кластера
 
 Инвентаризация физического железа трёх нод лаборатории (снята 24.12.2026 через
-`lscpu`, `/proc/meminfo`, `dmidecode`, `lsblk`, `lspci`, `vgs`).
+`lscpu`, `/proc/meminfo`, `dmidecode`, `lsblk`, `lspci`, `vgs`/`lvs`, `df`,
+`kubectl get csistoragecapacities`).
 
 > Внимание: общие runbook'и ([`bootstrap-nodes.md`](bootstrap-nodes.md),
 > [`usb-install-debian.md`](usb-install-debian.md)) написаны для NUC8i5BEK2 —
@@ -9,14 +10,14 @@
 
 ## Сводная таблица
 
-| Нода | LAN / приватная сеть | Модель NUC (board) | CPU | Ядра / потоки | L3, макс. частота | RAM (планки) | Диск | VG `nuc-vg` (свободно) | BIOS |
+| Нода | LAN / приватная сеть | Модель NUC (board) | CPU | Ядра / потоки | L3, макс. частота | RAM (планки) | Диск | thin-pool `topolvm_thinpool` (доступно под PVC) | BIOS |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nuc1` | `192.168.88.11` / `10.10.200.11` | NUC8i5BEK (NUC8BEB, J72742-307) | Intel Core i5-8259U @ 2.30GHz | 4c / 8t | 6 MiB, 3.8 GHz | 12 GiB: 8 GB DDR4-2400 + 4 GB DDR4-2400 | KINGSTON SM2280S3G2120G, 128 GB (SATA SSD, `sda`) | 111.5 GiB (1.3 GiB) | BECFL357.86A.0089.2021.0621.1343 (21.06.2021) |
-| `nuc2` | `192.168.88.12` / `10.10.200.12` | NUC8i5BEH (NUC8BEB, J72747-305) | Intel Core i5-8259U @ 2.30GHz | 4c / 8t | 6 MiB, 3.8 GHz | 16 GiB: 8 GB DDR4-2667 + 8 GB DDR4-2667 (на 2400) | WALRAM 128GB (SATA SSD, `sda`), 128 GB | 119.0 GiB (1.6 GiB) | BECFL357.86A.0072.2019.0524.1801 (24.05.2019) |
-| `nuc3` | `192.168.88.13` / `10.10.200.13` | NUC8i3CYS (NUC8CYB, J69953-405) | Intel Core i3-8121U @ 2.20GHz | 2c / 4t | 4 MiB, 3.2 GHz | 4 GiB: 2 GB LPDDR4-3733 + 2 GB LPDDR4-3733 (на 2400) | KINGSTON SNVS500G, 500 GB (NVMe, `nvme0n1`) | 465.5 GiB (12.0 GiB) | CYCNLi35.86A.0038.2018.1024.1115 (24.10.2018) |
+| `nuc1` | `192.168.88.11` / `10.10.200.11` | NUC8i5BEK (NUC8BEB, J72742-307) | Intel Core i5-8259U @ 2.30GHz | 4c / 8t | 6 MiB, 3.8 GHz | 12 GiB: 8 GB DDR4-2400 + 4 GB DDR4-2400 | KINGSTON SM2280S3G2120G, 128 GB (SATA SSD, `sda`) | 43.3 GiB (свободно 11.3 GiB) | BECFL357.86A.0089.2021.0621.1343 (21.06.2021) |
+| `nuc2` | `192.168.88.12` / `10.10.200.12` | NUC8i5BEH (NUC8BEB, J72747-305) | Intel Core i5-8259U @ 2.30GHz | 4c / 8t | 6 MiB, 3.8 GHz | 16 GiB: 8 GB DDR4-2667 + 8 GB DDR4-2667 (на 2400) | WALRAM 128GB (SATA SSD, `sda`), 128 GB | 50.5 GiB (свободно 16.5 GiB) | BECFL357.86A.0072.2019.0524.1801 (24.05.2019) |
+| `nuc3` | `192.168.88.13` / `10.10.200.13` | NUC8i3CYS (NUC8CYB, J69953-405) | Intel Core i3-8121U @ 2.20GHz | 2c / 4t | 4 MiB, 3.2 GHz | 4 GiB: 2 GB LPDDR4-3733 + 2 GB LPDDR4-3733 (на 2400) | KINGSTON SNVS500G, 500 GB (NVMe, `nvme0n1`) | 386.6 GiB (свободно 386.6 GiB) | CYCNLi35.86A.0038.2018.1024.1115 (24.10.2018) |
 
-Итого по кластеру: **14 ядер / 20 потоков**, **32 GiB RAM**, **~720 GiB**
-дискового пространства под `nuc-vg` (thin-pool TopoLVM).
+Итого по кластеру: **14 ядер / 20 потоков**, **32 GiB RAM**, **~480 GiB**
+в thin-pool'ах TopoLVM под PVC (**~414 GiB** доступно планировщику).
 
 ## CPU и память в Kubernetes
 
@@ -29,6 +30,33 @@
 Резервы `kubelet` и защита памяти на `nuc3` настроены change'ем
 `nuc3-node-memory-resilience` (архивирован,
 см. [`../openspec/specs/observability/`](../openspec/specs/observability/)).
+
+## Диски и хранилище
+
+Диск на каждой ноде разбит на LVM-тома в `nuc-vg`; ёмкость под поды — это
+размер **thin-pool `topolvm_thinpool`** (а не свободные extents VG: остаток VG —
+это просто неразмеченное место, которое можно отдать пулу через `lvextend`).
+TopoLVM публикует в `CSIStorageCapacity` остаток пула:
+`pool_size × overprovision_ratio (1.0) − сумма размеров существующих thin-LV`.
+
+| Нода | Диск | LV `root` (/ , 19.1 GiB) | LV `logs` (/var/log, 9.5 GiB) | LV `containerd` (38.1 GiB) | thin-pool (пул целиком) | thin-LV под PVC (provisioned) | Занято в пуле (data%) | Свободно под новые PVC (CSI capacity) | Остаток VG (не размечен) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nuc1` | 111.5 GiB | 19.07 GiB | 9.54 GiB | 38.14 GiB | 43.33 GiB | 32 GiB (4 шт.) | 22.1% (~9.6 GiB) | 11.3 GiB (`11600Mi`) | 1.34 GiB |
+| `nuc2` | 119.0 GiB | 19.07 GiB | 9.54 GiB | 38.14 GiB | 50.54 GiB | 34 GiB (7 шт.) | 5.4% (~2.7 GiB) | 16.5 GiB (`16936Mi`) | 1.57 GiB |
+| `nuc3` | 465.5 GiB | 19.07 GiB | 9.54 GiB | 38.14 GiB | 386.57 GiB | 0 GiB (0 шт.) | 0.0% | 386.6 GiB (`395844Mi`) | 11.96 GiB |
+
+Использование файловых систем (24.12.2026): `/` — 14–18%,
+`/var/log` — 14–15%, `/var/lib/containerd` — 19–37% (8.8 GiB на `nuc1`,
+13 GiB на `nuc2`, 6.6 GiB на `nuc3`). В thin-pool'ах фактически занято
+9.6 GiB (`nuc1`) и 2.7 GiB (`nuc2`) — thin-LV выделяют блоки по мере записи,
+поэтому «provisioned» (32/34 GiB) больше реально занятого.
+
+- Планировщик ограничивает PVC по **свободному остатку пула** (11.3 / 16.5 /
+  386.6 GiB), а не по размеру диска: на `nuc1`/`nuc2` он почти исчерпан —
+  новые PVC туда не влезут без расширения пула (или удаления томов).
+- Свободные extents VG (1.3 / 1.6 / 12.0 GiB) — резерв на расширение
+  thin-pool: `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool`.
+- `nuc3` — основной запас хранилища: 386.6 GiB пула при 0 томов.
 
 ## Сеть
 
@@ -55,10 +83,12 @@
   работают на 2400 MT/s; апгрейд RAM невозможен.
 - **BIOS**: самый старый на `nuc3` (2018), на `nuc1` — 2021. Обновление не
   требуется, но при переустановке ОС стоит учитывать.
-- **Диски**: `nuc1` и `nuc2` — SATA SSD 128 GB (заполнены почти полностью:
-  свободно 1.3 и 1.6 GiB в `nuc-vg`); `nuc3` — NVMe 500 GB (свободно 12 GiB).
-  Все три — `nuc-vg` под thin-pool `topolvm_thinpool`. Ёмкость дисков —
-  главный ограничитель после RAM `nuc3`.
+- **Диски**: `nuc1` и `nuc2` — SATA SSD 128 GB (в `nuc-vg` тонкий пул 43.3 и
+  50.5 GiB, из них под новые PVC осталось 11.3 и 16.5 GiB — provisioned
+  thin-LV уже 32 и 34 GiB); `nuc3` — NVMe 500 GB (пул 386.6 GiB, томов нет).
+  Все три используют один и тот же `nuc-vg/topolvm_thinpool`. Главный
+  ограничитель по объёму — не физический диск, а остаток thin-pool'а на
+  `nuc1`/`nuc2` (см. «Диски и хранилище»).
 - **Видео/прочее**: iGPU не используется (кластер headless, без GPU).
 - **Серийные номера** нод в документ не вынесены — при необходимости снимаются
   `sudo dmidecode -s system-serial-number` на ноде.
@@ -75,9 +105,15 @@ for n in 192.168.88.11 192.168.88.12 192.168.88.13; do
             cat /sys/class/dmi/id/bios_version;
             lsblk -d -o NAME,SIZE,MODEL,TRAN;
             sudo vgs -o vg_name,vg_size,vg_free;
+            sudo lvs -a -o lv_name,lv_size,lv_attr,pool_lv,data_percent --units g;
+            df -h / /var/log /var/lib/containerd;
             lspci | grep -Ei "ethernet|network"'
 done
 
 kubectl get nodes -o custom-columns=\
 'NAME:.metadata.name,CPU:.status.capacity.cpu,CPU_ALLOC:.status.allocatable.cpu,MEM:.status.capacity.memory,MEM_ALLOC:.status.allocatable.memory'
+kubectl get csistoragecapacities -A -o custom-columns=\
+'SC:.storageClassName,CAP:.capacity'
+kubectl get pv -o custom-columns=\
+'NAME:.metadata.name,CAP:.spec.capacity.storage,SC:.spec.storageClassName,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]'
 ```
