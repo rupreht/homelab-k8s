@@ -45,12 +45,16 @@ spec:
     limits:
       cpu: 500m
       memory: 512Mi
+  # Экспортёр metrics (valkey-sidecar): скрейп снимает всплеск ~70ms CPU за
+  # короткое окно; при limit 100m ~90% активных периодов CFS троттлились, при
+  # 300m — ~50%. Лимит 1 CPU (100ms/период) исключает троттлинг одиночного
+  # потока экспортёра; requests скромные — квота не резервируется.
   exporterResources:
     requests:
-      cpu: 20m
+      cpu: 50m
       memory: 32Mi
     limits:
-      cpu: 100m
+      cpu: 1000m
       memory: 64Mi
   extraConfig: |
     maxmemory 384mb
