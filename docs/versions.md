@@ -1541,6 +1541,79 @@ curl -s https://api.github.com/repos/<org>/<repo>/releases?per_page=5
 `homelab-root` и `keycloak` — `OutOfSync` при `Healthy` (расхождение манифестов,
 не версий: образы подов совпадают с пинами).
 
+### 2026-12-24 — CVE-проверка пакетов и зависимостей перед плановым обновлением
+
+Инструменты: `trivy` 0.77.0 (DB от 24.12.2026, severity CRITICAL/HIGH),
+GitHub Security Advisories (`gh api advisories`), Debian security-tracker
+(`security-tracker.debian.org/tracker/data/json`, 24.12.2026), release notes
+upstream. Просканированы 40 образов (все работающие + `images/common/images.list`;
+`trivy image` remote и локально из OCI-выгрузки containerd), rootfs нод по
+`dpkg` (все три ноды), project-level advisories по Go-модулям. Не сканировались
+из-за медленной сети (оценка — по advisories/release notes): `cilium/cilium`
+(осн. образ), `cilium-envoy`, `argocd`, `keycloak`, `postgresql`, `topolvm`,
+`otel-collector-contrib`.
+
+**Ноды (Debian 13.8; trivy rootfs + Debian tracker):**
+
+| Нода | CRIT/HIGH | no-DSA (Debian не фиксит) | fix pending | доступно исправление |
+| --- | --- | --- | --- | --- |
+| `nuc1` | 219 (7 CRIT) | 171 | 47 | `sudo` CVE-2026-150135: `1.9.16p2-3+deb13u5` → `+deb13u8` |
+| `nuc2` | 216 | 169 | 47 | 0 (`sudo` уже `+deb13u8`) |
+| `nuc3` | 216 | 169 | 47 | 0 |
+
+- Действие по CVE на нодах: `apt-get update && apt-get upgrade` — `sudo` до
+  `1.9.16p2-3+deb13u9` (`trixie-security`; apt-листы на нодах от 19.12.2026,
+  поэтому нужен `apt-get update`); на `nuc1` закрывает HIGH CVE-2026-150135,
+  на `nuc2`/`nuc3` — плановая гигиена.
+- Все 7 CRITICAL — no-DSA («Minor issue»): `liblmdb0`
+  (CVE-2019-16224/16225/16227), `libxml2` CVE-2026-6653, `openssh-client`/
+  `-server`/`-sftp-server` CVE-2026-60002. 47 «fix pending» — `grub2` (25),
+  `krb5` (15), `expat` (3), `vim` (2), `wpa` (1), `xfsprogs` (1): фикса от
+  Debian ещё нет — мониторить.
+- Ядро `linux-image-6.12.122+deb13-amd64` = `trixie-security` `6.12.122-1`
+  (актуально), `base-files` `13.8+deb13u8` (13.8).
+
+**Компоненты (project-level advisories + сканы образов):**
+
+| Компонент | Пин | Что нашлось | Действие |
+| --- | --- | --- | --- |
+| containerd | 2.4.2 | security-релизы 2.4.3/2.4.4: GHSA-mg9q-2m7w-vv47 high (CVE-2026-156993 — host binary exec при checkpoint restore), GHSA-pg7v-24wh-2qrv medium (CVE-2026-156994), GHSA-f8w3-6xjc-xvf6 low (CVE-2026-53490), runc CVE-2026-133553 (→ runc v1.6.1); в 2.4.3 — go-jose 4.1.7, x/net 0.60.0, runc 1.5.3 | обновить `containerd.io` до **2.4.4** отдельным окном (снять pin hold, пересобрать офлайн-набор) |
+| helm | 3.22.1 | 3.22.2 — security-релиз: 7 GHSA (1 high GHSA-7jrj-346p-74mh, 6 medium: 2hw7, 93vf, pc4m, 57p9, h9jf, qjw6), все `<= 3.22.1` | обновить до **v3.22.2** (пересборка ISO/образов) |
+| Cilium | 1.20.5 | 1.20.6: security-бампы зависимостей (x/net 0.64.0, semver 3.1.3, go-openapi/swag/yamlutils 0.27.1); chart 1.20.6 поднимает hubble-relay 1.20.6, hubble-ui/backend **0.13.7** (в 0.13.6 — CRIT CVE-2026-37236 в grpc-gateway v1.16 без фикса в v1), certgen 0.4.15 | обновить до **1.20.6** (чарт + образы; e2e по-прежнему 1.33–1.36) |
+| Keycloak | 26.8.1 | 26.8.3/26.8.4 — security-релизы: 26.8.3 — CVE-2026-18967, 97176, 105302, 107604, 109082, 114438, 116470, 116468; 26.8.4 — CVE-2026-118425, undertow CVE-2026-28367/68/69, CVE-2026-125652, 133221, 133220, 133228, 133224, 133225, 133537, 133536, 136703, 137602 | keycloakx **7.4.1** (app 26.8.3) + образ **26.8.4** (тег) — rolling-апгрейд IdP |
+| kube-prometheus-stack | 96.8.1 | 96.9.5 поднимает grafana **13.4.0 → 13.4.1** (13.4.1: 7 CVE — 110329, 111006, 119063, 130388, 130389, 130404, 142621), k8s-sidecar 2.18.0 → 2.18.1, kube-webhook-certgen 1.11.2 → 1.11.3 | обновить до **96.9.5** |
+| Grafana / Loki / Tempo / k8s-sidecar | 13.4.0 / 3.6.20 / 3.1.2 / 2.5.0+2.18.0 | grafana 13.4.0 — 8 HIGH Go deps (github.com/grafana/tempo, x/net, stdlib); loki 3.6.20 — 6 HIGH; tempo 3.1.2 — 8 HIGH; sidecar 2.5.0 — **3 CRIT + 62 HIGH** (Alpine 3.5.4 OpenSSL CVE-2026-31789, certifi CVE-2026-144304, Go 1.20.8 stdlib CVE-2024-24790/CVE-2025-68121), sidecar 2.18.0 — 4 HIGH. Loki 3.6.21/22/24 — security-бампы (x/crypto 0.59.0, otel sdk/log, go-openapi/swag HIGH, x/net 0.64.0). **chart loki 7.8.0 всё ещё тянет sidecar 2.5.0** | Loki **7.8.0** + образ **3.6.24** + `sidecar.image.tag: 2.18.1`; KPS 96.9.5 закрывает grafana/sidecar/certgen; tempo 3.1.2 — последний |
+| Valkey | 9.2.1 | 9.2.2 (09.12.2026) — SECURITY: CVE-2026-125939, 125940, 125941; образ `hyperspike/valkey:9.2.1` — 3 HIGH (Alpine), `valkey-sidecar:v0.0.51` — 1 CRIT + 31 HIGH (Go 1.23.4 stdlib CVE-2025-68121) | поднять `VALKEY_VERSION` до **9.2.2** (нужен образ hyperspike 9.2.2) |
+| registry | 2.8.3 | образ: **2 CRIT** + 33 HIGH (Go 1.20.8 stdlib CVE-2024-24790, CVE-2025-68121; grpc-gateway v1.16 CVE-2026-37236 без фикса) | отдельный change на **distribution v3.1.5** (21.12.2026) — не в этом окне |
+| Kubernetes | 1.36.8 | kube-apiserver/scheduler: CRIT CVE-2026-37236 (grpc-gateway → 2.29.0), HIGH CVE-2026-39883 (otel sdk RCE → 1.43.0), grpc (CVE-2026-84304/84445), x/net (CVE-2026-97044), stdlib Go 1.26.11 → 1.26.12 (CVE-2026-97044/97048/97049/97053); bundled CoreDNS **v1.14.2** — 2 CRIT + 69 HIGH: 7 HIGH-адвизори (vp29/qhmp/h8mm/63cw/2wpx → **1.14.3**; 9gm5/mrg3 → **1.14.7**); bundled etcd **3.6.8-0** — 2 CRIT + 54 HIGH: 6 адвизори etcd (q8m4 high → 3.6.9, rfx7 low → 3.6.9, x35m low → 3.6.11, 3wh4 medium → 3.6.13, 6vch + xg4h high → 3.6.14) | ждать **1.36.9** (12.01.2027 — обычно поднимает etcd/CoreDNS/Go); если раньше — только осознанное переопределение образов CoreDNS/etcd вне kubeadm-дефолта |
+| cert-manager | v1.21.3 | advisories пин не затрагивают (GHSA-8rvj-mm4h-c258 high — только < 1.19.6 / < 1.20.3); образы — 7–8 HIGH Go deps (фиксы в новых сборках) | планово **v1.21.4** / **v1.22.0** |
+| Argo CD | chart 10.20.12 / v3.6.7 | по advisories v3.6.7 не затронут (GHSA-fmxq-cgp8-87wp critical и GHSA-j6cw-g6p4-7hch high фиксят ≤ 3.5.x и 3.6.0-rc1); chart 10.20.14 = тот же образ v3.6.7 | не CVE-срочно; апгрейд чарта — планово |
+| OTel operator | 0.132.0 / 0.165.0 | GHSA-cxh2-4639-vmc5 high (< 0.152) не затронут; образ — 6 HIGH Go deps | планово (пересборка upstream) |
+| kube-vip | v1.3.2 | v1.3.3 — «bump libraries to accommodate CVE patches», Alpine 3.24.3 → 3.24.4; образ — 6 HIGH Go deps | обновить до **v1.3.3** |
+| CNPG / metrics-server / TopoLVM / valkey-operator / KSM / prometheus-operator / alertmanager / node-exporter / busybox | — | CNPG GHSA-423p-g724-fr39 critical (< 1.28.3 / < 1.29.1) не затронут, образ — 1 HIGH; metrics-server — 28 HIGH Go deps; valkey-operator, KSM, prometheus-operator, prometheus-config-reloader, busybox — 0 находок; alertmanager 7 HIGH, node-exporter 6 HIGH; TopoLVM не сканировался | metrics-server/alertmanager/node-exporter — по мере пересборки upstream |
+
+**Вердикт — приоритеты для планового обновления:**
+
+1. **Сейчас (есть CVE с фиксом):** `containerd.io` 2.4.2 → **2.4.4**;
+   `helm` v3.22.1 → **v3.22.2**; Cilium 1.20.5 → **1.20.6** (заодно
+   hubble-ui 0.13.7); Keycloak 26.8.1 → **26.8.4** (чарт keycloakx 7.4.1);
+   kube-prometheus-stack 96.8.1 → **96.9.5** (Grafana 13.4.1, sidecar 2.18.1,
+   certgen 1.11.3); Loki 7.7.0 → **7.8.0** + образ **3.6.24** +
+   `sidecar.image.tag: 2.18.1`; kube-vip v1.3.2 → **v1.3.3**; Valkey 9.2.1 →
+   **9.2.2**; на нодах — `apt-get update && apt-get upgrade` (`sudo`).
+2. **Отдельным change / ждать:** Kubernetes **1.36.9** (12.01.2027 — Go
+   stdlib/grpc в control-plane, CoreDNS 1.14.3+/etcd 3.6.9+ в бандле);
+   registry 2.8.3 → **3.1.5** (мажорный апгрейд).
+3. **Планово, не CVE-срочно:** cert-manager v1.21.4/v1.22.0, Argo CD chart
+   10.20.14 (тот же образ v3.6.7), OTel operator, metrics-server,
+   alertmanager, node-exporter (HIGH только в Go-зависимостях, закрываются
+   пересборкой upstream), PostgreSQL 18.7 — уже последний минор (12.11.2026),
+   Tempo 3.1.2 — последний.
+4. **Ограничения проверки:** не сканировались 7 образов (cilium/cilium, envoy,
+   argocd, keycloak, postgresql, topolvm, otel-collector-contrib) — по ним
+   выводы из advisories/release notes; 171/169 no-DSA находок Debian — принятый
+   риск stable, не действие.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
