@@ -61,13 +61,14 @@
 
 ## Фаза 3b — Дашборд Grafana
 
-- [x] 3b.1. Создать `k8s/hw-monitoring/hw-dashboard.yaml` (ConfigMap
-  `hw-monitoring-dashboard`, метка `grafana_dashboard: "1"`) с JSON дашборда
-  «Hardware Health (NUC8)» и применить:
-  `kubectl apply -f k8s/hw-monitoring/hw-dashboard.yaml`.
-  Проверка: `kubectl -n monitoring get configmap hw-monitoring-dashboard
-  -o jsonpath='{.metadata.labels.grafana_dashboard}'` → `1`; в логах sidecar
-  `grafana-sc-dashboard` — `Writing /tmp/dashboards/hw-dashboard.json` и
+- [x] 3b.1. Создать `k8s/hw-monitoring/hw-dashboard.json` (чистый JSON
+  дашборда «Hardware Health (NUC8)») и генератор `build-dashboard.sh`, который
+  собирает ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`)
+  из JSON; применить:
+  `k8s/hw-monitoring/build-dashboard.sh && kubectl apply -f k8s/hw-monitoring/hw-dashboard.yaml`.
+  Проверка: `k8s/hw-monitoring/build-dashboard.sh --check` → `OK: … актуален`;
+  `kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'`
+  → `1`; в логах sidecar `grafana-sc-dashboard` — `Writing /tmp/dashboards/hw-dashboard.json` и
   `reload: 200 OK`.
 - [x] 3b.2. Проверить, что дашборд виден в Grafana и панели отдают данные:
   `curl -s -u admin:$PASS 'http://localhost:3000/api/search?type=dash-db'`

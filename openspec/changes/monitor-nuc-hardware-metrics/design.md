@@ -90,13 +90,20 @@ Scope»). Тепловая нагрузка графики косвенно ви
 
 ### 4. Grafana-дашборд «Hardware Health (NUC8)»
 
-ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`, namespace
-`monitoring`) с JSON дашборда. Попадает в Grafana через sidecar
-`grafana-sc-dashboard` (kiwigrid/k8s-sidecar, контейнер пода `grafana-0`):
-sidecarwatchит ConfigMap с этой меткой во всех namespace, пишет JSON в
+Дашборд хранится как **чистый JSON** (`k8s/hw-monitoring/hw-dashboard.json`) —
+единственный источник истины. В кластер он доставляется через ConfigMap
+`hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`, namespace
+`monitoring`), который sidecar `grafana-sc-dashboard` (kiwigrid/k8s-sidecar,
+контейнер пода `grafana-0`) watch'ит во всех namespace, кладёт JSON в
 `/tmp/dashboards` и дёргает `POST /api/admin/provisioning/dashboards/reload`.
 Тот же механизм, что у штатных дашбордов kube-prometheus-stack и Hubble
 (`k8s/cilium`).
+
+Чтобы не дублировать ~600 строк JSON в YAML, ConfigMap **генерируется** из
+JSON скриптом `k8s/hw-monitoring/build-dashboard.sh` (идемпотентный;
+`--check` — проверка актуальности). Править нужно JSON, затем пересобрать
+ConfigMap. Это честный способ доставки через sidecar (он читает только
+ConfigMap с меткой), но без ручного дублирования.
 
 Панели (datasource-переменная `${DS_PROMETHEUS}`, uid `prometheus` →
 vmselect-metrics):

@@ -119,19 +119,33 @@ DaemonSet `smartctl-exporter` SHALL запускать по одному под�
   `kubectl -n monitoring get prometheusrule hw-monitoring.rules -o jsonpath='{.metadata.labels.release}'`
 - **THEN** вывод — `monitoring`, а `kubectl -n monitoring get vmrule hw-monitoring.rules -o jsonpath='{.status.condition}'` содержит `operational`
 
-### Requirement: Дашборд «Hardware Health (NUC8)» провижинится в Grafana
+### Requirement: Дашборд «Hardware Health (NUC8)» хранится как чистый JSON
 
-ConfigMap `monitoring/hw-monitoring-dashboard` SHALL иметь метку
-`grafana_dashboard: "1"` и содержать JSON дашборда с панелями температур CPU
-(coretemp/x86_pkg_temp), частоты CPU, RPM вентилятора, температуры накопителей,
-available spare, percentage used, SMART-статуса, ошибок и наработки; sidecar
-`grafana-sc-dashboard` SHALL подхватить его и провижинить в Grafana.
+Grafana-дашборд SHALL храниться как чистый JSON
+`k8s/hw-monitoring/hw-dashboard.json` (единственный источник истины) с панелями
+температур CPU (coretemp/x86_pkg_temp), частоты CPU, RPM вентилятора,
+температуры накопителей, available spare, percentage used, SMART-статуса,
+ошибок и наработки.
 
-#### Scenario: Дашборд виден в Grafana
+#### Scenario: JSON дашборда валиден
 
-- **WHEN** выполняют
-  `kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'`
+- **WHEN** выполняют `python3 -c "import json; json.load(open('k8s/hw-monitoring/hw-dashboard.json'))"`
+- **THEN** команда завершается без ошибки (JSON валиден), а
+  `python3 -c "import json; d=json.load(open('k8s/hw-monitoring/hw-dashboard.json')); print(d['title'], d['uid'])"`
+  печатает `Hardware Health (NUC8) nuc8-hardware-health`
+
+### Requirement: ConfigMap дашборда генерируется из JSON и провижинится в Grafana
+
+ConfigMap `monitoring/hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`)
+генерируется из JSON скриптом `k8s/hw-monitoring/build-dashboard.sh` (идемпотентный;
+`--check` — проверка актуальности); sidecar `grafana-sc-dashboard` SHALL
+подхватить его и провижинить в Grafana.
+
+#### Scenario: ConfigMap актуален и дашборд виден в Grafana
+
+- **WHEN** выполняют `k8s/hw-monitoring/build-dashboard.sh --check`
+  и `kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'`
   и `kubectl -n monitoring port-forward svc/grafana 3000:80` с авторизацией
   admin, затем `curl -s -u admin:$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d) 'http://localhost:3000/api/search?type=dash-db'`
-- **THEN** первый печатает `1`, а второй содержит дашборд с title
-  `Hardware Health (NUC8)` и uid `nuc8-hardware-health`
+- **THEN** первый печатает `OK: … актуален`, второй — `1`, а третий содержит
+  дашборд с title `Hardware Health (NUC8)` и uid `nuc8-hardware-health`

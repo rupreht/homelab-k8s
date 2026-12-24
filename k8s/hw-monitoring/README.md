@@ -13,8 +13,9 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 | --- | --- |
 | `smartctl-exporter.yaml` | ServiceAccount + DaemonSet + Service + ServiceMonitor `smartctl-exporter` (образ `prometheuscommunity/smartctl-exporter:v0.15.0`, privileged + `runAsUser: 0`, хост-пути `/dev`, `/sys`, `/run/udev`, толерация на taint `dedicated=blocked`) |
 | `hw-alerts.yaml` | `PrometheusRule` `hw-monitoring.rules` (группы `hw-cpu.rules`, `hw-fan.rules`, `hw-smart.rules`) — перегрев CPU/дисков, остановка вентилятора, деградация S.M.A.R.T., доступность экспортера |
-| `hw-dashboard.yaml` | ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`) с Grafana-дашбордом «Hardware Health (NUC8)» |
-| `hw-dashboard.json` | Исходный JSON дашборда (встраивается в `hw-dashboard.yaml`) |
+| `hw-dashboard.json` | Grafana-дашборд «Hardware Health (NUC8)» — чистый JSON, единственный источник истины |
+| `build-dashboard.sh` | Генератор ConfigMap из JSON (идемпотентный; `--check` — проверка актуальности) |
+| `hw-dashboard.yaml` | ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`) — **генерируется** из `hw-dashboard.json`, вручную не править |
 
 ## Предварительные требования
 
@@ -38,10 +39,14 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 ```bash
 kubectl apply -f k8s/hw-monitoring/smartctl-exporter.yaml
 kubectl apply -f k8s/hw-monitoring/hw-alerts.yaml
+# ConfigMap дашборда генерируется из JSON (не править вручную):
+k8s/hw-monitoring/build-dashboard.sh
 kubectl apply -f k8s/hw-monitoring/hw-dashboard.yaml
 ```
 
-Все три `kubectl apply` идемпотентны (повторный запуск безопасен).
+Все `kubectl apply` идемпотентны (повторный запуск безопасен). При правке
+`hw-dashboard.json` пересобери ConfigMap: `k8s/hw-monitoring/build-dashboard.sh`
+(проверка актуальности — `build-dashboard.sh --check`).
 
 ## Проверка
 
@@ -149,3 +154,5 @@ kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml
 
 **Ожидаемо:** PVC/Secret не создаются; остаётся только образ в приватном
 registry (не мешает) и метрики в VictoriaMetrics (исчезают по retention 15d).
+ConfigMap `hw-monitoring-dashboard` удаляется вместе с дашбордом из Grafana
+(sidecar уберёт файл из `/tmp/dashboards`).
