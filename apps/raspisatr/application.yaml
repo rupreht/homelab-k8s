@@ -1,0 +1,42 @@
+# Application raspisatr — dev-стенд raspisatr в namespace dev-raspisatr
+# (design k8s-deploy в raspisatr/openspec/changes/k8s-deploy).
+#
+# Что управляется (Kustomize, k8s/raspisatr/kustomization.yaml):
+#   * CNPG Cluster raspisatr-db (2 инстанса, nuc1/nuc2) + Database CR
+#     raspisatr и raspisatrcrm (pgcrypto);
+#   * Valkey (hyperspike.io/v1, standalone, anonymousAuth) — сессии диалога
+#     и лимит попыток входа;
+#   * Deployment'ы Stage 1: api, dialog-service, webui (с sidecar-прокси
+#     nginx-unprivileged), ops; выключенные (replicas 0): bot-telegram,
+#     bot-max, mail-relay, billing-driver-yookassa;
+#   * Job'ы миграций raspisatr-migrate / -crm (ArgoCD PreSync);
+#   * Gateway raspisatr-gateway (LB-IP 192.168.88.214, raspisatr.homelab.rupreht.ru),
+#     HTTPRoute'ы (webui /app,/static,/calendar; api /arrival,/cancel,/media);
+#   * мониторинг: ServiceMonitor + VMServiceScrape (release: monitoring),
+#     VMRule-алерты, дашборд Grafana (grafana_dashboard=1).
+#
+# ВНИМАНИЕ (TopoLVM без репликации): PVC кластера БД и Valkey живут на
+# конкретных нодах. Синхронизировать БЕЗ --prune: prune удалил бы
+# Cluster/Valkey → PVC → данные.
+#
+# Секреты (raspisatr-db-credentials, raspisatr-dsn, raspisatr-secrets,
+# raspisatr-credentials, raspisatr-tls) — вне git, создаются бутстрапом
+# (k8s/raspisatr/README.md, «Первый запуск»).
+#
+# Синхронизация ручная: argocd app sync raspisatr
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: raspisatr
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: k8s/raspisatr
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dev-raspisatr

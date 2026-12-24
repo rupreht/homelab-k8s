@@ -1,0 +1,253 @@
+# Выключенные юниты Stage 1 (design k8s-deploy D-5): манифесты есть, но
+# replicas: 0 — в dev-стенде не поднимаются.
+#
+# Почему:
+#   * bot-telegram / bot-max — мессенджерная часть сценария отложена до
+#     Stage 2 (Q4): вебхуки требуют публичного URL (Telegram Bot API /
+#     MAX /subscriptions), в LAN мессенджеры не достучатся; `--polling`
+#     проблему не решает (активация канала требует webhook_url);
+#   * mail-relay — письма владельцу: MAIL_RELAY_URL в api пуст, штатная
+#     деградация; SMTP-контур в dev не нужен;
+#   * billing-driver-yookassa — BILLING_DRIVER=none в api, штатная
+#     деградация; платежи в сценарий Stage 1 не входят.
+#
+# Включение — осознанное решение (Stage 2/прод): поднять replicas, добавить
+# публичный URL и TRANSPORT_*_WEBHOOK_BASE_URL в env api, для billing —
+# креда yookassa.key в /run/credentials (projected volume).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot-telegram
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-bot-telegram
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-bot-telegram
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: raspisatr-bot-telegram
+        app.kubernetes.io/part-of: homelab
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bot-telegram
+          image: 192.168.88.210:5000/raspisatr-bot-telegram:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: webhook
+              containerPort: 8087
+            - name: internal
+              containerPort: 8088
+          envFrom:
+            - secretRef:
+                name: raspisatr-secrets
+          env:
+            # Слушатели — pod-IP (loopback-guard'а у транспорта нет;
+            # вебхук закрыт secret_token, внутренний контур — bearer).
+            - name: TG_WEBHOOK_ADDR
+              value: ":8087"
+            - name: TG_TRANSPORT_ADDR
+              value: ":8088"
+            - name: TRANSPORT_API_URL
+              value: http://api:8085
+            - name: LOG_LEVEL
+              value: info
+            - name: LOG_FORMAT
+              value: text
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot-max
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-bot-max
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-bot-max
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: raspisatr-bot-max
+        app.kubernetes.io/part-of: homelab
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bot-max
+          image: 192.168.88.210:5000/raspisatr-bot-max:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: webhook
+              containerPort: 8092
+            - name: internal
+              containerPort: 8093
+          envFrom:
+            - secretRef:
+                name: raspisatr-secrets
+          env:
+            - name: MAX_WEBHOOK_ADDR
+              value: ":8092"
+            - name: MAX_TRANSPORT_ADDR
+              value: ":8093"
+            - name: TRANSPORT_API_URL
+              value: http://api:8085
+            - name: LOG_LEVEL
+              value: info
+            - name: LOG_FORMAT
+              value: text
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mail-relay
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-mail-relay
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-mail-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: raspisatr-mail-relay
+        app.kubernetes.io/part-of: homelab
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mail-relay
+          image: 192.168.88.210:5000/raspisatr-mail-relay:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http-relay
+              containerPort: 8025
+          envFrom:
+            - secretRef:
+                name: raspisatr-secrets
+          env:
+            - name: MAIL_RELAY_LISTEN
+              value: ":8025"
+            - name: EMAIL_FROM
+              value: noreply@raspisatr.local
+            - name: LOG_LEVEL
+              value: info
+            - name: LOG_FORMAT
+              value: text
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-driver-yookassa
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-billing-driver-yookassa
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-billing-driver-yookassa
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: raspisatr-billing-driver-yookassa
+        app.kubernetes.io/part-of: homelab
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: billing-driver
+          image: 192.168.88.210:5000/raspisatr-billing-driver-yookassa:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http-driver
+              containerPort: 8094
+          envFrom:
+            - secretRef:
+                name: raspisatr-secrets
+          env:
+            - name: BILLING_DRIVER_ADDR
+              value: ":8094"
+            - name: INTERNAL_API_URL
+              value: http://api:8085
+            - name: LOG_LEVEL
+              value: info
+            - name: LOG_FORMAT
+              value: text
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi

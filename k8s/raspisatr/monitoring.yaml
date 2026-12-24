@@ -1,0 +1,139 @@
+# Мониторинг raspisatr в dev (design k8s-deploy D-9): метрики отдаёт только
+# api (/metrics на API_HTTP_ADDR 8080, Prometheus text 0.0.4), остальные
+# юниты — только /healthz. Связка с homelab-стеком — по меткам:
+#   * ServiceMonitor + VMServiceScrape с release: monitoring → VMAgent
+#     `scraper` (vmagent-scraper в monitoring) выбирает их во всех namespace
+#     и пишет в vminsert-metrics; VM-оператор конвертирует ServiceMonitor ↔
+#     VMServiceScrape, кладём пару (как у argocd);
+#   * VMRule с release: monitoring → vmalert/ruler → Alertmanager;
+#   * ConfigMap дашборда с grafana_dashboard=1 → sidecar Grafana (ALL ns).
+#
+# Метрики api: raspisatr_http_requests_total{method,status},
+# raspisatr_http_request_duration_ms_{sum,count}{method},
+# auth_login_blocked_total, raspisatr_dialogs_total,
+# raspisatr_deliveries_total, raspisatr_jobs_total, billing_payments_total,
+# billing_pending_age_seconds, billing_signal_mismatch_total, brooq_*.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: raspisatr-api
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - dev-raspisatr
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-api
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 30s
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: raspisatr-api
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - dev-raspisatr
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-api
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 30s
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: raspisatr-alerts
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+    release: monitoring
+spec:
+  groups:
+    - name: raspisatr
+      rules:
+        - alert: RaspisatrApiNotScraped
+          expr: up{namespace="dev-raspisatr", service="api"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "raspisatr api не скрейпится"
+            description: "VMAgent не может снять /metrics с api raspisatr в dev-raspisatr больше 5 минут."
+        - alert: RaspisatrBillingPendingStuck
+          expr: max(billing_pending_age_seconds) > 3600
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "raspisatr: платёж висит в pending больше часа"
+            description: "billing_pending_age_seconds > 3600 — сигнал о платеже не доедет без добора/разбора."
+        - alert: RaspisatrLoginBlockedSpike
+          expr: sum(increase(auth_login_blocked_total[10m])) > 20
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "raspisatr: всплеск блокировок входа"
+            description: "Больше 20 блокировок входа за 10 минут — возможен подбор пароля или сломанный лимит."
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: raspisatr-dashboard
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+    grafana_dashboard: "1"
+data:
+  raspisatr-overview.json: |
+    {
+      "uid": "raspisatr-overview",
+      "title": "raspisatr (dev)",
+      "tags": ["raspisatr"],
+      "schemaVersion": 39,
+      "refresh": "30s",
+      "time": {"from": "now-6h", "to": "now"},
+      "panels": [
+        {"id": 1, "type": "timeseries", "title": "HTTP запросы (rate 1m)", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [{"refId": "A", "expr": "sum by (method) (rate(raspisatr_http_requests_total[1m]))"}]},
+        {"id": 2, "type": "timeseries", "title": "HTTP 5xx (rate 5m)", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [{"refId": "A", "expr": "sum(rate(raspisatr_http_requests_total{status=~\"5..\"}[5m]))"}]},
+        {"id": 3, "type": "timeseries", "title": "Средняя длительность запроса, мс", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [{"refId": "A", "expr": "sum(rate(raspisatr_http_request_duration_ms_sum[5m])) / clamp_min(sum(rate(raspisatr_http_request_duration_ms_count[5m])), 0.001)"}]},
+        {"id": 4, "type": "timeseries", "title": "Блокировки входа (increase 1h)", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [{"refId": "A", "expr": "sum(increase(auth_login_blocked_total[1h]))"}]},
+        {"id": 5, "type": "timeseries", "title": "billing_pending_age_seconds", "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [{"refId": "A", "expr": "max(billing_pending_age_seconds)"}]},
+        {"id": 6, "type": "timeseries", "title": "Диалоги и доставки (increase 1h)", "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [
+           {"refId": "A", "expr": "sum(increase(raspisatr_dialogs_total[1h]))", "legendFormat": "dialogs"},
+           {"refId": "B", "expr": "sum(increase(raspisatr_deliveries_total[1h]))", "legendFormat": "deliveries"}
+         ]},
+        {"id": 7, "type": "timeseries", "title": "Цели скрейпа up (dev-raspisatr)", "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [{"refId": "A", "expr": "sum by (service) (up{namespace=\"dev-raspisatr\"})"}]},
+        {"id": 8, "type": "timeseries", "title": "Очередь: возраст готовой задачи, с", "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "targets": [{"refId": "A", "expr": "max(brooq_ready_oldest_age_seconds)"}]}
+      ]
+    }

@@ -1,0 +1,50 @@
+# Kustomize-набор raspisatr для dev-стенда в кластере thefish
+# (design k8s-deploy, решение 23.12.2026: манифесты в homelab-k8s под ArgoCD).
+#
+# Применяется ArgoCD-приложением raspisatr (apps/raspisatr/application.yaml,
+# синк ручной — как у остальных приложений) либо вручную для проверки:
+#   kustomize build k8s/raspisatr | kubectl apply -f -
+#
+# В git НЕТ секретов: Secret'ы raspisatr-db-credentials, raspisatr-dsn,
+# raspisatr-secrets, raspisatr-credentials, raspisatr-tls создаются
+# бутстрапом (см. README, «Первый запуск»).
+#
+# images: тег один на все образы (git sha релиза raspisatr); обновление
+# версии — правка newTag здесь (и коммит), сами манифесты не трогаем.
+# nginx-unprivileged — sidecar-прокси для loopback-контуров (D-6).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - db-cluster.yaml
+  - valkey.yaml
+  - configmaps.yaml
+  - api.yaml
+  - dialog-service.yaml
+  - webui.yaml
+  - ops.yaml
+  - disabled-units.yaml
+  - migrate-jobs.yaml
+  - gateway.yaml
+  - monitoring.yaml
+images:
+  - name: 192.168.88.210:5000/raspisatr-api
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-ops
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-dialog-service
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-webui
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-bot-telegram
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-bot-max
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-mail-relay
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-billing-driver-yookassa
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/raspisatr-migrate
+    newTag: 1de5fdc
+  - name: 192.168.88.210:5000/library/nginx-unprivileged
+    newTag: 1.29-alpine
+    digest: sha256:8059701048a6cc7d64e8ab2812a44be70161bfa9ecfc01d69e95b8ff2a648705

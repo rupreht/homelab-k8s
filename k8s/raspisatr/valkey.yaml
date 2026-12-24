@@ -1,0 +1,81 @@
+# Valkey для raspisatr в dev (design k8s-deploy D-1): сессии диалога
+# (dialog-service) и лимит попыток входа (api) — общие и переживают рестарт
+# пода. Образец — k8s/valkey/examples/valkey.yaml, отличия:
+#
+#   * anonymousAuth: true — Go-код не правится (решение 23.12.2026): клиент
+#     создаётся как redis.NewClient(&redis.Options{Addr: VALKEY_ADDR}) без
+#     пароля и TLS; в границах namespace доступ закрывает Cilium-политика
+#     оператора (6379 — только подам своего namespace);
+#   * standalone: true, replicas: 0 — одиночный сервер без cluster mode;
+#   * PVC 1Gi topolvm-thin-retain, rdb+aof — данные переживают пересоздание
+#     пода; том локальный (TopoLVM без репликации) — потерю данных при
+#     переезде ноды dev допускает (сессии/счётчики восстанавливаются);
+#   * affinity только nuc1/nuc2 (nuc3 отгорожена taint);
+#   * prometheus/serviceMonitor + метка release: monitoring — метрики
+#     Valkey собирает VMAgent `scraper`, алерты оператора работают.
+#
+# Адрес для сервисов: valkey.dev-raspisatr.svc.cluster.local:6379
+apiVersion: hyperspike.io/v1
+kind: Valkey
+metadata:
+  name: valkey
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/part-of: homelab
+spec:
+  standalone: true
+  anonymousAuth: true
+  image: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
+  exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - nuc1
+                  - nuc2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  exporterResources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+  extraConfig: |
+    maxmemory 384mb
+    maxmemory-policy noeviction
+  persistence:
+    mode: rdb+aof
+  storage:
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: topolvm-thin-retain
+      resources:
+        requests:
+          storage: 1Gi
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  networkPolicy:
+    enabled: true
+    type: Cilium
+    metrics:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+  prometheus: true
+  serviceMonitor: true
+  prometheusLabels:
+    release: monitoring
