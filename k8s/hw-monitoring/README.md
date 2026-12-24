@@ -11,8 +11,10 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 
 | Файл | Назначение |
 | --- | --- |
-| `smartctl-exporter.yaml` | ServiceAccount + DaemonSet + Service + ServiceMonitor `smartctl-exporter` (образ `prometheuscommunity/smartctl-exporter:v0.15.0`, privileged, хост-пути `/dev`, `/sys`, `/run/udev`) |
+| `smartctl-exporter.yaml` | ServiceAccount + DaemonSet + Service + ServiceMonitor `smartctl-exporter` (образ `prometheuscommunity/smartctl-exporter:v0.15.0`, privileged + `runAsUser: 0`, хост-пути `/dev`, `/sys`, `/run/udev`, толерация на taint `dedicated=blocked`) |
 | `hw-alerts.yaml` | `PrometheusRule` `hw-monitoring.rules` (группы `hw-cpu.rules`, `hw-fan.rules`, `hw-smart.rules`) — перегрев CPU/дисков, остановка вентилятора, деградация S.M.A.R.T., доступность экспортера |
+| `hw-dashboard.yaml` | ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`) с Grafana-дашбордом «Hardware Health (NUC8)» |
+| `hw-dashboard.json` | Исходный JSON дашборда (встраивается в `hw-dashboard.yaml`) |
 
 ## Предварительные требования
 
@@ -36,9 +38,10 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 ```bash
 kubectl apply -f k8s/hw-monitoring/smartctl-exporter.yaml
 kubectl apply -f k8s/hw-monitoring/hw-alerts.yaml
+kubectl apply -f k8s/hw-monitoring/hw-dashboard.yaml
 ```
 
-Оба `kubectl apply` идемпотентны (повторный запуск безопасен).
+Все три `kubectl apply` идемпотентны (повторный запуск безопасен).
 
 ## Проверка
 
@@ -91,6 +94,25 @@ curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
 
 **Ожидаемо:** 3 серии (`nuc1`, `nuc2`, `nuc3`) со значением `1`.
 
+### Дашборд Grafana
+
+```bash
+kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'
+```
+
+**Ожидаемо:** `1` (метка, по которой sidecar `grafana-sc-dashboard` подхватывает
+ConfigMap). В UI Grafana (`https://grafana.homelab.lan`) дашборд
+«Hardware Health (NUC8)» появляется автоматически после reload sidecar'а
+(~30 с). Проверка через API:
+
+```bash
+PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+kubectl -n monitoring port-forward svc/grafana 3000:80 &
+curl -s -u "admin:$PASS" 'http://localhost:3000/api/search?type=dash-db' | grep -o 'Hardware Health (NUC8)'
+```
+
+**Ожидаемо:** `Hardware Health (NUC8)`.
+
 ## Полезные параметры
 
 | Параметр | Значение | Где |
@@ -121,6 +143,7 @@ curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
 
 ```bash
 kubectl delete -f k8s/hw-monitoring/hw-alerts.yaml
+kubectl delete -f k8s/hw-monitoring/hw-dashboard.yaml
 kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml
 ```
 

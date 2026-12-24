@@ -118,3 +118,20 @@ DaemonSet `smartctl-exporter` SHALL запускать по одному под�
 - **WHEN** выполняют
   `kubectl -n monitoring get prometheusrule hw-monitoring.rules -o jsonpath='{.metadata.labels.release}'`
 - **THEN** вывод — `monitoring`, а `kubectl -n monitoring get vmrule hw-monitoring.rules -o jsonpath='{.status.condition}'` содержит `operational`
+
+### Requirement: Дашборд «Hardware Health (NUC8)» провижинится в Grafana
+
+ConfigMap `monitoring/hw-monitoring-dashboard` SHALL иметь метку
+`grafana_dashboard: "1"` и содержать JSON дашборда с панелями температур CPU
+(coretemp/x86_pkg_temp), частоты CPU, RPM вентилятора, температуры накопителей,
+available spare, percentage used, SMART-статуса, ошибок и наработки; sidecar
+`grafana-sc-dashboard` SHALL подхватить его и провижинить в Grafana.
+
+#### Scenario: Дашборд виден в Grafana
+
+- **WHEN** выполняют
+  `kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'`
+  и `kubectl -n monitoring port-forward svc/grafana 3000:80` с авторизацией
+  admin, затем `curl -s -u admin:$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d) 'http://localhost:3000/api/search?type=dash-db'`
+- **THEN** первый печатает `1`, а второй содержит дашборд с title
+  `Hardware Health (NUC8)` и uid `nuc8-hardware-health`

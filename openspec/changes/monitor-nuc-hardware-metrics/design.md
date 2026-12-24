@@ -88,6 +88,31 @@ smartctl_exporter — `smartctl -d sat` для SATA не работает без
 Решение: **iGPU отдельно не мониторим** — фиксируем в scope (proposal «Out of
 Scope»). Тепловая нагрузка графики косвенно видна по `coretemp`/`thermal_zone`.
 
+### 4. Grafana-дашборд «Hardware Health (NUC8)»
+
+ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`, namespace
+`monitoring`) с JSON дашборда. Попадает в Grafana через sidecar
+`grafana-sc-dashboard` (kiwigrid/k8s-sidecar, контейнер пода `grafana-0`):
+sidecarwatchит ConfigMap с этой меткой во всех namespace, пишет JSON в
+`/tmp/dashboards` и дёргает `POST /api/admin/provisioning/dashboards/reload`.
+Тот же механизм, что у штатных дашбордов kube-prometheus-stack и Hubble
+(`k8s/cilium`).
+
+Панели (datasource-переменная `${DS_PROMETHEUS}`, uid `prometheus` →
+vmselect-metrics):
+
+| Панель | Запрос |
+| --- | --- |
+| Макс. температура ядра CPU (coretemp) | `max by(instance)(node_hwmon_temp_celsius{job="node-exporter",chip="platform_coretemp_0"})` |
+| Температура пакета CPU | `max by(instance)(node_thermal_zone_temp{job="node-exporter",type="x86_pkg_temp"})` |
+| Макс. частота CPU (ГГц) | `max by(instance)(node_cpu_scaling_frequency_hertz{job="node-exporter"}) / 1e9` |
+| Обороты вентилятора fan1 | `min by(instance)(node_hwmon_fan1_rpm{job="node-exporter"})` (на NUC8 пустая — нет драйвера) |
+| Температура накопителей | `smartctl_device_temperature{temperature_type="current"}` |
+| Available Spare / Percentage Used (NVMe) | `smartctl_device_available_spare` / `smartctl_device_percentage_used` |
+| SMART-статус | `smartctl_device_smart_status` (1=OK, 0=FAILED) |
+| Ошибки за час | `increase(smartctl_device_media_errors[1h])` / `increase(smartctl_read_total_uncorrected_errors[1h])` |
+| Наработка | `smartctl_device_power_on_seconds` |
+
 ## Скрейп (ServiceMonitor → VMServiceScrape)
 
 В этом кластере нет `prometheus.yml` в классическом виде: скрейп задаётся
@@ -171,9 +196,10 @@ spec:
 2. Применить `k8s/hw-monitoring/smartctl-exporter.yaml` (DaemonSet + Service +
    ServiceMonitor).
 3. Применить `k8s/hw-monitoring/hw-alerts.yaml` (PrometheusRule).
+4. Применить `k8s/hw-monitoring/hw-dashboard.yaml` (ConfigMap дашборда Grafana).
 
 Откат:
-- `kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml -f k8s/hw-monitoring/hw-alerts.yaml`;
+- `kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml -f k8s/hw-monitoring/hw-alerts.yaml -f k8s/hw-monitoring/hw-dashboard.yaml`;
 - остаётся: образ в registry (не мешает), метрики в VictoriaMetrics (retention 15d,
   исчезнут сами). PVC/Secret не создаются.
 

@@ -29,6 +29,9 @@
   перегрев CPU/диска, остановка вентилятора, деградация S.M.A.R.T.
   (available spare, percentage used, media/uncorrectable errors), потеря
   доступности самого экспортера.
+- Grafana-дашборд «Hardware Health (NUC8)» (`k8s/hw-monitoring/hw-dashboard.yaml`,
+  ConfigMap `hw-monitoring-dashboard` с меткой `grafana_dashboard: "1"`) —
+  подхватывается sidecar'ом `grafana-sc-dashboard` и провижинится в Grafana.
 - Доставка — через существующий Alertmanager (receiver `alerts`, Telegram-релей),
   без новых секретов и маршрутов.
 
@@ -52,7 +55,10 @@
 
 ## Out of Scope
 
-- Дашборды Grafana (отдельная задача; правила и метрики под них готовы).
+- Дашборды Grafana — **реализованы в этом change** (`k8s/hw-monitoring/hw-dashboard.yaml`,
+  ConfigMap `hw-monitoring-dashboard` с меткой `grafana_dashboard: "1"`,
+  дашборд «Hardware Health (NUC8)»: температуры CPU/пакета, частоты, RPM
+  вентилятора, S.M.A.R.T. temp/spare/used/status/errors/power-on).
 - Мониторинг UPS, сети, Mikrotik, внешних датчиков.
 - Изменение существующих `PrometheusRule` (`node-memory-alerts`, `hubble-alerts`,
   `argocd-alerts`) и маршрутов Alertmanager.

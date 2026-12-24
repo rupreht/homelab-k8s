@@ -59,10 +59,27 @@
   Проверка: `kubectl -n monitoring get alertmanager --all-namespaces` → алерт
   в `active`; сообщение в Telegram (или в логах релея `tg-relay`).
 
+## Фаза 3b — Дашборд Grafana
+
+- [x] 3b.1. Создать `k8s/hw-monitoring/hw-dashboard.yaml` (ConfigMap
+  `hw-monitoring-dashboard`, метка `grafana_dashboard: "1"`) с JSON дашборда
+  «Hardware Health (NUC8)» и применить:
+  `kubectl apply -f k8s/hw-monitoring/hw-dashboard.yaml`.
+  Проверка: `kubectl -n monitoring get configmap hw-monitoring-dashboard
+  -o jsonpath='{.metadata.labels.grafana_dashboard}'` → `1`; в логах sidecar
+  `grafana-sc-dashboard` — `Writing /tmp/dashboards/hw-dashboard.json` и
+  `reload: 200 OK`.
+- [x] 3b.2. Проверить, что дашборд виден в Grafana и панели отдают данные:
+  `curl -s -u admin:$PASS 'http://localhost:3000/api/search?type=dash-db'`
+  содержит `Hardware Health (NUC8)`; запрос панелей через
+  `datasources/proxy/uid/prometheus` возвращает непустые серии
+  (`node_hwmon_temp_celsius`, `smartctl_device_temperature`).
+
 ## Фаза 4 — Доводка
 
 - [x] 4.1. Обновить `docs/plan.md` (строка «Наблюдаемость»): добавить
-  `smartctl-exporter` DaemonSet и правила `hw-monitoring.rules`.
+  `smartctl-exporter` DaemonSet, правила `hw-monitoring.rules` и Grafana-дашборд
+  «Hardware Health (NUC8)».
 - [x] 4.2. Обновить `docs/versions.md`: пин `smartctl-exporter:v0.15.0` и
   digest, строка в таблице образов.
 - [x] 4.3. Создать `k8s/hw-monitoring/README.md` по шаблону `.clinerules/IaC.md`
