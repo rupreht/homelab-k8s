@@ -1619,6 +1619,29 @@ upstream. Просканированы 40 образов (все работаю�
    выводы из advisories/release notes; 171/169 no-DSA находок Debian — принятый
    риск stable, не действие.
 
+### 2026-12-24 — TLS Let's Encrypt для raspisatr (`raspisatr-letsencrypt-tls`)
+
+Новых пинов нет (cert-manager v1.21.3 уже установлен). Сертификат
+`raspisatr.homelab.rupreht.ru` переведён с `homelab-ca` на Let's Encrypt (prod)
+без публичного входа:
+
+```bash
+kubectl apply -f k8s/raspisatr/tls/letsencrypt.yaml
+kubectl get clusterissuer letsencrypt-prod          # READY=True (ACME-аккаунт зарегистрирован)
+kubectl -n gateway-system wait certificate/raspisatr-tls --for=condition=Ready --timeout=5m
+kubectl -n gateway-system get certificate raspisatr-tls -o jsonpath='{.spec.duration}{" "}{.spec.renewBefore}'   # 2160h 720h
+echo | openssl s_client -connect 192.168.88.214:443 -servername raspisatr.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer -dates -ext subjectAltName
+curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/app/login   # 200 0
+```
+
+Проверено 24.12.2026: `issuer=C=US, O=Let's Encrypt, CN=YR1`,
+`subject=CN=raspisatr.homelab.rupreht.ru`, `notBefore=Dec 24 11:02:04 2026 GMT`,
+`notAfter=Mar 24 11:02:03 2027 GMT`, SAN `DNS:raspisatr.homelab.rupreht.ru`;
+`curl` без `-k` — `200 0`; TXT `_acme-challenge.raspisatr.homelab.rupreht.ru`
+удалён solver'ом; WAN-правила не менялись, публичная A-запись в Cloudflare не
+трогалась. DNS-01 через Cloudflare (Secret `cert-manager/cloudflare-api-token`),
+ACME-ключ `letsencrypt-prod-account-key` переиспользован, email `git@rupreht.ru`.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

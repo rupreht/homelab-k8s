@@ -1,0 +1,55 @@
+# TLS Let's Encrypt для raspisatr (change raspisatr-letsencrypt-tls).
+#
+# Выпуск через cert-manager по DNS-01 (Cloudflare, зона rupreht.ru): публичный
+# вход в кластер не нужен (WAN-порты закрыты, change retire-public-gateway) —
+# валидация Let's Encrypt подтверждается временной TXT-записью
+# _acme-challenge.raspisatr.homelab.rupreht.ru в Cloudflare.
+#
+# Секреты (в git нет, созданы при установке cert-manager, ns cert-manager):
+#   * cloudflare-api-token — ключ api-token (Zone rupreht.ru: DNS Edit + Zone Read);
+#   * letsencrypt-prod-account-key — ACME-ключ аккаунта Let's Encrypt (prod),
+#     переиспользуется существующий.
+#
+# Certificate создаёт/продлевает Secret gateway-system/raspisatr-tls, на который
+# ссылается listener https-raspisatr Gateway raspisatr-gateway (gateway.yaml);
+# Gateway перечитывает Secret без рестарта. Ручной сертификат homelab-ca
+# (k8s/raspisatr/tls/issue-cert.sh) — аварийный fallback.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: git@rupreht.ru
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - dns01:
+          cloudflare:
+            # Secret читается в ns cert-manager (cluster-resource-namespace).
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: raspisatr-tls
+  # Secret raspisatr-tls должен лежать в ns Gateway — gateway-system.
+  namespace: gateway-system
+  labels:
+    app.kubernetes.io/part-of: homelab
+    app.kubernetes.io/name: raspisatr
+spec:
+  secretName: raspisatr-tls
+  duration: 2160h      # 90 дней (срок Let's Encrypt)
+  renewBefore: 720h    # продление за 30 дней до истечения
+  dnsNames:
+    - raspisatr.homelab.rupreht.ru
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: letsencrypt-prod
