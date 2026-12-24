@@ -2,8 +2,11 @@
 
 OIDC-провайдер лаборатории: `https://sso.homelab.lan` (LB-IP `192.168.88.211`),
 realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
-группы `k8s-admins` и `k8s-dev-*` как источник RBAC. Решение, риски и порядок
-применения — `openspec/changes/oidc-dev-namespaces/design.md` (решения 1–3, 8).
+клиенты `argocd` (Argo CD) и `grafana` (Grafana, change
+`grafana-sso-keycloak`) — confidential, группы `k8s-admins`, `grafana-users` и
+`k8s-dev-*` как источник RBAC/ролей. Решение, риски и порядок
+применения — `openspec/changes/oidc-dev-namespaces/design.md` (решения 1–3, 8),
+для Grafana — `openspec/changes/grafana-sso-keycloak/`.
 
 ## Файлы
 
@@ -13,7 +16,7 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
 | `deployment.yaml` | `Deployment` IdP (одна реплика, `nodeAffinity` только `nuc1`/`nuc2`): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды; ресурсы `requests 250m/512Mi`, `limits 4 CPU/2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с), `readinessProbe.timeoutSeconds: 5` (change `nuc3-node-memory-resilience`, design D8) |
 | `db-cluster.yaml` | `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`) |
 | `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
-| `realm-homelab.json` | импорт realm `homelab`: клиент `kubernetes`, маппер audience, группы (шаг 2.5) |
+| `realm-homelab.json` | импорт realm `homelab`: клиенты `kubernetes`/`argocd`/`grafana`, мапперы audience/preferred_username, группы (шаг 2.5; `grafana`/`grafana-users` — change `grafana-sso-keycloak`) |
 | `tls/homelab-ca.crt` | публичный сертификат лабораторного CA `homelab-ca` (в git) |
 | `tls/issue-cert.sh` | выпуск серверного сертификата `sso.homelab.lan` от `homelab-ca` (ключи вне git) |
 | `README.md` | этот документ |
@@ -294,6 +297,84 @@ keycloak-admin-private-only` (`Valid: True`): с ноутбука LAN (`192.168.
 > `sso.homelab.rupreht.ru` и объекты `public-gateway` удалены; единственный вход —
 > LAN `https://sso.homelab.lan` через `keycloak-gateway` (`.211`), discovery отдаёт
 > `issuer=https://sso.homelab.lan/realms/homelab`.
+
+## Клиенты и группы realm для SSO (живой realm)
+
+`k8s/keycloak/realm-homelab.json` импортируется только при первом подъёме;
+живой realm `homelab` приводится к нему командами Admin REST (или консолью).
+Для `grafana` (change `grafana-sso-keycloak`) нужны: группа `grafana-users`,
+клиент `grafana` (confidential, redirect
+`https://grafana.homelab.lan/login/generic_oauth`, scopes
+`profile,email,groups`, мапперы `preferred_username` и `audience-grafana`,
+`post.logout.redirect.uris: https://grafana.homelab.lan/*`) и его client
+secret — в git секрет не попадает, переносится в Secret
+`monitoring/grafana-oauth` (ключ `GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`, команда —
+[`../monitoring/README.md`](../monitoring/README.md), «Установка», шаг 2.6).
+
+Доступ к Admin REST — только из приватных сетей
+(`CiliumClusterwideNetworkPolicy`); токен — из realm `master` (учётная запись
+постоянного администратора оператора). Если постоянного администратора под
+рукой нет, используется штатная процедура Keycloak 26 — временный админ в
+`master` (удалить после работ):
+
+```bash
+# временный админ в master (в поде Keycloak; health/metrics/http выключены,
+# чтобы не конфликтовать с портом 9000 уже запущенного сервера)
+kubectl -n keycloak exec deploy/keycloak -- env KC_TMP_ADMIN_PASSWORD='<temp-password>' \
+  KC_HEALTH_ENABLED=false KC_METRICS_ENABLED=false KC_HTTP_ENABLED=false \
+  /opt/keycloak/bin/kc.sh bootstrap-admin user \
+  --username grafana-sso-temp --password:env KC_TMP_ADMIN_PASSWORD --no-prompt
+```
+
+```bash
+# токен администратора (master realm)
+ADMIN_TOKEN=$(curl -fsS -X POST https://sso.homelab.lan/realms/master/protocol/openid-connect/token \
+  -d client_id=admin-cli --data-urlencode username="$KC_ADMIN_USER" \
+  --data-urlencode password="$KC_ADMIN_PASSWORD" -d grant_type=password | jq -r .access_token)
+
+# группа grafana-users (create-if-missing)
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+  'https://sso.homelab.lan/admin/realms/homelab/groups?search=grafana-users' \
+  | jq -e 'any(.[]; .name=="grafana-users")' >/dev/null \
+  || curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+    -d '{"name":"grafana-users"}' https://sso.homelab.lan/admin/realms/homelab/groups
+
+# клиент grafana (create-if-missing / update): payload — объект из realm-homelab.json
+python3 - <<'PY' > /tmp/grafana-client.json
+import json; d=json.load(open('k8s/keycloak/realm-homelab.json'))
+print(json.dumps(next(c for c in d['clients'] if c['clientId']=='grafana'), ensure_ascii=False))
+PY
+CID=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+  'https://sso.homelab.lan/admin/realms/homelab/clients?clientId=grafana' | jq -r '.[0].id // empty')
+if [ -z "$CID" ]; then
+  curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+    --data @/tmp/grafana-client.json https://sso.homelab.lan/admin/realms/homelab/clients
+  CID=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+    'https://sso.homelab.lan/admin/realms/homelab/clients?clientId=grafana' | jq -r '.[0].id')
+else
+  curl -fsS -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+    --data @/tmp/grafana-client.json "https://sso.homelab.lan/admin/realms/homelab/clients/$CID"
+fi
+rm -f /tmp/grafana-client.json
+
+# client secret (в git не печатать; перенести в Secret monitoring/grafana-oauth)
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "https://sso.homelab.lan/admin/realms/homelab/clients/$CID/client-secret" | jq -r .value
+```
+
+**Требования к пользователям realm (SSO-клиенты: Grafana и др.):** у
+пользователя должны быть уникальный `email` (например `<логин>@homelab.lan`) и
+`emailVerified: true` — Grafana generic_oauth без claim `email` не создаёт
+учётную запись (вход отклоняется); `email` задаётся при создании/правке
+пользователя в консоли или Admin REST. Пароли — вне git, не менее 12 символов
+с 1 спецсимволом (действующая `passwordPolicy` живого realm).
+
+Проверка (факт `24.12.2026`): клиент `grafana` — `publicClient: false`,
+`redirectUris: [https://grafana.homelab.lan/login/generic_oauth]`,
+`defaultClientScopes: [profile, groups, email]`, мапперы `preferred_username`,
+`audience-grafana`; группа `grafana-users` есть; в id_token/userinfo приходит
+claim `groups` (`["grafana-users"]` у тестового пользователя); временный
+админ `grafana-sso-temp` после работ удалён.
 
 ## Перевыпуск сертификата
 

@@ -6,7 +6,10 @@
 внешних зависимостей пинятся»).
 
 Дата последней проверки: **24.12.2026** — сверка пинов репозитория с живым
-кластером (новых пинов нет, апгрейдов не выполняли) и обзор upstream:
+кластером (новых пинов нет, апгрейдов не выполняли; вечером 24.12.2026 —
+change `grafana-sso-keycloak`: вход Grafana через Keycloak, новых пинов нет —
+чарт `kube-prometheus-stack` 96.8.1 / Grafana 13.4.0-distroless без изменений)
+и обзор upstream:
 доступны более новые версии (Kubernetes 1.38.0, Cilium 1.20.6, чарт `argo-cd`
 10.20.14 с appVersion v3.6.7, cert-manager v1.22.0, keycloakx 7.4.1,
 kube-prometheus-stack 96.9.5, loki 7.8.0, kube-vip v1.3.3, containerd 2.4.4,
@@ -1712,6 +1715,47 @@ https://foo.homelab.rupreht.ru/                 -> 404 Not Found (bg1/us3, TLS �
 
 Runbook — [`../k8s/raspisatr/README.md`](../k8s/raspisatr/README.md),
 [`../mikrotik/README.md`](../mikrotik/README.md).
+
+### 2026-12-24 — Вход Grafana через Keycloak (`grafana-sso-keycloak`)
+
+Новых пинов нет: чарт `kube-prometheus-stack` **96.8.1** (subchart `grafana`
+15.4.1, Grafana **13.4.0-distroless** — дайджест из
+`images/common/images.list`) и образы мониторинга не менялись; `generic_oauth` —
+встроенный провайдер Grafana (плагины не ставятся, закрытый контур не
+затронут).
+
+Проверено 24.12.2026 на живом кластере:
+
+- Keycloak realm `homelab` (живой, через Admin REST; временный админ `master`
+  создан `kc.sh bootstrap-admin user` и удалён): группа `grafana-users`,
+  клиент `grafana` (`publicClient: false`, redirect
+  `https://grafana.homelab.lan/login/generic_oauth`, scopes
+  `profile,email,groups`, мапперы `preferred_username`/`audience-grafana`); в
+  id_token/userinfo — claim `groups` (`["grafana-users"]`); `realm-homelab.json`
+  обновлён (без `secret`).
+- `monitoring`: ConfigMap `grafana-oauth-ca` (публичный `homelab-ca.crt`, 1789
+  байт), Secret `grafana-oauth` (`GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`);
+  `helm upgrade` (ревизия 23, чарт 96.8.1) с `server.root_url`,
+  `auth.generic_oauth` (issuer `https://sso.homelab.lan/realms/homelab`,
+  `client_id: grafana`, `role_attribute_path`, `role_attribute_strict: true`,
+  `allow_sign_up: true`, `tls_client_ca: /etc/grafana/certs/homelab-ca.crt`,
+  `signout_redirect_url`), `envFromSecret`, `extraConfigmapMounts`;
+  `kubectl -n monitoring get sts grafana` → `1/1`; повторный `helm upgrade` не
+  менял generation/revision пода.
+- Вход (Authorization Code через форму Keycloak, curl с cookie-jar):
+  `gv-test` (`grafana-users`) → `login=gv-test`, `role=Viewer`; `ga-test`
+  (`k8s-admins`, затем обе группы) → `role=Admin`, `isGrafanaAdmin=false`;
+  `gn-test` (без групп) → callback `302 /login`, `/api/user` `401`, в
+  `/api/org/users` записи нет; повторный вход `gv-test` не дублирует запись;
+  `/login/generic_oauth` → `302` на Keycloak с `redirect_uri`
+  `https://grafana.homelab.lan/login/generic_oauth`; break-glass `admin`
+  (basic auth) → `/api/user` `200`, `login=admin`, `isGrafanaAdmin=true`; logout
+  → `302` на `https://sso.homelab.lan/realms/homelab/protocol/openid-connect/logout?...post_logout_redirect_uri=https%3A%2F%2Fgrafana.homelab.lan%2Flogin`.
+- Откат (values без SSO + удаление Secret/ConfigMap) → `/login/generic_oauth`
+  `302 /login`, `admin` `200`; возврат SSO проверен. Временные пользователи
+  (`gv-test`/`ga-test`/`gn-test` и их записи Grafana) и временный админ удалены.
+- Runbook: `k8s/monitoring/README.md`, `k8s/keycloak/README.md`,
+  `docs/plan.md`; change `openspec/changes/grafana-sso-keycloak/`.
 
 ## 5. Как проверить самому
 

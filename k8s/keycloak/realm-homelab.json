@@ -241,6 +241,63 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "grafana",
+      "name": "Grafana",
+      "baseUrl": "https://grafana.homelab.lan/",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "https://grafana.homelab.lan/login/generic_oauth"
+      ],
+      "webOrigins": [
+        "https://grafana.homelab.lan"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "https://grafana.homelab.lan/*"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "groups"
+      ],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "preferred_username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "audience-grafana",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "grafana",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "groups": [
@@ -251,6 +308,10 @@
     {
       "name": "k8s-postgresql-cnpg-clients",
       "path": "/k8s-postgresql-cnpg-clients"
+    },
+    {
+      "name": "grafana-users",
+      "path": "/grafana-users"
     }
   ],
   "users": []
