@@ -48,18 +48,20 @@
 сохраняются; для dev-стенда допустимо). Альтернатива — sync ArgoCD-приложения
 `raspisatr` после мержа PR.
 
-### 2. Telegram-шаблон: под в скобках после namespace
+### 2. Telegram-шаблон: под и контейнер в скобках после namespace
 
 `telegram.tmpl` (обе строки — FIRING и RESOLVED):
-`[namespace/pod]`, если есть оба; `[namespace]`, если пода нет; `[pod]`, если
-нет namespace. Реализация — вложенные `with index $a.Labels "pod"` внутри
-блока namespace. Формат сохраняет прежний вид для алертов без пода
+`[namespace/pod/container]`, отсутствующие метки опускаются (`[namespace/pod]`,
+`[namespace]`, `[pod/container]`, `[pod]`, `[container]`, без скобок, если нет
+ни одной). Реализация — вложенные `with index $a.Labels "pod"` и
+`index $a.Labels "container"` внутри блока namespace с fallback для алертов без
+namespace. Формат сохраняет прежний вид для алертов без пода/контейнера
 (например, `KubeCPUQuotaOvercommit`) и не увеличивает длину сообщения
 существенно (лимит Telegram 4096 проверяется bounded-шаблоном: до 5+5 строк).
 
 Проверка рендера без отправки в чат:
 `amtool template render` в поде Alertmanager с `--template.glob` и JSON-данными
-алерта (см. tasks) — ожидаем строку с `[dev-raspisatr/valkey-0]`.
+алерта (см. tasks) — ожидаем строку с `[dev-raspisatr/valkey-0/metrics]`.
 
 Применение: `helm upgrade --install monitoring prometheus-community/kube-prometheus-stack --version 96.8.1 --namespace monitoring -f k8s/monitoring/kube-prometheus-stack-values.yaml`
 (чарт из `/opt/offline/charts/kube-prometheus-stack-96.8.1.tgz` в закрытом

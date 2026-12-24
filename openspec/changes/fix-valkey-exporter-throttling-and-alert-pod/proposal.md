@@ -20,9 +20,9 @@
   упирался в CFS-квоту при 100m (~90% активных периодов) и 300m (~50%); с
   лимитом 1 CPU `CPUThrottlingHigh` по `valkey-0` перестаёт срабатывать.
 - `k8s/monitoring/kube-prometheus-stack-values.yaml` (`telegram.tmpl`): в
-  строках FIRING/RESOLVED показывать под рядом с namespace —
-  `[namespace/pod]`, при отсутствии namespace — `[pod]`; алерты без метки `pod`
-  (cluster-level) выводятся как раньше.
+  строках FIRING/RESOLVED показывать под и контейнер рядом с namespace —
+  `[namespace/pod/container]` (отсутствующие части опускаются); алерты без
+  меток `pod`/`container` (cluster-level) выводятся как раньше.
 - Документация: `k8s/monitoring/README.md`, `k8s/raspisatr/README.md` —
   описание формата сообщения и ресурсов экспортёра, команды проверки.
 
@@ -35,7 +35,8 @@
 ### Modified Capabilities
 
 - `observability/alerting-resilience`: требование к Telegram-уведомлению
-  идентифицировать под (метка `pod`) в строках FIRING/RESOLVED.
+  идентифицировать под и контейнер (метки `pod`, `container`) в строках
+  FIRING/RESOLVED.
 
 ## Impact
 
@@ -55,7 +56,7 @@
   `KubeCPUQuotaOvercommit` — алерт по переподписке квот осознанно остаётся как
   есть (решение оператора 24.12.2026).
 - Добавление метки `cluster` в метрики/правила и правка аннотаций штатных
-  правил (`description`/`summary`) — вместо этого имя пода в шаблоне Telegram.
+  правил (`description`/`summary`) — вместо этого под/контейнер в шаблоне Telegram.
 - Изменение ресурсов контейнера `valkey` (не троттлится) и логики
   `valkey-sidecar`.
 - Изменения правил `CPUThrottlingHigh` (порог 25%), `inhibit_rules` и

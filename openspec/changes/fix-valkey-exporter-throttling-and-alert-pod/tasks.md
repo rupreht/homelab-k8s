@@ -31,20 +31,22 @@
   `ALERTS{...alertstate="firing"}` — пустой список, алерт погас; проверка в
   README `k8s/raspisatr/README.md`.
 
-## 3. Telegram: имя пода в уведомлении [US2]
+## 3. Telegram: под и контейнер в уведомлении [US2]
 
 - [x] 3.1 В `k8s/monitoring/kube-prometheus-stack-values.yaml` (`telegram.tmpl`)
-  добавить `pod` в строки FIRING и RESOLVED: `[namespace/pod]`, при отсутствии
-  namespace — `[pod]`; обновить комментарий. Проверка: `rg -n 'Labels "pod"'
-  k8s/monitoring/kube-prometheus-stack-values.yaml` → 2 вхождения.
-  **Выполнено**: два вхождения (строки FIRING и RESOLVED).
+  добавить `pod` и `container` в строки FIRING и RESOLVED:
+  `[namespace/pod/container]` (отсутствующие части опускаются); обновить
+  комментарий. Проверка: `rg -n 'Labels "(pod|container)"'
+  k8s/monitoring/kube-prometheus-stack-values.yaml` → 2 строки (pod и
+  container в каждой). **Выполнено**: 2 строки × 2 метки (FIRING и RESOLVED).
 - [x] 3.2 Проверить рендер шаблона без отправки в чат: JSON-данные алерта
   подать в `amtool template render --template.glob='/etc/alertmanager/config/*.tmpl'
   --template.text='{{ template "telegram.bounded.message" . }}'
   --template.data=/dev/stdin` в поде Alertmanager → строка
-  `• CPUThrottlingHigh [dev-raspisatr/valkey-0] (info): ...`; для данных без
-  `pod` → `• KubeCPUQuotaOvercommit (warning): ...`. **Выполнено**: рендер
-  выдал `• CPUThrottlingHigh [dev-raspisatr/valkey-0] (info): Processes
+  `• CPUThrottlingHigh [dev-raspisatr/valkey-0/metrics] (info): ...`; для данных
+  без `pod`/`container` → `• KubeCPUQuotaOvercommit (warning): ...`.
+  **Выполнено** (повторно после добавления container, 24.12.2026): рендер
+  выдал `• CPUThrottlingHigh [dev-raspisatr/valkey-0/metrics] (info): Processes
   experience elevated CPU throttling.` и `• KubeCPUQuotaOvercommit (warning):
   Cluster has overcommitted CPU resource requests.`
 - [x] 3.3 Применить values: `helm upgrade --install monitoring
@@ -52,12 +54,13 @@
   monitoring -f k8s/monitoring/kube-prometheus-stack-values.yaml` (в закрытом
   контуре — `/opt/offline/charts/kube-prometheus-stack-96.8.1.tgz`); проверка:
   `kubectl -n monitoring get secret alertmanager-monitoring-kube-prometheus-alertmanager
-  -o jsonpath='{.data.telegram\.tmpl}' | base64 -d | rg -c 'Labels "pod"'`
+  -o jsonpath='{.data.telegram\.tmpl}' | base64 -d | rg -c 'Labels "(pod|container)"'`
   → > 0, обе реплики Alertmanager `Running`, `helm -n monitoring history
-  monitoring --max 1` → `deployed`. **Выполнено**: релиз revision 24
-  `deployed`, в секрете `telegram.tmpl` 2 вхождения, сгенерированный секрет
-  содержит новый шаблон, обе реплики `2/2 Running`; `amtool template render`
-  в поде подтвердил новый формат (kubelet обновил смонтированный файл ~1 мин).
+  monitoring --max 1` → `deployed`. **Выполнено** (24.12.2026): релизы
+  revision 24 и 25 `deployed`, в секрете `telegram.tmpl` 2 строки с
+  `pod` и `container` (FIRING/RESOLVED), сгенерированный секрет содержит новый
+  шаблон, обе реплики `2/2 Running`; `amtool template render` в поде
+  подтвердил новый формат (kubelet обновил смонтированный файл).
 
 ## 4. Документация и доводка
 
