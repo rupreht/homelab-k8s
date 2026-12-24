@@ -682,7 +682,25 @@ VMAlert в Telegram приходит ровно одно сообщение (`al
 {integration="telegram"}` +1, `failed_total` не растёт). Длинная группа (>5
 алертов в одном namespace) доставляется ограниченным шаблоном
 `telegram.bounded.message` (до 5 firing + 5 resolved, без fallback-ошибки
-«message length exceeds Telegram limits»).
+«message length exceeds Telegram limits»). В строках FIRING/RESOLVED под и
+контейнер выводятся рядом с namespace — `[namespace/pod/container]`
+(отсутствующие части опускаются: `[namespace/pod]`, `[namespace]`,
+`[pod/container]`, `[pod]`, `[container]`); метка `cluster` в метриках пустая,
+поэтому вместо имени кластера в уведомлении идентифицируются под и контейнер. Проверка
+рендера без отправки в чат (после helm upgrade, в поде Alertmanager):
+
+```bash
+kubectl -n monitoring exec -i alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- \
+  amtool template render --template.glob='/etc/alertmanager/config/*.tmpl' \
+  --template.text='{{ template "telegram.bounded.message" . }}' --template.data=/dev/stdin <<'EOF'
+{"receiver":"alerts","status":"firing","alerts":[{"status":"firing","labels":{"alertname":"CPUThrottlingHigh","namespace":"dev-raspisatr","pod":"valkey-0","container":"metrics","severity":"info"},"annotations":{"summary":"Processes experience elevated CPU throttling."},"fingerprint":"test"}],"groupLabels":{},"commonLabels":{},"commonAnnotations":{},"version":"4","groupKey":"{}:{}","truncatedAlerts":0}
+EOF
+# Ожидаемо: • CPUThrottlingHigh [dev-raspisatr/valkey-0/metrics] (info): Processes experience elevated CPU throttling.
+```
+
+Секрет `alertmanager-monitoring-kube-prometheus-alertmanager` хранит шаблон
+ключом `telegram.tmpl`; оператор копирует его в `...-generated`, kubelet
+обновляет подмонтированный файл в подах ~1 минуту (рестарт не нужен).
 
 Алерты, доставка в Telegram и dead-man switch (`Watchdog` → `/heartbeat`):
 см. [`alert-delivery/README.md`](alert-delivery/README.md), разделы «Проверка»
@@ -860,13 +878,13 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 
 | Параметр | Где | Значение |
 |---|---|---|
-| Хранилище метрик | `victoriametrics.yaml` (`VMCluster` `metrics`) | `replicationFactor: 2`, `retentionPeriod: 15d`, `vmstorage` ×2 по PVC 10Gi `topolvm-thin-retain` (anti-affinity + `nodeAffinity` `nuc1`/`nuc2`), `vminsert` (Recreate/rolling `maxUnavailable: 1`, иначе дедлок выката при hard anti-affinity) и `vmselect` ×2 (`nuc1`/`nuc2`), `dedup.minScrapeInterval: 30s` |
+| Хранилище метрик | `victoriametrics.yaml` (`VMCluster` `metrics`) | `replicationFactor: 2`, `retentionPeriod: 15d`, `vmstorage` ×2 по PVC 10Gi `topolvm-thin-retain` (anti-affinity + `nodeAffinity` `nuc1`/`nuc2`, CPU `requests 200m`/`limits 1500m` — снят `CPUThrottlingHigh` 23–27%, change `fix-valkey-exporter-throttling-and-alert-pod`), `vminsert` (Recreate/rolling `maxUnavailable: 1`, иначе дедлок выката при hard anti-affinity) и `vmselect` ×2 (`nuc1`/`nuc2`), `dedup.minScrapeInterval: 30s` |
 | Сбор метрик | `victoriametrics.yaml` (`VMAgent` `scraper`) | 2 реплики, `scrapeInterval: 30s`, селекторы `release: monitoring` во всех namespace, `remoteWrite` → `vminsert-metrics:8480/insert/0/prometheus` |
 | Правила алертов | `victoriametrics.yaml` (`VMAlert` `ruler`) | 2 реплики, `evaluationInterval: 30s`, `datasource` → `vmselect-metrics:8481/select/0/prometheus`, правило-селектор `release: monitoring`, `rollingUpdate.maxUnavailable: 1` (иначе hard anti-affinity + `maxSurge: 1` дают дедлок выката), notifiers → обе реплики `alertmanager-...-{0,1}.alertmanager-operated:9093` (не ClusterIP: Alertmanager не gossip-ит сами алерты; при смене `replicas` обновить список) |
 | Ссылка Source алертов | `victoriametrics.yaml` (`VMAlert` `ruler.spec.extraArgs`) | `external.url: https://grafana.homelab.lan`, `external.alert.source` — шаблон Grafana Explore с `datasource: prometheus`, выражением алерта (`{{ .Expr|jsonEscape|queryEscape }}`) и `from` = `{{ .ActiveAt.UnixMilli }}`; без этих флагов `generatorURL` — локальный `http://vmalert-ruler-...:8080/vmalert/alert?...` |
 | Конвертация CRD | `victoria-metrics-operator-values.yaml` | `operator.enable_converter_ownership: true` — `ServiceMonitor`/`PodMonitor`/`PrometheusRule` → `VMServiceScrape`/`VMPodScrape`/`VMRule` с ownerReferences |
 | Prometheus | `kube-prometheus-stack-values.yaml` | `prometheus.enabled: false` (Prometheus выведен; CRD, правила, дашборды, ServiceMonitor'ы сохранены) |
-| Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов) |
+| Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов, `[namespace/pod/container]` при наличии меток) |
 | Скрейп control-plane | `victoriametrics.yaml` + values чарта | SA/Secret/ClusterRole `victoriametrics-scrape` / `victoriametrics-scrape-token` (kubelet, apiserver, controller-manager, scheduler, etcd, coredns); метрики компонентов слушают `0.0.0.0` (`10257`/`10259`/`2381`) через `kubeadm-config` (`patch-kubeadm-config-metrics.py`) и static-манифесты (`enable-control-plane-metrics.sh`) |
 | Grafana datasource | `kube-prometheus-stack-values.yaml` | `grafana.sidecar.datasources.url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, `defaultDatasourceScrapeInterval: 30s` |
 | Retention логов | `loki-values.yaml` (`loki.limits_config` / `compactor`) | `168h`, compactor `retention_enabled: true`, `delete_request_store: filesystem` |
@@ -889,13 +907,15 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 |---|---|
 | `kubectl -n monitoring get pods` — `ContainerCreating` надолго | медленная загрузка образа с docker.io; прогресс — `kubectl -n monitoring describe pod <pod>` (события `Pulling/Pulled`); в закрытом контуре образы должны быть в containerd/приватном registry |
 | `helm upgrade victoria-metrics-operator` → `no matches for kind "VMServiceScrape" ... ensure CRDs are installed first` | CRD ставятся из шаблонов того же релиза раньше CR; в values должно быть `crds.plain: true` (CRD из subchart `crds/` применяются Helm до шаблонов) |
-| `kubectl rollout status statefulset/vmstorage-metrics` → `only available for RollingUpdate` | StatefulSet VictoriaMetrics создаётся с `OnDelete`-стратегией; готовность проверять `kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s` |
+| `kubectl rollout status statefulset/vmstorage-metrics` → `only available for RollingUpdate` | StatefulSet VictoriaMetrics создаётся с `OnDelete`-стратегией; готовность проверять `kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s`; после изменения `vmcluster.spec.vmstorage.resources` оператор пересоздаёт поды по одному сам (24.12.2026: `vmstorage-metrics-0` → `-1` с новым лимитом) |
+| `CPUThrottlingHigh` по `vmstorage` в `monitoring` (23–27% при старом лимите 500m) | проверять квоту CPU пода: `kubectl -n monitoring get pod -l app.kubernetes.io/name=vmstorage -o jsonpath='{range .items[*]}{.metadata.name}={.spec.containers[0].resources.limits.cpu}{"\n"}{end}'` → оба `1500m`; throttling — PromQL из `k8s/raspisatr/README.md` (для `namespace="monitoring",container="vmstorage"`) должен быть < 25 |
 | В логах `vmagent`/`vmalert` старта `lookup vminsert-metrics ... no such host` | оператор создаёт `vminsert` последним (после готовности `vmstorage`/`vmselect`); предупреждения временные, исчезают после создания сервиса; если остаются — проверить `kubectl -n monitoring get svc vminsert-metrics` и статус `VMCluster` |
 | В логах `vmalert`/`vmagent` ошибки скрейпа `kube-scheduler`/`kube-controller-manager`/`kube-etcd` `connection refused`, алерты `TargetDown`/`...InstanceUnreachable`/`etcd*` в `kube-system` | метрики control-plane слушают `127.0.0.1` (kubeadm-дефолт), а ServiceMonitor'ы скрейпят `InternalIP` `10.10.200.11–13`; проверить `sudo ss -ltn | rg ':(10257|10259|2381)\s'` на нодах — должно быть `0.0.0.0`/`*`; применить `python3 k8s/monitoring/patch-kubeadm-config-metrics.py` и `sudo bash enable-control-plane-metrics.sh` по одной ноде (`nuc1` → `nuc2` → `nuc3`) |
 | После запуска `enable-control-plane-metrics.sh` нода на 2–3 минуты `NotReady`, `kube-apiserver` в `CrashLoopBackOff`, в `kubectl -n kube-system get pods` `etcd`/`kube-scheduler`/`kube-controller-manager` временно `Pending`/`0/1` | рестарт etcd из-за смены манифеста временно лишает локальный `kube-apiserver` etcd на `127.0.0.1:2379`: liveness-проба `500` → kubelet перезапускает apiserver → kubelet не может обновить lease/статусы; кворум etcd 2/3 сохраняется (остальные ноды `Ready`), нода восстанавливается сама за 2–3 минуты (наблюдалось на `nuc2`/`nuc3` 20.12.2026). Скрипт ждёт до 360 с (`etcd healthy`, 3 `started`, порты на `0.0.0.0`); дождаться `Node Ready` перед следующей нодой, не прерывать на середине |
 | Рассинхрон: `/api/v2/alerts` у реплик Alertmanager разный (одна с алертами, вторая пустая; в LAN-UI то N алертов, то 0) | gossip-кластер Alertmanager реплицирует только silences и notification log, не сами алерты; VMAlert должен слать в каждую реплику. Проверить `kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.notifiers[*].url}'` — должны быть оба per-pod URL `...-{0,1}.alertmanager-operated:9093` (не ClusterIP `monitoring-kube-prometheus-alertmanager:9093`); см. «Проверка» |
 | Запрос `vmselect` возвращает `isPartial: true` | одна из `vmstorage` недоступна (нормально при потере ноды); с `replicationFactor: 2` данные сохранены на второй ноде; после возврата ноды `isPartial` пропадает |
 | В логах Alertmanager `message length exceeds Telegram limits` / в чате fallback «Alertmanager notification could not be sent…» | при `parse_mode: HTML` Alertmanager v0.35.1 не усекает длинный текст; должен использоваться ограниченный шаблон `message: '{{ template "telegram.bounded.message" . }}'` и `alertmanager.templateFiles.telegram.tmpl` (до 5 firing + 5 resolved) — проверить сгенерированный конфиг и секрет `alertmanager-monitoring-kube-prometheus-alertmanager-generated` |
+| В Telegram не видно имя пода/контейнера в алерте | шаблон `telegram.tmpl` в `kube-prometheus-stack-values.yaml` должен выводить `[namespace/pod/container]`: проверить `kubectl -n monitoring get secret alertmanager-monitoring-kube-prometheus-alertmanager -o jsonpath='{.data.telegram\.tmpl}' | base64 -d | rg 'Labels "(pod|container)"'` и сгенерированный `...-generated` (kubelet обновляет файл в подах до ~1 мин, рестарт не нужен); рендер — `amtool template render`, см. «Проверка» |
 | Упал скрейп `apiserver`/`kubelet` (`up=0`, 401/403) | ServiceMonitor'ы чарта ссылаются на Secret `victoriametrics-scrape-token`; проверить SA/Secret/ClusterRole `victoriametrics-scrape` в `victoriametrics.yaml` (`kubectl -n monitoring get secret victoriametrics-scrape-token`) и значения `authorization.credentials.name` в values чарта |
 | `otel-agent` в `CrashLoopBackOff`, в логах `storage extension 'file_storage' not found` | расширение не перечислено в `service.extensions` (в `otel-collectors.yaml` должно быть `extensions: [file_storage]`) |
 | `otel-agent` в логах `pods is forbidden ... cannot list pods` | у оператора нет прав создавать RBAC коллекторов: `manager.createRbacPermissions: true`, затем `kubectl -n monitoring rollout restart deploy/opentelemetry-operator` (после рестарта появляется `ClusterRole otel-agent-monitoring-cluster-role`) |

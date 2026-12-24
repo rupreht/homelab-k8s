@@ -15,7 +15,7 @@ CNPG/Valkey → PVC → данные).
 | --- | --- |
 | `kustomization.yaml` | сборка набора; `images` — тег один на все образы raspisatr (`1de5fdc`) + sidecar nginx-unprivileged по дайджесту |
 | `db-cluster.yaml` | CNPG `Cluster raspisatr-db` (2 инстанса, nuc1/nuc2, `topolvm-thin-retain`) + `Database` CR `raspisatr` и `raspisatrcrm` (pgcrypto) |
-| `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone`, `anonymousAuth`, PVC 1Gi retain, Cilium networkPolicy, ServiceMonitor `release: monitoring` |
+| `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone`, `anonymousAuth`, PVC 1Gi retain, Cilium networkPolicy, ServiceMonitor `release: monitoring`; экспортёр `metrics`: requests 50m/32Mi, limits 1000m/64Mi (CPU-лимит 1000m — чтобы скрейп-всплеск экспортёра не троттлился: при 100m ~90% периодов CFS throttled, при 300m ~50%, change `fix-valkey-exporter-throttling-and-alert-pod`) |
 | `configmaps.yaml` | несекретный env юнитов (`api`, `ops`, `dialog`, `webui`) + конфиги sidecar-прокси (`/etc/nginx/conf.d/default.conf`) |
 | `api.yaml` | Deployment api (2 реплики: pod-IP :8080 + внутренние контуры на 127.0.0.1:8085 через sidecar 18085) + Service `api` (8080 `http-metrics`, 8085 internal) |
 | `dialog-service.yaml` | Deployment dialog-service (2 реплики: петля 8086 через sidecar 18086) + Service `dialog-service:8086` |
@@ -177,6 +177,10 @@ curl -m 5 -o /dev/null -w '%{http_code}\n' https://raspisatr.homelab.rupreht.ru:
 kubectl -n dev-raspisatr port-forward svc/webui 8091:8091 &                                  # локальная проверка
 curl -s http://127.0.0.1:8091/healthz
 # метрики: target up в vmselect / дашборд «raspisatr (dev)» в Grafana
+# Valkey: ресурсы экспортёра и отсутствие CPU-throttling (change fix-valkey-exporter-throttling-and-alert-pod)
+kubectl -n dev-raspisatr get pod valkey-0 -o jsonpath='{range .spec.containers[*]}{.name}={.resources.limits.cpu}{"\n"}{end}'   # valkey=500m, metrics=1
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=100 * sum(rate(container_cpu_cfs_throttled_periods_total{namespace="dev-raspisatr",pod="valkey-0",container="metrics"}[5m])) / sum(rate(container_cpu_cfs_periods_total{namespace="dev-raspisatr",pod="valkey-0",container="metrics"}[5m]))'   # value < 25 (порог CPUThrottlingHigh); после рестарта пода — ждать 5 минут
 ```
 
 ## Обновление образов

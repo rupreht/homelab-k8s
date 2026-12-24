@@ -211,7 +211,7 @@ alertmanager:
       🔥 FIRING ({{ len .Alerts.Firing }}/{{ len .Alerts }}){{ if gt (len .Alerts.Firing) 5 }} — первые 5{{ end }}:
       {{- range $i, $a := .Alerts.Firing }}
       {{- if lt $i 5 }}
-      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}]{{ end }}{{ with index $a.Labels "severity" }} ({{ . }}){{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
+      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}{{ with index $a.Labels "pod" }}/{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}{{ end }}]{{ else }}{{ with index $a.Labels "pod" }} [{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}]{{ else }}{{ with index $a.Labels "container" }} [{{ . }}]{{ end }}{{ end }}{{ end }}{{ with index $a.Labels "severity" }} ({{ . }}){{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
       {{- end }}
       {{- end }}
       {{- end }}
@@ -219,7 +219,7 @@ alertmanager:
       ✅ RESOLVED ({{ len .Alerts.Resolved }}/{{ len .Alerts }}){{ if gt (len .Alerts.Resolved) 5 }} — первые 5{{ end }}:
       {{- range $i, $a := .Alerts.Resolved }}
       {{- if lt $i 5 }}
-      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}]{{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
+      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}{{ with index $a.Labels "pod" }}/{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}{{ end }}]{{ else }}{{ with index $a.Labels "pod" }} [{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}]{{ else }}{{ with index $a.Labels "container" }} [{{ . }}]{{ end }}{{ end }}{{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
       {{- end }}
       {{- end }}
       {{- end }}
@@ -280,7 +280,10 @@ alertmanager:
             # parse_mode HTML Alertmanager не усекает длинный текст, а шлёт
             # fallback «message length exceeds Telegram limits» (4096 символов).
             # Показываем до 5 firing + 5 resolved алертов с кратким summary —
-            # сообщение гарантированно укладывается в лимит Telegram.
+            # сообщение гарантированно укладывается в лимит Telegram. Под и
+            # контейнер выводятся рядом с namespace
+            # ([namespace/pod/container]), чтобы по сообщению было видно, что
+            # затронуто (метка cluster пустая).
             message: '{{ template "telegram.bounded.message" . }}'
             # HTTP/1.1 до Cloudflare: на h2 поток ответа tg-relay.rupreht.ru
             # не закрывается (клиент висит до таймаута, в Alertmanager —
