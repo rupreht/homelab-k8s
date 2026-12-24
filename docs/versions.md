@@ -5,7 +5,15 @@
 (правило в разделе 3, согласовано с `.clinerules`, раздел IaC: «версии
 внешних зависимостей пинятся»).
 
-Дата последней проверки: **21.12.2026** (GitOps — чарт `argo-cd` 10.20.12
+Дата последней проверки: **24.12.2026** — сверка пинов репозитория с живым
+кластером (новых пинов нет, апгрейдов не выполняли) и обзор upstream:
+доступны более новые версии (Kubernetes 1.38.0, Cilium 1.20.6, чарт `argo-cd`
+10.20.14 с appVersion v3.6.7, cert-manager v1.22.0, keycloakx 7.4.1,
+kube-prometheus-stack 96.9.5, loki 7.8.0, kube-vip v1.3.3, containerd 2.4.4,
+Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни одна не
+взята без отдельного change, см. журнал `2026-12-24`; колонка «Версия в
+репозитории» сокращена до тегов, дайджесты — в `images/common/images.list`;
+ранее **21.12.2026** (GitOps — чарт `argo-cd` 10.20.12
 (appVersion v3.6.6), образ `argoproj/argocd:v3.6.7` (security-патч, тег
 переопределён явно), `docker/library/redis:8.6.4-alpine` (дайджесты manifest
 list, копии в `192.168.88.210:5000`) — change `gitops-argocd`; 21.12.2026 —
@@ -44,37 +52,47 @@ tempo 1.24.4).
 | cri-tools (`crictl`) | `1.36.0-1.1` | те же файлы | тот же репозиторий |
 | kubernetes-cni | `1.9.1-1.1` | `images/onprem/build.sh` | тот же репозиторий |
 | containerd.io | `2.4.2-4~debian.13~trixie` | [`bootstrap-nodes.md`](bootstrap-nodes.md), `images/cloud/scripts/02-containerd.sh`, `images/onprem/build.sh` | `download.docker.com/linux/debian` (trixie) |
-| Cilium | **1.20.5** (образы + чарт `cilium-1.20.5.tgz`) | [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/common/images.list` | `helm.cilium.io`, `quay.io/cilium` |
-| cilium-envoy | `v1.39.6-1794557904-dee711f…` (пин по digest) | `images/common/images.list` | чарт Cilium 1.20.5 |
-| Hubble relay | `quay.io/cilium/hubble-relay:v1.20.5@sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538` | `images/common/images.list`, [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml) (дефолт чарта) | дефолт чарта Cilium 1.20.5 (`hubble.relay.image`, `useDigest: true`), проверено в локальном `cilium-1.20.5.tgz` 21.12.2026; `crane digest` 21.12.2026 совпал |
-| Hubble UI | `quay.io/cilium/hubble-ui:v0.13.6@sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0`, `quay.io/cilium/hubble-ui-backend:v0.13.6@sha256:83b3fc763f3d49948c306bf49b08277383e195904b9ca5c0c0022b2112628787` | `images/common/images.list`, [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml) (дефолт чарта) | дефолт чарта Cilium 1.20.5 (`hubble.ui.frontend/backend.image`, `useDigest: true`), проверено в локальном `cilium-1.20.5.tgz` 21.12.2026; `crane digest` 21.12.2026 совпал |
+| Cilium | **1.20.5** (чарт + образы) | [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/common/images.list` | `helm.cilium.io`, `quay.io/cilium` |
+| cilium-envoy | `v1.39.6` (тег из чарта Cilium 1.20.5; пин по digest) | `images/common/images.list` | чарт Cilium 1.20.5 |
+| Hubble relay | `hubble-relay:v1.20.5` | `images/common/images.list`, [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml) (дефолт чарта) | дефолт чарта Cilium 1.20.5 (`hubble.relay.image`, `useDigest: true`), проверено в локальном `cilium-1.20.5.tgz` 21.12.2026; `crane digest` 21.12.2026 совпал |
+| Hubble UI | `hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6` | `images/common/images.list`, [`../k8s/cilium/values.yaml`](../k8s/cilium/values.yaml) (дефолт чарта) | дефолт чарта Cilium 1.20.5 (`hubble.ui.frontend/backend.image`, `useDigest: true`), проверено в локальном `cilium-1.20.5.tgz` 21.12.2026; `crane digest` 21.12.2026 совпал |
 | Gateway API (CRD) | **v1.6.3** | `images/onprem/build.sh` (`GATEWAY_API_VERSION`), [`../k8s/gateway-api/README.md`](../k8s/gateway-api/README.md) | `github.com/kubernetes-sigs/gateway-api` |
 | TopoLVM | чарт **17.4.0** / app **0.43.0** | [`../k8s/storage/topolvm/values.yaml`](../k8s/storage/topolvm/values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh` | `github.com/topolvm/topolvm` |
 | metrics-server | чарт **3.14.0** / app **0.9.0** | [`../k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | `metrics-server/metrics-server` |
 | kube-prometheus-stack (Grafana, Alertmanager, CRD, экспортёры; Prometheus отключён с 19.12.2026) | чарт **96.8.1** / app **v0.96.0** | [`../k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo prometheus-community/kube-prometheus-stack --versions` (18.12.2026) |
-| VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | чарт **victoria-metrics-operator 0.69.0** / оператор **v0.76.0** / VictoriaMetrics **v1.158.0** (образы `victoriametrics/operator:v0.76.0`, `operator:config-reloader-v0.76.0`, `vmagent`/`vmalert:v1.158.0`, `vmselect`/`vminsert`/`vmstorage:v1.158.0-cluster` — дайджесты в `images/common/images.list`) | [`../k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`../k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo vm/victoria-metrics-operator --versions` → 0.69.0 (19.12.2026); releases `VictoriaMetrics/operator` v0.76.0 (27.11.2026), `VictoriaMetrics/VictoriaMetrics` v1.158.0 (07.12.2026); дайджесты сверены `crane digest` 19.12.2026 |
-| Argo CD (GitOps-контур) | чарт **argo-cd 10.20.12** (appVersion `v3.6.6`), образ **v3.6.7** (security-патч, тег переопределён в `global.image.tag`); `192.168.88.210:5000/argoproj/argocd:v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910` (manifest list; linux/amd64 — `sha256:8072bb32c65a4a95321c0fbb987924acdfe5ac7b5c4f00895e7ab7bd200e00f2`) и `192.168.88.210:5000/docker/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763` (linux/amd64 — `sha256:c64af41b8fc06a2d9b8fde812dd781aa157bed6fcf8ae1656ad4e79f3f9fc9b1`) | [`../k8s/argocd/values.yaml`](../k8s/argocd/values.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_ARGOCD`), `images/cloud/scripts/05-assets.sh` | `argoproj/argo-helm` `index.yaml` (21.12.2026): 979 версий, последняя 10.20.12 (14.12.2026) с `appVersion: v3.6.6`, sha256 `f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22`; версий чарта с `appVersion: v3.6.7` — 0. Образ v3.6.7 (релиз 15.12.2026) — security-патч: critical GHSA-32j2-vqvw-hj3m (symlinks into .git → RCE на repo-server), critical GHSA-43vj-mr2c-f2gw (Kustomize Helm release name → RCE на repo-server), high GHSA-88wr-8qw5-5gwv (stored XSS в status badge), vulnerable `>=3.6.0, <3.6.7`; CRD `manifests/crds/*` v3.6.6 == v3.6.7 (sha256 совпали), поэтому тег переопределён явно под чартом 10.20.12. Дайджесты сверены `crane digest`/`crane digest --platform linux/amd64` 21.12.2026, копия в приватном registry сохраняет дайджест |
+| VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | чарт **0.69.0** / оператор **v0.76.0** / VictoriaMetrics **v1.158.0** | [`../k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`../k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo vm/victoria-metrics-operator --versions` → 0.69.0 (19.12.2026); releases `VictoriaMetrics/operator` v0.76.0 (27.11.2026), `VictoriaMetrics/VictoriaMetrics` v1.158.0 (07.12.2026); дайджесты сверены `crane digest` 19.12.2026 |
+| Argo CD (GitOps-контур) | чарт **10.20.12** (app v3.6.6), образ **v3.6.7** (security-патч, тег переопределён в `global.image.tag`), redis `8.6.4-alpine` | [`../k8s/argocd/values.yaml`](../k8s/argocd/values.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_ARGOCD`), `images/cloud/scripts/05-assets.sh` | `argoproj/argo-helm` `index.yaml` (24.12.2026): пин — 10.20.12 (14.12.2026, `appVersion: v3.6.6`); в индексе уже есть 10.20.13 (22.12.2026) и 10.20.14 (24.12.2026) с `appVersion: v3.6.7` — кандидаты на апгрейд отдельным change (после него override тега станет не нужен). Образ v3.6.7 (релиз 15.12.2026) — security-патч: critical GHSA-32j2-vqvw-hj3m (symlinks into .git → RCE на repo-server), critical GHSA-43vj-mr2c-f2gw (Kustomize Helm release name → RCE на repo-server), high GHSA-88wr-8qw5-5gwv (stored XSS в status badge), vulnerable `>=3.6.0, <3.6.7`; CRD `manifests/crds/*` v3.6.6 == v3.6.7 (sha256 совпали), поэтому тег переопределён явно под чартом 10.20.12. Дайджесты сверены `crane digest`/`crane digest --platform linux/amd64` 21.12.2026, копия в приватном registry сохраняет дайджест |
 | OpenTelemetry Operator (CRD/Collector) | чарт **0.132.0** / app **0.165.0** | [`../k8s/monitoring/`](../k8s/monitoring/), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo open-telemetry/opentelemetry-operator --versions` (18.12.2026) |
 | Loki (логи, single-binary) | чарт **7.7.0** / app **3.6.20** | [`../k8s/monitoring/loki-values.yaml`](../k8s/monitoring/loki-values.yaml), `images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana/loki --versions` (18.12.2026) |
-| Tempo (трейсы, monolithic) | чарт **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (`sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731`) | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana-community/tempo --versions` → 3.2.2 / 3.1.2 (19.12.2026); релиз `grafana-community/helm-charts` `tempo-3.2.2` (11.12.2026); Tempo `v3.1.2` stable (10.12.2026, `prerelease: false`); `crane digest docker.io/grafana/tempo:3.1.2` 19.12.2026; чарт `grafana/tempo` 1.24.4 заморожен (`deprecated: true`), актуальный дом чарта — `grafana-community` |
+| Tempo (трейсы, monolithic) | чарт **3.2.2** / app **3.1.2**, образ `tempo:3.1.2` | [`../k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), `images/onprem/build.sh`, `images/cloud/build.sh`, `images/cloud/scripts/05-assets.sh`, `images/common/images.list` | `helm search repo grafana-community/tempo --versions` → 3.2.2 / 3.1.2 (19.12.2026); релиз `grafana-community/helm-charts` `tempo-3.2.2` (11.12.2026); Tempo `v3.1.2` stable (10.12.2026, `prerelease: false`); `crane digest docker.io/grafana/tempo:3.1.2` 19.12.2026; чарт `grafana/tempo` 1.24.4 заморожен (`deprecated: true`), актуальный дом чарта — `grafana-community` |
 | kube-vip | **v1.3.2** | [`../k8s/kube-vip/kube-vip.yaml`](../k8s/kube-vip/kube-vip.yaml) | `ghcr.io/kube-vip` |
 | registry (приватный) | `registry:2.8.3` | [`../k8s/registry/registry.yaml`](../k8s/registry/registry.yaml), `images/common/images.list` | `docker.io/library` |
 | CloudNativePG (оператор БД IdP) | чарт **0.30.0** / app **1.31.0** | [`../k8s/databases/README.md`](../k8s/databases/README.md), `images/common/images.list` | `helm search repo cnpg/cloudnative-pg --versions` |
-| PostgreSQL (образ CNPG для IdP) | `18.7-system-trixie` (`sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5`) | [`../k8s/keycloak/db-cluster.yaml`](../k8s/keycloak/db-cluster.yaml), `images/common/images.list` | тег `18.7-system-trixie` образа `ghcr.io/cloudnative-pg/postgresql`; digest сверен `crane digest` 15.12.2026. Патч внутри ветки 18 — каталог данных совместим, живой кластер переводится rolling-апгрейдом; см. журнал 15.12.2026 |
-| Keycloak (IdP, OIDC-вход разработчиков) | чарт **keycloakx 7.4.0** / app **26.8.1**, образ `quay.io/keycloak/keycloak:26.8.1` (`sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332`) | [`../k8s/keycloak/values.yaml`](../k8s/keycloak/values.yaml), `images/common/images.list` | `helm search repo codecentric/keycloakx --versions` (чарт `codecentric/keycloak` 18.10.0 — legacy Keycloak 17, не используем) |
-| cert-manager (TLS Let's Encrypt, DNS-01 через Cloudflare) | чарт **v1.21.3** / app **v1.21.3**, образы `quay.io/jetstack/cert-manager-{controller,cainjector,webhook,startupapicheck}:v1.21.3` (дайджесты в [`../images/common/images.list`](../images/common/images.list)) | `images/common/images.list` (установлен в `cert-manager`; оставлен после удаления `public-gateway` 23.12.2026) | `helm search repo jetstack/cert-manager --versions` (charts.jetstack.io); digest'и сверены `crane digest` 17.12.2026 |
+| PostgreSQL (образ CNPG для IdP) | `18.7-system-trixie` | [`../k8s/keycloak/db-cluster.yaml`](../k8s/keycloak/db-cluster.yaml), `images/common/images.list` | тег `18.7-system-trixie` образа `ghcr.io/cloudnative-pg/postgresql`; digest сверен `crane digest` 15.12.2026. Патч внутри ветки 18 — каталог данных совместим, живой кластер переводится rolling-апгрейдом; см. журнал 15.12.2026 |
+| Keycloak (IdP, OIDC-вход разработчиков) | чарт **keycloakx 7.4.0** / app **26.8.1**, образ `keycloak:26.8.1` | [`../k8s/keycloak/values.yaml`](../k8s/keycloak/values.yaml), `images/common/images.list` | `helm search repo codecentric/keycloakx --versions` (чарт `codecentric/keycloak` 18.10.0 — legacy Keycloak 17, не используем) |
+| cert-manager (TLS Let's Encrypt, DNS-01 через Cloudflare) | чарт **v1.21.3** / app **v1.21.3**, образы `cert-manager-{controller,cainjector,webhook,startupapicheck}:v1.21.3` | `images/common/images.list` (установлен в `cert-manager`; оставлен после удаления `public-gateway` 23.12.2026) | `helm search repo jetstack/cert-manager --versions` (charts.jetstack.io); digest'и сверены `crane digest` 17.12.2026 |
 | kubelogin (клиент разработчика, на ноды не ставится) | **v1.36.5** | [`../k8s/access/README.md`](../k8s/access/README.md) | releases `int128/kubelogin` |
 | helm | `v3.22.1` (linux-amd64) | `images/onprem/build.sh` (`HELM_TGZ`), `images/cloud/build.sh` | `get.helm.sh` |
 | Debian | **13.8** (trixie), amd64 | [`usb-install-debian.md`](usb-install-debian.md), `images/onprem/preseed.cfg`, `images/*/build.sh` | debian.org |
-| MikroTik RouterOS | **7.25.3** (фактическая прошивка; было 7.21.1) | [`../mikrotik/README.md`](../mikrotik/README.md) | `/system/resource/print` на роутере, 17.12.2026 |
+| MikroTik RouterOS | **7.25.3** | [`../mikrotik/README.md`](../mikrotik/README.md) | `/system/resource/print` на роутере, 17.12.2026 |
 | Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | `wrangler@4.176.0`, `compatibility_date = "2026-12-18"`; рантайм — Cloudflare Workers (вне кластера) | [`../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`../k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | `npm view wrangler version` → `4.176.0` (19.12.2026); Node `v26.15.0` / npx `11.21.3` на машине оператора |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) (установка и команды), глобальный профиль `~/.config/openspec/config.json` | npm `@fission-ai/openspec` |
-| Valkey-оператор (самообслуживание Valkey) | чарт **valkey-operator 0.6.0** (app `v0.6.0`), tgz `sha256:0b22a3ad9716198aeb516ecc30faef636a159eb6fb0bab4b5aee44e93361eff9`; образы `192.168.88.210:5000/hyperspike/valkey-operator:v0.6.0` (`sha256:409fd56d431fc160e2a6fea60051f307a25b83453f11a4a3558db36c2bb09a08`), `hyperspike/valkey:9.2.1` (`sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6`), `hyperspike/valkey-sidecar:v0.0.51` (`sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba`) | [`../k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`../k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_VALKEY_OPERATOR`), `images/cloud/scripts/05-assets.sh` | релиз `hyperspike/valkey-operator` `v0.6.0` от 22.12.2026 (asset `valkey-operator-0.6.0.tgz`), OCI `oci://ghcr.io/hyperspike/charts/valkey-operator` 0.6.0; дефолты `VALKEY_VERSION ?= 9.2.1` и `config.exporterImage v0.0.51` в `v0.6.0`; дайджесты — GHCR API 23.12.2026 |
+| Valkey-оператор (самообслуживание Valkey) | чарт **0.6.0** (app v0.6.0); образы `valkey-operator:v0.6.0`, `valkey:9.2.1`, `valkey-sidecar:v0.0.51` | [`../k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`../k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), `images/common/images.list`, `images/onprem/build.sh` (`CHART_VALKEY_OPERATOR`), `images/cloud/scripts/05-assets.sh` | релиз `hyperspike/valkey-operator` `v0.6.0` от 22.12.2026 (asset `valkey-operator-0.6.0.tgz`), OCI `oci://ghcr.io/hyperspike/charts/valkey-operator` 0.6.0; дефолты `VALKEY_VERSION ?= 9.2.1` и `config.exporterImage v0.0.51` в `v0.6.0`; дайджесты — GHCR API 23.12.2026 |
 
-> **Пины совпадают с фактическим состоянием (19.12.2026).** Все три ноды
-> переведены на **v1.36.8** (`1.36.8-1.1`) по
-> [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md); см. «Текущее состояние» в
-> [`plan.md`](plan.md). Новые ноды получают тот же пин из
+> **В колонке «Версия в репозитории» — только версии и теги.** Дайджесты
+> образов и чартов (`sha256:…`) — в [`../images/common/images.list`](../images/common/images.list),
+> в values-файлах и в самих чартах: пин по digest сохраняется, но не
+> дублируется в таблице.
+>
+> **Пины совпадают с фактическим состоянием (24.12.2026).** Проверено в живом
+> кластере: `helm list -A` — все 13 релизов совпадают с таблицей; образы подов
+> (теги и дайджесты) — с `images/common/images.list`; на всех трёх нодах
+> `dpkg-query`: `kubeadm`/`kubelet`/`kubectl` `1.36.8-1.1`, `cri-tools`
+> `1.36.0-1.1`, `kubernetes-cni` `1.9.1-1.1`, `containerd.io`
+> `2.4.2-4~debian.13~trixie`, `base-files` `13.8+deb13u8`; `kubectl get nodes`
+> — **v1.36.8**, containerd 2.4.2, Debian 13.8 (апгрейд —
+> [`upgrade-k8s-patch.md`](upgrade-k8s-patch.md), «Текущее состояние» —
+> [`plan.md`](plan.md)). Новые ноды получают тот же пин из
 > `bootstrap-nodes.md` / `build.sh`.
 
 Офлайн-наборы (`cache/`, `images/*/assets/offline`, ISO и Packer-образ) —
@@ -84,25 +102,29 @@ tempo 1.24.4).
 
 ## 2. Матрица совместимости
 
-Проверено 10.12.2026.
+Проверено 24.12.2026.
 
 | Компонент в репозитории | Поддерживаемые Kubernetes (upstream) | Что это значит | Источник |
 | --- | --- | --- | --- |
-| Cilium **1.20.5** | **1.33–1.36** (e2e-тесты) | 1.36 — верхняя граница; **1.37 не поддерживается** | [compatibility](https://docs.cilium.io/en/stable/network/kubernetes/compatibility/) |
-| Cilium 1.21.0-pre.5 | 1.34–1.37 (e2e, ветка dev) | pre-release: на живом кластере не используем | [compatibility (dev)](https://docs.cilium.io/en/latest/network/kubernetes/compatibility/) |
-| TopoLVM 0.43.0 (чарт 17.4.0) | 1.34–1.36 | второй ограничитель для 1.37 | release notes `v0.43.0` |
+| Cilium **1.20.5** (в ветке 1.20 доступен патч 1.20.6) | **1.33–1.36** (e2e-тесты ветки 1.20) | 1.36 — верхняя граница; **1.37 и 1.38 не поддерживаются** | [compatibility](https://docs.cilium.io/en/v1.20/network/kubernetes/compatibility/) |
+| Cilium 1.21.0-pre.5 | 1.34–1.37 (e2e, ветка dev) | GA нет (последний тег — pre.5 от 03.12.2026): на живом кластере не используем | [compatibility (dev)](https://docs.cilium.io/en/latest/network/kubernetes/compatibility/) |
+| TopoLVM 0.43.0 (чарт 17.4.0) | 1.34–1.36 | второй ограничитель для 1.37/1.38 | README + release notes `v0.43.0` |
 | metrics-server 0.9.0 (чарт 3.14.0) | ограничения `kubeVersion` в чарте нет; собран с зависимостями v1.36.x | 1.36.x — ок | `helm show chart` |
-| Gateway API **v1.6.3** | Cilium 1.20.x поддерживает ровно v1.6.3 | v1.7.0 (29.10.2026) не ставим | [Gateway API support](https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/) |
-| kube-vip v1.3.2 | не привязан к минору k8s (client-go) | ок | [releases](https://github.com/kube-vip/kube-vip/releases) |
+| Gateway API **v1.6.3** | Cilium 1.20.x объявляет ровно v1.6.3 (`gateway_api_version` в `Documentation/conf.py` ветки v1.20) | upstream v1.7.1 (18.12.2026) не ставим | [Gateway API support](https://docs.cilium.io/en/v1.20/network/servicemesh/gateway-api/gateway-api/) |
+| kube-vip v1.3.2 | не привязан к минору k8s (client-go) | ок; в upstream есть v1.3.3 (21.12.2026) | [releases](https://github.com/kube-vip/kube-vip/releases) |
 
-Ветки Kubernetes (на 10.12.2026):
+Ветки Kubernetes (на 24.12.2026):
 
 | Ветка | Последний патч | End of Life |
 | --- | --- | --- |
+| 1.38 | 1.38.0 (16.12.2026) | 2028-02-28 |
 | 1.37 | 1.37.4 (08.12.2026) | 2027-10-28 |
 | 1.36 | **1.36.8** (09.12.2026) | 2027-06-28 |
 | 1.35 | 1.35.12 (08.12.2026) | 2027-02-28 |
 | 1.34 | 1.34.13 | EOL 2026-10-27 |
+
+Следующие патчи (github.com/kubernetes/website, `data/releases/schedule.yaml`,
+24.12.2026): 1.38.1 / 1.37.5 / 1.36.9 / 1.35.13 — 12.01.2027.
 
 ## 3. Правило обновления
 
@@ -1447,6 +1469,67 @@ kubectl get pvc -A | rg -v Bound   # пусто (все PVC Bound)
 curl -s --resolve alertmanager.homelab.lan:443:192.168.88.212 'https://alertmanager.homelab.lan/api/v2/alerts?active=true' | jq -r '.[].labels.alertname'
 # InfoInhibitor, Watchdog (алертов по topolvm-system нет)
 ```
+
+### 2026-12-24 — Актуализация реестра и сокращение колонки версий
+
+Проблема: колонка «Версия в репозитории» разрослась тегами с дайджестами
+(`@sha256:…`) и путями приватного registry — таблица не читается; дата проверки
+в шапке (21.12.2026) отставала от журнала (записи до 23.12.2026), а upstream и
+живой кластер с 21.12.2026 не сверялись.
+
+Сделано: в колонке «Версия в репозитории» оставлены только версии/теги
+(дайджесты — в `images/common/images.list`, values и чартах); дата проверки,
+блок «Пины совпадают» и матрица совместимости приведены к 24.12.2026; записи
+журнала 10.12–23.12.2026 не менялись.
+
+Проверено 24.12.2026:
+
+```bash
+kubectl get nodes -o wide          # nuc1/nuc2/nuc3: v1.36.8, containerd://2.4.2, Debian 13.8
+helm list -A                       # 13 релизов: чарты и app-версии = таблица «Пины»
+kubectl get pods -A -o json | jq -r '.items[] | .spec.containers[].image' | sort -u
+# теги и дайджесты совпадают с images/common/images.list
+ssh 192.168.88.11 'dpkg-query -W kubeadm kubelet kubectl cri-tools kubernetes-cni containerd.io base-files'
+# 1.36.8-1.1 / 1.36.8-1.1 / 1.36.8-1.1 / 1.36.0-1.1 / 1.9.1-1.1 / 2.4.2-4~debian.13~trixie / 13.8+deb13u8 (все три ноды)
+curl -s https://dl.k8s.io/release/stable.txt        # v1.38.0
+curl -s https://dl.k8s.io/release/stable-1.36.txt   # v1.36.8
+helm repo update && helm search repo <chart> --versions | head -3
+curl -s https://api.github.com/repos/<org>/<repo>/releases?per_page=5
+```
+
+| Что | Пин (репозиторий = кластер) | Upstream 24.12.2026 | Решение |
+| --- | --- | --- | --- |
+| Kubernetes | v1.36.8 | 1.38.0 (16.12.2026) — stable; 1.36.8 — последний патч ветки 1.36 (1.36.9 — 12.01.2027) | не апгрейдим: 1.37/1.38 вне e2e Cilium 1.20 и TopoLVM 0.43 |
+| Cilium | 1.20.5 | 1.20.6 (17.12.2026); 1.21 — только pre.5 | патч доступен, взять отдельным change (новые образы + офлайн-набор) |
+| Gateway API | v1.6.3 | v1.7.1 (18.12.2026) | не берём: Cilium 1.20 объявляет v1.6.3 |
+| TopoLVM | чарт 17.4.0 / 0.43.0 | без изменений | — |
+| Argo CD | чарт 10.20.12 + образ v3.6.7 (override тега) | чарт 10.20.14 (24.12.2026) и 10.20.13 (22.12.2026) с appVersion v3.6.7 | не апгрейдим; после апгрейда override тега снимается (отдельный change) |
+| cert-manager | v1.21.3 | v1.22.0 и v1.21.4 | кандидат на отдельное окно |
+| Keycloak | keycloakx 7.4.0 / 26.8.1 | keycloakx 7.4.1 / 26.8.3 | кандидат (rolling-апгрейд IdP) |
+| kube-prometheus-stack | 96.8.1 | 96.9.5 | кандидат (Grafana/Alertmanager/CRD; Prometheus отключён) |
+| Loki | 7.7.0 / 3.6.20 | 7.8.0 / 3.6.21 | кандидат |
+| Tempo | 3.2.2 / 3.1.2 | без изменений | — |
+| VictoriaMetrics | 0.69.0 / v0.76.0 / v1.158.0 | без изменений | — |
+| metrics-server | 3.14.0 / 0.9.0 | без изменений | — |
+| CloudNativePG | 0.30.0 / 1.31.0 | без изменений | — |
+| valkey-operator | 0.6.0 | v0.6.0 — последняя | — |
+| kube-vip | v1.3.2 | v1.3.3 (21.12.2026) | кандидат (не в одном окне с k8s) |
+| containerd | 2.4.2-4~debian.13~trixie | 2.4.4 (22.12.2026); также 2.3.9 / 2.0.15 | кандидат, отдельным окном |
+| helm | v3.22.1 | v3.22.2 (06.12.2026), v4.3.3 | v4 (мажор) не берём; v3.22.2 — при следующей пересборке |
+| kubelogin | v1.36.5 | v1.36.5 — последняя | — |
+| MikroTik RouterOS | 7.25.3 | по сети не проверялось (роутер недоступен без пароля) | пин не менялся (последняя проверка 17.12.2026) |
+| tg-relay | wrangler@4.176.0, compatibility_date 2026-12-18 | wrangler@4.177.0 | не деплоим; обновляется при следующем изменении Worker |
+| OpenSpec CLI | 2.4.1 | 2.4.2 | dev-инструмент, не на нодах; вне пинов кластера |
+
+Вердикт: пины и живой кластер совпадают (таблица «Пины» = `helm list -A` =
+образы подов = `images/common/images.list`; дайджесты подов не изменились);
+апгрейдов не выполняли, новые версии зафиксированы здесь как кандидаты на
+отдельные change (правило 6 из раздела 3). Проверка репозитория:
+`git grep -n '1\.36\.7' -- ':!cache' ':!openspec'` — совпадения только в
+исторических разделах docs и runbook (`plan.md`, `upgrade-k8s-patch.md`, «было →
+стало»), пинов со старыми версиями нет. Живой кластер: Argo CD приложения
+`homelab-root` и `keycloak` — `OutOfSync` при `Healthy` (расхождение манифестов,
+не версий: образы подов совпадают с пинами).
 
 ## 5. Как проверить самому
 
