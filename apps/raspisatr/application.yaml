@@ -4,8 +4,9 @@
 # Что управляется (Kustomize, k8s/raspisatr/kustomization.yaml):
 #   * CNPG Cluster raspisatr-db (2 инстанса, nuc1/nuc2) + Database CR
 #     raspisatr и raspisatrcrm (pgcrypto);
-#   * Valkey (hyperspike.io/v1, standalone, anonymousAuth) — сессии диалога
-#     и лимит попыток входа;
+#   * Valkey (hyperspike.io/v1, standalone + replicas: 1, anonymousAuth) —
+#     HA без шардирования (operator failover, без Sentinel/HAProxy), сессии
+#     диалога и лимит попыток входа; change valkey-ha-standalone-replicas;
 #   * Deployment'ы Stage 1: api, dialog-service, webui (с sidecar-прокси
 #     nginx-unprivileged), ops; выключенные (replicas 0): bot-telegram,
 #     bot-max, mail-relay, billing-driver-yookassa;

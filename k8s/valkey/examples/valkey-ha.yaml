@@ -1,0 +1,110 @@
+# HA-пример Valkey для namespace команды без шардирования и без прокси
+# (openspec/changes/valkey-ha-standalone-replicas, design.md D1–D7).
+# НЕ применяется платформой — команда копирует/применяет его в своём
+# namespace (dev-<логин> или namespace приложения):
+#
+#   kubectl -n dev-<логин> apply -f k8s/valkey/examples/valkey-ha.yaml
+#   kubectl -n dev-<логин> wait valkey/valkey --for=jsonpath='{.status.ready}'=true --timeout=10m
+#
+# Почему так:
+#   * standalone: true + replicas: 1 (без sentinel) — один primary и одна
+#     реплика, cluster mode выключен; failover'ом управляет оператор
+#     hyperspike/valkey-operator >= 0.7.0: метит поды hyperspike.io/role=
+#     primary|replica, Service valkey:6379 селектит primary (клиент ходит по
+#     прежнему адресу, без Sentinel- и cluster-протокола), Service
+#     valkey-replicas:6379 — только чтение с реплик; Sentinel/HAProxy не
+#     запускаются (0 лишних подов, образ HAProxy не нужен);
+#   * replicas нельзя перевести 0 -> 1 у существующего CR (CEL) — при переводе
+#     standalone-инстанса на HA CR пересоздаётся: delete valkey + apply, PVC с
+#     Retain сохраняет данные (AOF подхватывается новым primary);
+#   * image/exporterImage — приватный registry 192.168.88.210:5000 с дайджестами
+#     (закрытый контур, пины docs/versions.md);
+#   * resources/exporterResources заданы явно: ResourceQuota dev-* требует
+#     requests/limits у каждого контейнера (то же у обоих подов); лимит CPU
+#     экспортёра 1000m — чтобы скрейп-всплеск не троттлился
+#     (change fix-valkey-exporter-throttling-and-alert-pod);
+#   * volumePermissions не включаем: init-контейнер от root нарушает Pod
+#     Security "restricted" (dev-*), а TopoLVM даёт доступ через fsGroup 1001;
+#   * maxmemory 384mb + noeviction — потолок данных ниже memory-лимита
+#     контейнера (запас на RDB/AOF-форк), приложения получают явную ошибку
+#     записи, а не молчаливое вытеснение;
+#   * PVC 1Gi topolvm-thin-retain на каждый под (valkey-data-valkey-0/-1, по
+#     тому на каждой ноде) + rdb+aof: данные переживают рестарт пода; при
+#     аварийном failover теряются записи, не доехавшие до реплики
+#     (асинхронная репликация); AOF включён — упавший primary поднимается
+#     сразу со своими записями и становится репликой нового primary;
+#   * affinity только nuc1/nuc2: nuc3 отгорожена taint
+#     dedicated=blocked:NoSchedule и мала (~3.1GiB); оператор разводит primary
+#     и реплику по разным нодам;
+#   * networkPolicy Cilium: clients не задаём — по умолчанию 6379 доступен
+#     только подам этого namespace (клиенты и репликация); открыть доступ из
+#     другого namespace — добавить networkPolicy.clients; metrics 9121 — только
+#     из monitoring (VMAgent);
+#   * prometheus/serviceMonitor/prometheusLabels.release=monitoring — метрики
+#     обоих серверов собирает VMAgent `scraper`, алерты ValkeyUnavailable/
+#     ValkeyNotReady работают как для одиночного инстанса.
+#
+# Одиночный сервер без реплики (для кэшей, где простой допустим) —
+# examples/valkey.yaml. Приложение — examples/valkeyuser.yaml (ACL-пользователь).
+apiVersion: hyperspike.io/v1
+kind: Valkey
+metadata:
+  name: valkey
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  standalone: true
+  replicas: 1
+  image: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
+  exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - nuc1
+                  - nuc2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  exporterResources:
+    requests:
+      cpu: 50m
+      memory: 32Mi
+    limits:
+      cpu: 1000m
+      memory: 64Mi
+  extraConfig: |
+    maxmemory 384mb
+    maxmemory-policy noeviction
+  persistence:
+    mode: rdb+aof
+  storage:
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: topolvm-thin-retain
+      resources:
+        requests:
+          storage: 1Gi
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  networkPolicy:
+    enabled: true
+    type: Cilium
+    metrics:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+  prometheus: true
+  serviceMonitor: true
+  prometheusLabels:
+    release: monitoring

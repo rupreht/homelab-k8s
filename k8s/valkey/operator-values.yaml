@@ -1,17 +1,19 @@
 # Helm values оператора Valkey (hyperspike/valkey-operator) — самообслуживание
-# Valkey в кластере (openspec/changes/valkey-cache-operator, design.md D1/D6/D10).
+# Valkey в кластере (openspec/changes/valkey-cache-operator, design.md D1/D6/D10;
+# openspec/changes/valkey-ha-standalone-replicas, design.md D4).
 #
-# Чарт: valkey-operator 0.6.0 (app v0.6.0), релиз `valkey-operator` в namespace
+# Чарт: valkey-operator 0.7.0 (app v0.7.0), релиз `valkey-operator` в namespace
 # `valkey-operator-system`. Пины — docs/versions.md.
 #
-# Установка (идемпотентно):
+# Установка (идемпотентно; CRD Helm не апгрейдит — сначала применить crds/ из
+# распакованного чарта: kubectl apply -f valkey-operator/crds/):
 #   helm upgrade --install valkey-operator \
-#     /opt/offline/charts/valkey-operator-0.6.0.tgz \
+#     /opt/offline/charts/valkey-operator-0.7.0.tgz \
 #     --namespace valkey-operator-system --create-namespace \
-#     --version 0.6.0 -f k8s/valkey/operator-values.yaml
+#     --version 0.7.0 -f k8s/valkey/operator-values.yaml
 #
 # В сети с интернетом вместо пути к tgz — URL релиза:
-#   https://github.com/hyperspike/valkey-operator/releases/download/v0.6.0/valkey-operator-0.6.0.tgz
+#   https://github.com/hyperspike/valkey-operator/releases/download/v0.7.0/valkey-operator-0.7.0.tgz
 #
 # Почему так:
 #   * оператор следит за всеми namespace (watchNamespaces: [] → один ClusterRole
@@ -19,6 +21,11 @@
 #     namespace сами (design.md D2/D3);
 #   * образ менеджера — из приватного registry 192.168.88.210:5000, тег = app
 #     чарта (дайджест сверен в images/common/images.list / docs/versions.md);
+#   * controllerManager.replicas: 2 + topologySpreadConstraints по hostname —
+#     оператор не единая точка отказа failover'а Valkey: один под лидер
+#     (Lease 4ca2c877.hyperspike.io), второй — горячий резерв; перехват ~15 с
+#     (leader election уже в args чарта); DoNotSchedule держит поды на разных
+#     нодах (nuc3 отсекает taint, tolerations пусты);
 #   * config.valkeyImage / config.exporterImage — дефолтные образы для Valkey и
 #     сайдкара-экспортёра, тоже из приватного registry и по дайджесту: CR команд
 #     могут не задавать image, но всё равно получат пины закрытого контура;
@@ -31,10 +38,21 @@
 watchNamespaces: []
 
 controllerManager:
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      # nuc3 под taint dedicated=blocked отсекается из доменов spread'а, иначе
+      # третий под в rollout не находит ноду (skew по nuc3 с 0 подами)
+      nodeTaintsPolicy: Honor
+      labelSelector:
+        matchLabels:
+          control-plane: controller-manager
   manager:
     image:
       repository: 192.168.88.210:5000/hyperspike/valkey-operator
-      tag: "v0.6.0"
+      tag: "v0.7.0"
     resources:
       requests:
         cpu: 10m

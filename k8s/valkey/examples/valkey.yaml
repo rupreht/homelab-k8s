@@ -7,7 +7,9 @@
 #
 # Почему так:
 #   * standalone: true — одиночный сервер без cluster mode (обычные клиентские
-#     библиотеки), один под; HA (Sentinel/Cluster) — отдельным change;
+#     библиотеки), один под; HA без шардирования (реплика + operator-driven
+#     failover, без Sentinel/HAProxy) — examples/valkey-ha.yaml (change
+#     valkey-ha-standalone-replicas);
 #   * image/exporterImage — приватный registry 192.168.88.210:5000 с дайджестами
 #     (закрытый контур, пины docs/versions.md), чтобы не зависеть от дефолтов
 #     оператора;
