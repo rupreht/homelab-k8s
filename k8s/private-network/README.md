@@ -137,7 +137,7 @@ ssh 192.168.88.13 'sudo bash /tmp/migrate-node.sh --ip 10.10.200.13'
 2. бэкапит манифесты, сертификаты, `kubelet.conf`, `/etc/default/kubelet`,
    `/etc/hosts`, `/etc/systemd/network/` в `/var/backups/private-net-<date>/`;
 3. перегенерирует `kube-apiserver` (SAN: LAN+приватные IP, `192.168.88.2`,
-   `10.96.0.1`, `kube.homelab.rupreht.ru`, DNS Kubernetes) и etcd
+   `10.96.0.1`, `127.0.0.1`, DNS Kubernetes) и etcd
    peer/server (SAN: 6 IP + `127.0.0.1`/`::1`/hostname);
 4. `etcdctl member update <id> --peer-urls=https://10.10.200.<x>:2380`, правит
    `etcd.yaml` (`--advertise-client-urls`, `--listen-client-urls`,
@@ -208,7 +208,7 @@ sudo crictl exec $(sudo crictl ps -q --name etcd | head -1) etcdctl \
 # SAN сертификатов
 echo | openssl s_client -connect 192.168.88.11:6443 2>/dev/null | openssl x509 -noout -ext subjectAltName
 # IP Address:10.10.200.11, 10.10.200.12, 10.10.200.13, 192.168.88.11, 192.168.88.12, 192.168.88.13, 192.168.88.2, 10.96.0.1
-# DNS:kube.homelab.rupreht.ru, kubernetes.default.svc, ...
+# DNS:kubernetes.default.svc, ...
 sudo openssl x509 -in /etc/kubernetes/pki/etcd/peer.crt -noout -ext subjectAltName
 # содержит 10.10.200.N (и LAN IP), server.crt также 127.0.0.1
 

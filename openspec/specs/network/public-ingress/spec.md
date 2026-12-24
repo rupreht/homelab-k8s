@@ -133,7 +133,7 @@ MikroTik SHALL содержать ровно два правила dst-nat (`<WA
 #### Scenario: Остальной WAN закрыт
 
 - **WHEN** с внешнего хоста выполняют
-  `curl -m 5 -o /dev/null -w '%{http_code}' https://kube.homelab.rupreht.ru:6443/livez`
+  `curl -m 5 -o /dev/null -w '%{http_code}' --resolve kube-vip:6443:192.168.88.2 https://kube-vip:6443/livez`
   и `curl -m 5 -o /dev/null -w '%{http_code}' https://raspisatr.homelab.rupreht.ru:8091/`
 - **THEN** оба запроса не устанавливают соединение (`000`/timeout)
 

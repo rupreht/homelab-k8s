@@ -144,7 +144,7 @@ sudo kubeadm upgrade apply v1.36.8 # перезапустит статик-по�
 
 ```bash
 kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' \
-  | grep -E 'kubernetesVersion|authentication-config|audit-log-path|certSANs|kube.homelab.rupreht.ru'
+  | grep -E 'kubernetesVersion|authentication-config|audit-log-path|certSANs|127\.0\.0\.1'
 # на ноде: static-под apiserver содержит --authentication-config/--audit-*
 grep -E -- '--authentication-config|--audit-log-path|--audit-policy-file' \
   /etc/kubernetes/manifests/kube-apiserver.yaml
@@ -202,12 +202,12 @@ curl -k https://192.168.88.2:6443/livez        # ok (VIP держится)
 
 # OIDC/аудит/certSAN после апгрейда:
 kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' \
-  | grep -E 'kubernetesVersion|authentication-config|audit-log-path|certSANs|kube.homelab.rupreht.ru'
+  | grep -E 'kubernetesVersion|authentication-config|audit-log-path|certSANs|127\.0\.0\.1'
 # ожидаемо: kubernetesVersion: v1.36.8, authentication-config, audit-log-path,
-# certSANs: kube.homelab.rupreht.ru
-openssl s_client -connect 192.168.88.2:6443 -servername kube.homelab.rupreht.ru </dev/null 2>/dev/null \
+# certSANs: 127.0.0.1 и LAN/приватные IP
+openssl s_client -connect 192.168.88.2:6443 </dev/null 2>/dev/null \
   | openssl x509 -noout -text | grep -A1 'Subject Alternative Name'
-# ожидаемо: DNS:kube.homelab.rupreht.ru
+# ожидаемо: IP:192.168.88.2, IP:127.0.0.1, DNS:kubernetes*
 curl -sk -o /dev/null -w '%{http_code}\n' \
   --resolve sso.homelab.lan:443:192.168.88.211 \
   https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration

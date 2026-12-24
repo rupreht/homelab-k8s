@@ -49,7 +49,7 @@ TopoLVM).
 ### Requirement: После апгрейда сохранены OIDC-аутентификация, аудит и certSAN
 `kubeadm upgrade` SHALL сохранять параметры API-сервера из `kubeadm-config`
 (`authentication-config`, аудит, `certSANs`), а сертификат API-сервера SHALL
-оставаться валидным для `kube.homelab.rupreht.ru`.
+оставаться валидным для LAN/приватных IP и `127.0.0.1`.
 
 #### Scenario: Параметры API-сервера сохранены
 - **WHEN** оператор выполняет
@@ -57,15 +57,15 @@ TopoLVM).
 - **THEN** вывод содержит `authentication-config:
   /etc/kubernetes/oidc/authentication-config.yaml`, `audit-log-path:
   /var/log/kubernetes/audit/audit.log`, `audit-policy-file:
-  /etc/kubernetes/audit/policy.yaml`, `certSANs` с `kube.homelab.rupreht.ru`
+  /etc/kubernetes/audit/policy.yaml`, `certSANs` с `127.0.0.1`
 
 #### Scenario: OIDC discovery и аудит работают после апгрейда
 - **WHEN** оператор выполняет
   `curl -sk -o /dev/null -w '%{http_code}' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration`
   и проверяет `sudo tail -1 /var/log/kubernetes/audit/audit.log` на ноде
 - **THEN** discovery возвращает `200`, а в аудит-логе появляются новые записи
-  после апгрейда; `openssl s_client -connect 192.168.88.2:6443 -servername
-  kube.homelab.rupreht.ru` показывает SAN `DNS:kube.homelab.rupreht.ru`
+  после апгрейда; `openssl s_client -connect 192.168.88.2:6443 </dev/null` показывает SAN
+  `IP:192.168.88.2`, `127.0.0.1` и DNS `kubernetes*`
 
 ### Requirement: Сетевой слой и хранилище здоровы после апгрейда
 После патч-апгрейда SHALL сохраняться здоровье Cilium (агенты и BGP-пиры),
