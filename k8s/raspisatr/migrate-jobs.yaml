@@ -1,0 +1,151 @@
+# Job'ы миграций (design k8s-deploy D-4): отдельный образ raspisatr-migrate
+# (goose + оба набора), ArgoCD-хук PreSync — отрабатывают до раскатки
+# Deployment'ов. ADR-0022: миграции только отдельным шагом, никогда на boot.
+#
+# Два Job'а:
+#   * raspisatr-migrate — каталог /app/migrations, DSN DATABASE_URL;
+#   * raspisatr-migrate-crm — каталог /app/migrationscrm, DSN CRM_DATABASE_URL.
+#
+# Почему так:
+#   * hook-delete-policy: BeforeHookCreation — каждый синк пересоздаёт Job
+#     (goose идемпотентен: неприменённые миграции применяются, остальные нет);
+#   * DSN'ы — в Secret raspisatr-dsn (собирается бутстрапом из
+#     raspisatr-db-credentials, пароль в git не попадает); sslmode=verify-full,
+#     CA CNPG — секрет raspisatr-db-ca в /etc/ssl/postgres;
+#   * PreSync-хуки идут до ресурсов синка: на первом синке нужно, чтобы
+#     CNPG-кластер уже был создан и здоров (порядок бутстрапа — README).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: raspisatr-migrate
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-migrate
+    app.kubernetes.io/part-of: homelab
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: raspisatr-migrate
+        app.kubernetes.io/part-of: homelab
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: 192.168.88.210:5000/raspisatr-migrate:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - "-dir"
+            - /app/migrations
+            - postgres
+            - $(DATABASE_URL)
+            - up
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: raspisatr-dsn
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: postgres-ca
+              mountPath: /etc/ssl/postgres
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: postgres-ca
+          secret:
+            secretName: raspisatr-db-ca
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: raspisatr-migrate-crm
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-migrate-crm
+    app.kubernetes.io/part-of: homelab
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: raspisatr-migrate-crm
+        app.kubernetes.io/part-of: homelab
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate-crm
+          image: 192.168.88.210:5000/raspisatr-migrate:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - "-dir"
+            - /app/migrationscrm
+            - postgres
+            - $(CRM_DATABASE_URL)
+            - up
+          env:
+            - name: CRM_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: raspisatr-dsn
+                  key: CRM_DATABASE_URL
+          volumeMounts:
+            - name: postgres-ca
+              mountPath: /etc/ssl/postgres
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: postgres-ca
+          secret:
+            secretName: raspisatr-db-ca
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt

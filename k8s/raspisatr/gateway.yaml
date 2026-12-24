@@ -1,0 +1,160 @@
+# Публикация raspisatr (design k8s-deploy D-5): свой Gateway (Cilium Gateway,
+# LB-IP 192.168.88.214 из пула lab-pool) в dev-raspisatr, только LAN:
+#   * hostname raspisatr.homelab.rupreht.ru (Q7) → A-запись в локальном DNS
+#     MikroTik (mikrotik/dns-static-raspisatr.rsc в homelab-k8s);
+#   * слушатели http:80 (редирект 301 → https) и https:443; TLS-секрет
+#     raspisatr-tls выпускается от homelab-ca скриптом tls/issue-cert.sh
+#     и создаётся руками (в git ключей нет);
+#   * Stage 1 публикует только панельную часть: webui (/app*, /static*,
+#     /calendar/*) и api (/arrival/*, /cancel/*, /media/*). Внутренние
+#     контуры (/internal/*), /healthz и /metrics наружу не публикуются —
+#     их просто нет в HTTPRoute;
+#   * мессенджеры (/tg/webhook, /max/*) отложены до Stage 2 (Q4) — без
+#     публичного URL они в LAN недостижимы (D-5).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: raspisatr-gateway
+  # Gateway живёт в gateway-system, а не в dev-raspisatr: тенантная квота
+  # запрещает services.nodeports=0, а Cilium Gateway создаёт LoadBalancer-
+  # Service с nodePort'ами (allocateLoadBalancerNodePorts по умолчанию true) —
+  # в тенантском namespace создание Service отклоняется («exceeded quota:
+  # services.nodeports»). Зеркально другим приложениям (keycloak/monitoring/
+  # argocd — их Gateway в неподквотных namespace). Маршруты — в dev-raspisatr,
+  # разрешены селектором allowedRoutes (только наш namespace).
+  namespace: gateway-system
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  gatewayClassName: cilium
+  infrastructure:
+    annotations:
+      lbipam.cilium.io/ips: "192.168.88.214"
+    labels:
+      bgp: advertise
+  listeners:
+    - name: http-raspisatr
+      protocol: HTTP
+      port: 80
+      hostname: raspisatr.homelab.rupreht.ru
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: dev-raspisatr
+    - name: https-raspisatr
+      protocol: HTTPS
+      port: 443
+      hostname: raspisatr.homelab.rupreht.ru
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: raspisatr-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: dev-raspisatr
+---
+# Редирект HTTP :80 → HTTPS :443 (301).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: raspisatr-http-redirect
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: raspisatr-gateway
+      namespace: gateway-system
+      sectionName: http-raspisatr
+  hostnames:
+    - raspisatr.homelab.rupreht.ru
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+      matches:
+        - path:
+            type: PathPrefix
+            value: /
+---
+# Панель владельца: webui Service :8091 (→ прокси 18091 → петля 127.0.0.1:8091).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: raspisatr-webui
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: raspisatr-gateway
+      namespace: gateway-system
+      sectionName: https-raspisatr
+  hostnames:
+    - raspisatr.homelab.rupreht.ru
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /app
+        - path:
+            type: PathPrefix
+            value: /static
+        - path:
+            type: PathPrefix
+            value: /calendar
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: webui
+          port: 8091
+          weight: 1
+---
+# Публичные ссылки api: явка, отмена, медиа (api Service :8080, pod-IP
+# напрямую — loopback-guard эту поверхность не закрывает).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: raspisatr-api
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: raspisatr-gateway
+      namespace: gateway-system
+      sectionName: https-raspisatr
+  hostnames:
+    - raspisatr.homelab.rupreht.ru
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /arrival
+        - path:
+            type: PathPrefix
+            value: /cancel
+        - path:
+            type: PathPrefix
+            value: /media
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: api
+          port: 8080
+          weight: 1

@@ -50,6 +50,16 @@ spec:
     # Applications нет — расширение списка без review не допускается.
     - server: https://kubernetes.default.svc
       namespace: kube-system
+    # dev-raspisatr — dev-стенд raspisatr (design k8s-deploy): namespace
+    # заведён тенантным tenant.sh, Application raspisatr кладёт сюда
+    # CNPG/Valkey, сервисы, Gateway, Job'ы миграций и мониторинг.
+    - server: https://kubernetes.default.svc
+      namespace: dev-raspisatr
+    # gateway-system — только Gateway raspisatr-gateway: тенантная квота
+    # dev-raspisatr запрещает services.nodeports, а Cilium Gateway создаёт
+    # LoadBalancer-Service с nodePort'ами (k8s/raspisatr/gateway.yaml).
+    - server: https://kubernetes.default.svc
+      namespace: gateway-system
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace

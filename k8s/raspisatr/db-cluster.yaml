@@ -1,0 +1,116 @@
+# БД raspisatr в dev: CloudNativePG Cluster raspisatr-db, 2 инстанса, и два
+# декларативных Database-объекта (raspisatr + raspisatrcrm, оба с pgcrypto).
+#
+# Предусловия (в git секретов нет):
+#   * namespace dev-raspisatr заведён `k8s/access/tenant.sh raspisatr`;
+#   * Secret raspisatr-db-credentials создан вручную (username/password) —
+#     его же использует CNPG при initdb:
+#       kubectl -n dev-raspisatr create secret generic raspisatr-db-credentials \
+#         --from-literal=username=raspisatr \
+#         --from-literal=password="$(openssl rand -hex 24)" \
+#         --dry-run=client -o yaml | kubectl apply -f -
+#   * StorageClass topolvm-thin-retain (TopoLVM, локальные тома без
+#     репликации — репликация данных на уровне CNPG).
+#
+# Почему так:
+#   * 2 инстанса на nuc1/nuc2 (nuc3 отгорожена taint dedicated=blocked и мала):
+#     required-анти-аффинити по hostname не даёт обоим инстансам сесть на
+#     одну ноду; синхронная репликация number: 1 (кворум при 2 инстансах);
+#   * образ закреплён тегом и дайджестом (docs/versions.md: PostgreSQL
+#     18.7-system-trixie), latest запрещён;
+#   * вторая база (raspisatrcrm) и расширение pgcrypto — через
+#     декларативные Database-объекты (оператор создаёт/поддерживает их сам);
+#   * backup/ObjectStore в dev не настроены (design k8s-deploy: Dev → prod,
+#     прод-путь — S3 + ScheduledBackup отдельной задачей).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: raspisatr-db
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-db
+    app.kubernetes.io/part-of: homelab
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5
+  imagePullPolicy: IfNotPresent
+
+  storage:
+    storageClass: topolvm-thin-retain
+    size: 1Gi
+
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - nuc1
+                  - nuc2
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  bootstrap:
+    initdb:
+      database: raspisatr
+      owner: raspisatr
+      secret:
+        name: raspisatr-db-credentials
+
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+    parameters:
+      max_connections: "200"
+      shared_buffers: "128MB"
+---
+# Расширение pgcrypto в основной базе (нужен gen_random_uuid() миграциям).
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: raspisatr
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-db
+    app.kubernetes.io/part-of: homelab
+spec:
+  cluster:
+    name: raspisatr-db
+  name: raspisatr
+  owner: raspisatr
+  ensure: present
+  extensions:
+    - name: pgcrypto
+      ensure: present
+---
+# Вторая база — CRM (migrationscrm/, DSN CRM_DATABASE_URL), тоже с pgcrypto.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: raspisatrcrm
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-db
+    app.kubernetes.io/part-of: homelab
+spec:
+  cluster:
+    name: raspisatr-db
+  name: raspisatrcrm
+  owner: raspisatr
+  ensure: present
+  extensions:
+    - name: pgcrypto
+      ensure: present

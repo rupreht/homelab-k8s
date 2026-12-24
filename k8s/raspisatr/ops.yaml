@@ -1,0 +1,105 @@
+# Юнит ops (Stage 1): фоновые циклы — пуринг журналов, retention тенантов,
+# перешифрование секретов, сверка каналов, guard приостановки. Своей
+# публичной поверхности не имеет: только /healthz на pod-IP:8090 (loopback-
+# guard'а нет — sidecar не нужен).
+#
+# Почему так:
+#   * ops ходит в api только через внутренний контур (ADR-0023):
+#     TRANSPORT_API_URL=http://api:8085 (sidecar api → петля), bearer OPS_TOKEN;
+#   * БД — та же (DATABASE_URL из raspisatr-dsn), мастер-ключ — файлом
+#     secrets.key в /run/credentials (D-7); CA CNPG — /etc/ssl/postgres;
+#   * один экземпляр: циклы не требуют лидерства (повторный запуск
+#     идемпотентен), в dev больше не нужно.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ops
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/name: raspisatr-ops
+    app.kubernetes.io/component: ops
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-ops
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: raspisatr-ops
+        app.kubernetes.io/component: ops
+        app.kubernetes.io/part-of: homelab
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ops
+          image: 192.168.88.210:5000/raspisatr-ops:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http-ops
+              containerPort: 8090
+          envFrom:
+            - configMapRef:
+                name: raspisatr-ops-env
+            - secretRef:
+                name: raspisatr-secrets
+            - secretRef:
+                name: raspisatr-dsn
+          env:
+            - name: CREDENTIALS_DIRECTORY
+              value: /run/credentials
+          volumeMounts:
+            - name: credentials
+              mountPath: /run/credentials
+              readOnly: true
+            - name: postgres-ca
+              mountPath: /etc/ssl/postgres
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8090
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8090
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+      volumes:
+        - name: credentials
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: raspisatr-credentials
+                  items:
+                    - key: secrets.key
+                      path: secrets.key
+        - name: postgres-ca
+          secret:
+            secretName: raspisatr-db-ca
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
