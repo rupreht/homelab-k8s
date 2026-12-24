@@ -8,7 +8,8 @@
 #          ssh 192.168.88.1 '/import file=dns-static-raspisatr.rsc'
 #
 #  Why: ноды и ноутбуки резолвят имена через роутер (nameserver 192.168.88.1).
-#  raspisatr опубликован СВОИМ Gateway (k8s/raspisatr/gateway.yaml) на
+#  raspisatr опубликован на публичном Gateway public-gateway
+# (k8s/gateway-api/public-gateway.yaml, ex-raspisatr-gateway) на
 #  LB-IP 192.168.88.214 из пула 192.168.88.200-240, только LAN; без записи
 #  https://raspisatr.homelab.rupreht.ru не открывается. Домен — зона
 #  homelab.rupreht.ru (решение Q7 raspisatr/design k8s-deploy), не

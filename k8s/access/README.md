@@ -18,15 +18,19 @@ structured authentication API-сервера (`--authentication-config`), ауд
 
 ## Предварительные требования
 
-1. IdP Keycloak доступен по `https://sso.homelab.lan` (`k8s/keycloak/README.md`),
-   realm `homelab` импортирован, клиент `kubernetes` — public + PKCE.
+1. IdP Keycloak доступен по каноническому адресу
+   `https://sso.homelab.rupreht.ru` (change `open-external-grafana-sso`;
+   публичный Gateway `public-gateway` `.214`, Let's Encrypt; LAN-алиас
+   `sso.homelab.lan` работает), realm `homelab` импортирован, клиент
+   `kubernetes` — public + PKCE.
 2. Оператор БД и кластер БД IdP подняты (`k8s/databases/README.md`).
 3. Кластер: 3 ноды `Ready`, etcd-кворум 2/3 — API-сервер перезапускается по
    одной ноде (`nuc2` → `nuc3` → `nuc1`).
 4. `kubectl` с сертификатным (break-glass) kubeconfig администратора: он
    сохраняется после включения OIDC.
-5. На ноутбуке разработчика — `kubectl` и `kubelogin` (пин — `docs/versions.md`),
-   доверие CA `homelab-ca` (шаг 2.2).
+5. На ноутбуке разработчика — `kubectl` и `kubelogin` (пин — `docs/versions.md`);
+   TLS публичного IdP — Let's Encrypt (ISRG Root X1, доверие системного store),
+   отдельная установка `homelab-ca` для IdP больше не нужна.
 
 ## Установка
 
@@ -122,9 +126,11 @@ spec:
 ## Kubeconfig разработчика и kubelogin
 
 Шаблон `k8s/access/kubeconfig-dev.template.yaml` без персональных данных:
-server `https://192.168.88.2:6443` (VIP), CA кластера, exec-плагин
-`kubectl oidc-login get-token` (`--oidc-issuer-url=https://sso.homelab.lan/realms/homelab`,
-`--oidc-client-id=kubernetes`, `--oidc-extra-scope=groups`).
+server `https://192.168.88.2:6443` (VIP, только LAN — kubectl из WAN недоступен),
+CA кластера, exec-плагин `kubectl oidc-login get-token`
+(`--oidc-issuer-url=https://sso.homelab.rupreht.ru/realms/homelab`,
+`--oidc-client-id=kubernetes`, `--oidc-extra-scope=groups`; change
+`open-external-grafana-sso`).
 
 Установка клиента на ноутбуке (пин — `docs/versions.md`, `v1.36.5`):
 
@@ -137,7 +143,10 @@ kubectl oidc-login --version   # Ожидаемо: kubelogin version v1.36.5
 kubectl krew install oidc-login
 ```
 
-Доверие CA `homelab-ca` на ноутбуке (нужно для TLS до IdP `https://sso.homelab.lan`):
+Доверие CA `homelab-ca` на ноутбуке нужно для LAN-алиасов (`sso.homelab.lan`,
+`grafana.homelab.lan`, `argocd.homelab.lan`); для публичного IdP
+`https://sso.homelab.rupreht.ru` используется Let's Encrypt (системный trust
+store, ручная установка CA не требуется):
 
 ```bash
 # macOS, один раз, требует пароля администратора
@@ -149,8 +158,10 @@ sudo cp k8s/keycloak/tls/homelab-ca.crt /usr/local/share/ca-certificates/homelab
 sudo update-ca-certificates
 ```
 
-DNS: ноутбук резолвит `sso.homelab.lan` → `192.168.88.211` (DNS на MikroTik
-`192.168.88.1`, либо запись в `/etc/hosts`: `192.168.88.211 sso.homelab.lan`).
+DNS: в LAN MikroTik резолвит `sso.homelab.rupreht.ru` и
+`grafana.homelab.rupreht.ru` → `192.168.88.214` (`mikrotik/dns-static-sso.rsc`,
+`mikrotik/dns-static-grafana-public.rsc`), `sso.homelab.lan` → `192.168.88.211`
+(`mikrotik/dns-static.rsc`) — WAN-hairpin не нужен.
 
 Использование:
 
@@ -228,7 +239,7 @@ CA доверен — браузерный вход работает.
    аргументов, значения строками) и `apiServer.extraVolumes` (три `hostPath`).
 
 > **Ограничение:** при старте apiserver тянет discovery IdP по
-> `https://sso.homelab.lan`. Если перезапускаемая нода — та, где живёт под
+> `https://sso.homelab.rupreht.ru` (в LAN резолвится в `.214`). Если перезапускаемая нода — та, где живёт под
 > Keycloak, и она успевает стать `NotReady`, Cilium снимает endpoint → discovery
 > может не отвечать и apiserver не инициализирует OIDC. Наблюдалось на `nuc2`
 > (восстановилось после возврата readiness и повтора инициализации); надёжнее

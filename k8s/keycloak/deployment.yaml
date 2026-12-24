@@ -101,13 +101,14 @@ spec:
             - --import-realm
             - --https-certificate-file=/etc/keycloak-tls/tls.crt
             - --https-certificate-key-file=/etc/keycloak-tls/tls.key
-            # Публичный адрес IdP — он же issuer OIDC для API-сервера, kubelogin и
-            # Argo CD. Единственный вход — LAN `https://sso.homelab.lan` (через
-            # keycloak-gateway, LB-IP .211): публичный вход sso.homelab.rupreht.ru
-            # удалён 23.12.2026 (change retire-public-gateway), поэтому hostname
-            # зафиксирован явно (а не --hostname-strict=false, как было для двух
-            # входов). Совпадает с k8s/keycloak/values.yaml.
-            - --hostname=https://sso.homelab.lan
+            # Публичный адрес IdP — он же issuer OIDC для API-сервера, kubelogin,
+            # Argo CD и Grafana (change open-external-grafana-sso): внешние
+            # разработчики входят в Grafana из интернета, поэтому issuer обязан
+            # быть доступен снаружи. Отдаётся Gateway public-gateway (.214,
+            # wildcard LE-сертификат) через k8s/keycloak/httproute-public.yaml;
+            # LAN-имя sso.homelab.lan (.211, homelab-ca) остаётся алиасом.
+            # Совпадает с k8s/keycloak/values.yaml.
+            - --hostname=https://sso.homelab.rupreht.ru
           env:
             - name: KC_HTTP_RELATIVE_PATH
               value: /

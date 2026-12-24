@@ -9,8 +9,9 @@
 # нужен только как fallback, если ACME/Cloudflare недоступны; перед возвратом
 # Secret'а от homelab-ca удалить Certificate (иначе cert-manager перезапишет его).
 #
-# Назначение: TLS для Cilium Gateway raspisatr-gateway в namespace gateway-system:
-#   * raspisatr-gateway (LB-IP 192.168.88.214:443, hostname
+# Назначение: TLS для Cilium Gateway public-gateway (бывший raspisatr-gateway;
+# k8s/gateway-api/public-gateway.yaml) в namespace gateway-system:
+#   * public-gateway (LB-IP 192.168.88.214:443, hostname
 #     raspisatr.homelab.rupreht.ru: k8s/raspisatr/gateway.yaml);
 #   * секрет raspisatr-tls создаётся руками (ниже).
 #

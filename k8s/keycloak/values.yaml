@@ -26,8 +26,9 @@ args:
   - --import-realm
   - --https-certificate-file=/etc/keycloak-tls/tls.crt
   - --https-certificate-key-file=/etc/keycloak-tls/tls.key
-  # Публичный адрес IdP — он же issuer OIDC для API-сервера и kubelogin.
-  - --hostname=https://sso.homelab.lan
+  # Публичный адрес IdP — он же issuer OIDC для API-сервера, kubelogin,
+  # Argo CD и Grafana (change open-external-grafana-sso).
+  - --hostname=https://sso.homelab.rupreht.ru
 
 # Отключаем стандартный Ingress
 ingress:

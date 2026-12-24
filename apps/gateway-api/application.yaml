@@ -1,0 +1,37 @@
+# Application gateway-api — публичный Gateway лаборатории (public-gateway,
+# LB-IP 192.168.88.214, wildcard *.homelab.rupreht.ru) и его TLS (ClusterIssuer
+# letsencrypt-prod + Certificate raspisatr-tls в gateway-system).
+#
+# Что управляется (directory.include):
+#   * k8s/gateway-api/public-gateway.yaml — Gateway public-gateway в
+#     gateway-system (listeners http-homelab-rupreht/https-homelab-rupreht,
+#     allowedRoutes: gateway-system, dev-raspisatr, monitoring, keycloak) и
+#     HTTPRoute public-http-redirect (wildcard 80→443 301);
+#   * k8s/gateway-api/tls/letsencrypt.yaml — ClusterIssuer letsencrypt-prod и
+#     Certificate raspisatr-tls (Secret raspisatr-tls, SAN *.homelab.rupreht.ru,
+#     автопродление cert-manager DNS-01 Cloudflare).
+#
+# HTTPRoute'ы приложений живут в их namespace и управляются их Applications:
+# raspisatr (dev-raspisatr, k8s/raspisatr/http-routes.yaml), keycloak
+# (k8s/keycloak/httproute-public.yaml), monitoring-gateway
+# (k8s/monitoring/grafana-external-route.yaml).
+#
+# Синхронизация ручная: argocd app sync gateway-api
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gateway-api
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: k8s/gateway-api
+    directory:
+      include: '{public-gateway.yaml,tls/letsencrypt.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gateway-system

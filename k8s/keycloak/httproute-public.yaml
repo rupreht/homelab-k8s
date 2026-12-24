@@ -1,0 +1,50 @@
+# Публичный HTTPRoute IdP: sso.homelab.rupreht.ru → Service keycloak-http:80.
+#
+# Change open-external-grafana-sso: внешние разработчики входят в Grafana через
+# Keycloak, поэтому IdP доступен из интернета на существующем публичном Gateway
+# public-gateway (LB-IP 192.168.88.214, wildcard-listener'ы
+# *.homelab.rupreht.ru, TLS Let's Encrypt Secret raspisatr-tls).
+# Gateway пускает HTTPRoute из ns keycloak через allowedRoutes.matchExpressions
+# (k8s/gateway-api/public-gateway.yaml). HTTP :80 → HTTPS 301 делает wildcard-маршрут
+# public-http-redirect. Канонический hostname Keycloak —
+# https://sso.homelab.rupreht.ru (k8s/keycloak/deployment.yaml).
+#
+# /admin с публичных адресов закрыт CiliumClusterwideNetworkPolicy
+# keycloak-admin-private-only (403), /realms/... доступны всем — политика не
+# меняется (k8s/keycloak/ciliumnetworkpolicy-admin-private.yaml).
+#
+# Применение: kubectl apply -f k8s/keycloak/httproute-public.yaml
+# (Argo CD Application keycloak — directory.include, apps/keycloak/application.yaml).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak-public
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public-gateway
+      namespace: gateway-system
+      sectionName: https-homelab-rupreht
+  hostnames:
+    - sso.homelab.rupreht.ru
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: Forwarded
+                value: host=sso.homelab.rupreht.ru;proto=https
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: keycloak-http
+          port: 80
+          weight: 1

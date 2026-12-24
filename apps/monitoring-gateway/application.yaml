@@ -24,7 +24,7 @@ spec:
     targetRevision: main
     path: k8s/monitoring
     directory:
-      include: '{monitoring-gateway.yaml,hubble-ui-route.yaml,hubble-alerts.yaml,argocd-alerts.yaml}'
+      include: '{monitoring-gateway.yaml,hubble-ui-route.yaml,hubble-alerts.yaml,argocd-alerts.yaml,grafana-external-route.yaml}'
   destination:
     server: https://kubernetes.default.svc
     namespace: monitoring

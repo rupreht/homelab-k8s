@@ -162,9 +162,11 @@ kubectl apply -f k8s/monitoring/argocd-alerts.yaml
   проверяется штатно. Альтернатива без gateway: `kubectl -n argocd
   port-forward svc/argocd-server 8080:80` + `argocd login localhost:8080
   --plaintext --skip-test-tls`.
-- **OIDC**: `argocd-cm` → `oidc.config` (issuer `https://sso.homelab.lan/realms/homelab`,
-  `clientID: argocd`, `clientSecret: $oidc.keycloak.clientSecret`, `rootCA` —
-  публичный сертификат `homelab-ca`, копия `k8s/keycloak/tls/homelab-ca.crt`).
+- **OIDC**: `argocd-cm` → `oidc.config` (issuer `https://sso.homelab.rupreht.ru/realms/homelab`
+  с change `open-external-grafana-sso`, `clientID: argocd`,
+  `clientSecret: $oidc.keycloak.clientSecret`, `rootCA` — публичный корневой
+  сертификат Let's Encrypt ISRG Root X1, копия
+  `k8s/keycloak/tls/letsencrypt-root-x1.crt`).
   Секрет клиента берётся из `argocd-secret` (ключ `oidc.keycloak.clientSecret`),
   в git его нет.
 - **RBAC**: `argocd-rbac-cm` → `g, k8s-admins, role:admin` (claim `groups`).
@@ -195,7 +197,7 @@ echo | openssl s_client -connect 192.168.88.213:443 -servername argocd.homelab.l
 
 # OIDC-редирект на Keycloak (кнопка LOGIN IN VIA KEYCLOAK / /auth/login)
 curl -s -o /dev/null -D - --resolve argocd.homelab.lan:443:192.168.88.213 "https://argocd.homelab.lan/auth/login" | rg -i '^location'
-#   location: https://sso.homelab.lan/realms/homelab/protocol/openid-connect/auth?client_id=argocd&...
+#   location: https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/auth?client_id=argocd&...
 
 # Конфигурация OIDC и RBAC
 kubectl -n argocd get cm argocd-cm -o jsonpath='{.data.url}{"\n"}{.data.oidc\.config}'
@@ -224,7 +226,9 @@ kubectl -n argocd get servicemonitor -o jsonpath='{.items[*].metadata.labels.rel
 `argocd-applicationset-controller-*`), подов `argocd-dex-server` и
 `argocd-notifications-controller` нет; Gateway отдаёт `192.168.88.213`,
 HTTPS отвечает `200`/`302`, HTTP — `301` на HTTPS, сертификат от
-`homelab-ca`; `/auth/login` редиректит на `sso.homelab.lan` с `client_id=argocd`;
+`homelab-ca`; `/auth/login` редиректит на `sso.homelab.rupreht.ru` с `client_id=argocd`;
+с change `open-external-grafana-sso` issuer/rootCA — публичный IdP и ISRG Root X1,
+`argocd-server` конфиг перечитывает после rollout restart;
 `argocd app list` показывает `homelab-root` + 5 дочерних Applications в
 `Synced`/`Healthy`; `argocd login argocd.homelab.lan --grpc-web
 --skip-test-tls` проходит через gateway, а `POST
@@ -296,7 +300,7 @@ kubectl -n registry get deploy registry -o jsonpath='{.metadata.labels.app\.kube
 | `404 page not found` на `/session.SessionService/Create` (`argocd login --grpc-web`) | `cilium-envoy` транслирует gRPC-web в gRPC поверх HTTP/1.1 (бэкенд отвечает `404 page not found`). Фикс: `CiliumGatewayClassConfig cilium-homelab` (`httpOptions.grpcWebTranslation.enabled: false`) + `GatewayClass cilium.spec.parametersRef` — [`../cilium/cilium-gateway-class-config.yaml`](../cilium/cilium-gateway-class-config.yaml), [`../cilium/README.md`](../cilium/README.md) → «gRPC-web через Gateway»; проверка: `kubectl -n argocd get ciliumenvoyconfig cilium-gateway-argocd-gateway -o json` без `envoy.filters.http.grpc_web` |
 | `Repository unreachable` / `ComparisonError` | `repo-server` не может доступиться до `github.com:443`: проверьте `kubectl -n argocd logs deploy/argocd-repo-server`; для приватного репозитория — Secret `repo-homelab` с PAT (`argocd.argoproj.io/secret-type: repository`, `type: git`, `url`, `username`, `password`) |
 | OIDC-кнопка не ведёт на Keycloak / `oidc: invalid client secret` | секрет клиента в `argocd-secret` не совпадает с Keycloak (Clients → argocd → Credentials) → поправить `oidc.keycloak.clientSecret` и `kubectl -n argocd rollout restart deploy/argocd-server`; проверить `oidc.config` в `argocd-cm` |
-| `x509: certificate signed by unknown authority` при OIDC | в `oidc.config.rootCA` устаревший/неверный CA: перенести `k8s/keycloak/tls/homelab-ca.crt` в `values.yaml` (`oidc.config.rootCA`) и обновить релиз |
+| `x509: certificate signed by unknown authority` при OIDC | в `oidc.config.rootCA` устаревший/неверный CA: перенести `k8s/keycloak/tls/letsencrypt-root-x1.crt` (публичный IdP) в `values.yaml` (`oidc.config.rootCA`) и обновить релиз |
 | Вход по Keycloak прошёл, но «нет приложений» | пользователь не в группе `k8s-admins` (claim `groups`) или `argocd-rbac-cm` без строки `g, k8s-admins, role:admin`; проверить группы в Keycloak |
 | Application `OutOfSync` сразу после sync | операторы дописывают поля в CR (`VMCluster`/`VMAgent`/`VMAlert`, CNPG `Cluster`) — шумные поля закрываются `spec.ignoreDifferences` в `apps/<app>/application.yaml`; до этого — `argocd app diff <app>` показывает конкретные пути. Факт 21.12.2026: после sync шумных диффов нет, `ignoreDifferences` не понадобились |
 | Лишняя метка/аннотация в живом объекте не даёт `OutOfSync` | штатное поведение Argo CD: сравнение идёт по полям манифеста (predicted-live); лишние поля live не считаются расхождением и не удаляются sync'ом — убрать вручную или добавить в манифест |

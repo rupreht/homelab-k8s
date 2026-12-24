@@ -1,7 +1,11 @@
 # Keycloak — IdP лаборатории для OIDC-входа разработчиков
 
-OIDC-провайдер лаборатории: `https://sso.homelab.lan` (LB-IP `192.168.88.211`),
-realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
+OIDC-провайдер лаборатории: канонический адрес (issuer) —
+`https://sso.homelab.rupreht.ru` (публичный Gateway `public-gateway`, LB-IP
+`192.168.88.214`, Let's Encrypt wildcard `*.homelab.rupreht.ru`, change
+`open-external-grafana-sso`); LAN-алиас `https://sso.homelab.lan` (LB-IP
+`192.168.88.211`, TLS `homelab-ca`) остаётся рабочим. realm `homelab`, клиент
+`kubernetes` (public, Authorization Code + PKCE),
 клиенты `argocd` (Argo CD) и `grafana` (Grafana, change
 `grafana-sso-keycloak`) — confidential, группы `k8s-admins`, `grafana-users` и
 `k8s-dev-*` как источник RBAC/ролей. Решение, риски и порядок
@@ -16,8 +20,10 @@ realm `homelab`, клиент `kubernetes` (public, Authorization Code + PKCE),
 | `deployment.yaml` | `Deployment` IdP (одна реплика, `nodeAffinity` только `nuc1`/`nuc2`): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды; ресурсы `requests 250m/512Mi`, `limits 4 CPU/2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с), `readinessProbe.timeoutSeconds: 5` (change `nuc3-node-memory-resilience`, design D8) |
 | `db-cluster.yaml` | `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`) |
 | `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
-| `realm-homelab.json` | импорт realm `homelab`: клиенты `kubernetes`/`argocd`/`grafana`, мапперы audience/preferred_username, группы (шаг 2.5; `grafana`/`grafana-users` — change `grafana-sso-keycloak`) |
-| `tls/homelab-ca.crt` | публичный сертификат лабораторного CA `homelab-ca` (в git) |
+| `realm-homelab.json` | импорт realm `homelab`: клиенты `kubernetes`/`argocd`/`grafana`, мапперы audience/preferred_username, группы (шаг 2.5; `grafana`/`grafana-users` — change `grafana-sso-keycloak`); с change `open-external-grafana-sso`: `bruteForceProtected: true`, redirect/logout URI клиента `grafana` на `grafana.homelab.rupreht.ru` |
+| `httproute-public.yaml` | HTTPRoute `keycloak-public`: `sso.homelab.rupreht.ru` → `keycloak-http:80` на Gateway `public-gateway` (`gateway-system`, TLS Let's Encrypt); `/admin` снаружи закрыт `ciliumnetworkpolicy-admin-private.yaml` (403) |
+| `tls/homelab-ca.crt` | публичный сертификат лабораторного CA `homelab-ca` (в git); используется для внутреннего TLS пода (`keycloak-tls`) и LAN-гейтвея `.211` |
+| `tls/letsencrypt-root-x1.crt` | публичный корневой сертификат Let's Encrypt ISRG Root X1 (в git); доверие TLS к публичному IdP у API-сервера, Argo CD и Grafana (change `open-external-grafana-sso`) |
 | `tls/issue-cert.sh` | выпуск серверного сертификата `sso.homelab.lan` от `homelab-ca` (ключи вне git) |
 | `README.md` | этот документ |
 
@@ -291,12 +297,28 @@ keycloak-admin-private-only` (`Valid: True`): с ноутбука LAN (`192.168.
 > используется; решение — принять как ограничение без изменений (согласовано
 > с оператором 15.12.2026).
 
-> **Keycloak hostname зафиксирован (23.12.2026, change `retire-public-gateway`):**
-> `k8s/keycloak/deployment.yaml` запускает Keycloak с `--hostname=https://sso.homelab.lan`
-> (было `--hostname-strict=false` для двух входов). Публичный вход
-> `sso.homelab.rupreht.ru` и объекты `public-gateway` удалены; единственный вход —
-> LAN `https://sso.homelab.lan` через `keycloak-gateway` (`.211`), discovery отдаёт
-> `issuer=https://sso.homelab.lan/realms/homelab`.
+> **Публичный вход и hostname (24.12.2026, change `open-external-grafana-sso`):**
+> `k8s/keycloak/deployment.yaml` запускает Keycloak с
+> `--hostname=https://sso.homelab.rupreht.ru`. Публичный вход — Gateway
+> `public-gateway` (ns `gateway-system`, LB-IP `192.168.88.214`, wildcard
+> `*.homelab.rupreht.ru`, TLS Let's Encrypt) через `httproute-public.yaml`
+> (из ns `keycloak`, `allowedRoutes` пускает `keycloak`). LAN-алиас
+> `https://sso.homelab.lan` (`.211`, `keycloak-gateway`, TLS `homelab-ca`)
+> сохранён; редиректы ведут на публичный issuer. Discovery на обоих именах
+> отдаёт `issuer=https://sso.homelab.rupreht.ru/realms/homelab`. В LAN публичное
+> имя резолвится в `.214` (MikroTik `mikrotik/dns-static-sso.rsc`), поэтому ноды,
+> поды (CoreDNS), API-сервер, Argo CD и Grafana ходят на него без WAN-hairpin.
+> `/admin` с публичных адресов — `403` (политика `keycloak-admin-private-only`
+> действует и на `.214`), из LAN — `302`/`401`. Доверие TLS к публичному IdP —
+> Let's Encrypt ISRG Root X1 (`tls/letsencrypt-root-x1.crt`), не `homelab-ca`.
+> Realm: включён `bruteForceProtected`, клиент `grafana` — redirect URI
+> `https://grafana.homelab.rupreht.ru/login/generic_oauth` и post-logout
+> `https://grafana.homelab.rupreht.ru/*` (LAN-URI сохранены).
+>
+> Факт 24.12.2026: Keycloak под перезапущен, discovery — `200` (`issuer`
+> публичный) из LAN и снаружи (внешний хост), `sso.homelab.lan` — `200`,
+> `/admin/` снаружи — `403`, из LAN — `302`/`401`; OIDC-вход `kubelogin`
+> (issuer публичный) и Grafana SSO проверены.
 
 ## Клиенты и группы realm для SSO (живой realm)
 
@@ -369,8 +391,10 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
 пользователя в консоли или Admin REST. Пароли — вне git, не менее 12 символов
 с 1 спецсимволом (действующая `passwordPolicy` живого realm).
 
-Проверка (факт `24.12.2026`): клиент `grafana` — `publicClient: false`,
-`redirectUris: [https://grafana.homelab.lan/login/generic_oauth]`,
+Проверка (факт `24.12.2026`, после change `open-external-grafana-sso`): клиент
+`grafana` — `publicClient: false`,
+`redirectUris: [https://grafana.homelab.rupreht.ru/login/generic_oauth, https://grafana.homelab.lan/login/generic_oauth]`,
+`post.logout.redirect.uris: https://grafana.homelab.rupreht.ru/*##https://grafana.homelab.lan/*`,
 `defaultClientScopes: [profile, groups, email]`, мапперы `preferred_username`,
 `audience-grafana`; группа `grafana-users` есть; в id_token/userinfo приходит
 claim `groups` (`["grafana-users"]` у тестового пользователя); временный
@@ -378,7 +402,15 @@ claim `groups` (`["grafana-users"]` у тестового пользовател
 
 ## Перевыпуск сертификата
 
-Плановый перевыпуск — **за неделю до истечения** `notAfter` (проверить:
+Публичный сертификат `*.homelab.rupreht.ru` (для `sso.homelab.rupreht.ru`,
+`grafana.homelab.rupreht.ru`, `raspisatr.homelab.rupreht.ru`) продлевается
+автоматически cert-manager (`Certificate raspisatr-tls`,
+`k8s/gateway-api/tls/letsencrypt.yaml`, `renewBefore: 720h`), доверие — системный
+ISRG Root X1 и `tls/letsencrypt-root-x1.crt`; ручных действий нет.
+
+Ниже — про внутренний сертификат LAN-алиаса `sso.homelab.lan` (`.211`,
+`keycloak-tls`, `homelab-ca`): плановый перевыпуск — **за неделю до истечения**
+`notAfter` (проверить:
 `echo | openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan 2>/dev/null | openssl x509 -noout -enddate`).
 Серверный сертификат `sso.homelab.lan` (365 дней) выпускается тем же CA
 `homelab-ca`; **ключ CA — только вне git** (`~/.homelab-ca/homelab-ca.key`, на

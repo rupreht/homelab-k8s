@@ -1,0 +1,111 @@
+# Публичный Gateway лаборатории: public-gateway (LB-IP 192.168.88.214).
+#
+# Обслуживает wildcard-зону *.homelab.rupreht.ru с сертификатом Let's Encrypt
+# (Secret raspisatr-tls, Certificate в k8s/gateway-api/tls/letsencrypt.yaml):
+#   * raspisatr.homelab.rupreht.ru — HTTPRoute'ы в k8s/raspisatr/http-routes.yaml
+#     (dev-raspisatr);
+#   * sso.homelab.rupreht.ru — k8s/keycloak/httproute-public.yaml (keycloak);
+#   * grafana.homelab.rupreht.ru — k8s/monitoring/grafana-external-route.yaml
+#     (monitoring).
+# Прочие хосты зоны — 404. HTTP :80 → HTTPS :443 (301) для любого хоста зоны —
+# HTTPRoute public-http-redirect ниже (тот же namespace).
+#
+# История: до change open-external-grafana-sso Gateway назывался raspisatr-gateway
+# и жил в k8s/raspisatr (Application raspisatr); перенесён в k8s/gateway-api
+# (Application gateway-api), LB-IP .214 и MikroTik dst-nat/forward не меняются.
+#
+# Gateway живёт в gateway-system, а не в тенантских namespace: тенантная квота
+# запрещает services.nodeports=0, а Cilium Gateway создаёт LoadBalancer-Service
+# с nodePort'ами. Маршруты из других namespace разрешены через allowedRoutes
+# (matchExpressions по метке kubernetes.io/metadata.name).
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/gateway-api/public-gateway.yaml
+#   (или Argo CD Application gateway-api: apps/gateway-api/application.yaml)
+#
+# Проверка:
+#   kubectl -n gateway-system get gateway public-gateway \
+#     -o jsonpath='{.status.addresses[0].value}{"\n"}'   # 192.168.88.214
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public-gateway
+  namespace: gateway-system
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  gatewayClassName: cilium
+  infrastructure:
+    annotations:
+      lbipam.cilium.io/ips: "192.168.88.214"
+    labels:
+      bgp: advertise
+  listeners:
+    # Wildcard-hostname зоны: конкретные маршруты задаются HTTPRoute с более
+    # точным hostname (raspisatr, sso, grafana и будущие хосты зоны).
+    - name: http-homelab-rupreht
+      protocol: HTTP
+      port: 80
+      hostname: "*.homelab.rupreht.ru"
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - gateway-system
+                  - dev-raspisatr
+                  - monitoring
+                  - keycloak
+    - name: https-homelab-rupreht
+      protocol: HTTPS
+      port: 443
+      hostname: "*.homelab.rupreht.ru"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: raspisatr-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - gateway-system
+                  - dev-raspisatr
+                  - monitoring
+                  - keycloak
+---
+# Редирект HTTP :80 → HTTPS :443 (301) для любого хоста зоны
+# *.homelab.rupreht.ru (не только raspisatr/sso/grafana).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: public-http-redirect
+  namespace: gateway-system
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public-gateway
+      sectionName: http-homelab-rupreht
+  hostnames:
+    - "*.homelab.rupreht.ru"
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+      matches:
+        - path:
+            type: PathPrefix
+            value: /

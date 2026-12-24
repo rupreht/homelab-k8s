@@ -1,0 +1,82 @@
+# HTTPRoute'ы raspisatr на публичном Gateway lab (gateway-system/public-gateway,
+# LB-IP 192.168.88.214, wildcard *.homelab.rupreht.ru, TLS raspisatr-tls).
+#
+# Сам Gateway и wildcard-редирект HTTP→HTTPS переехали в k8s/gateway-api
+# (change open-external-grafana-sso: formerly raspisatr-gateway, renamed
+# public-gateway). Здесь только маршруты приложения в dev-raspisatr:
+#   * webui: /app*, /static*, /calendar/* → Service webui:8091;
+#   * api:   /arrival/*, /cancel/*, /media/* → Service api:8080.
+# Внутренние контуры (/internal/*), /healthz и /metrics наружу не публикуются —
+# их просто нет в HTTPRoute; прочие хосты зоны обслуживают свои маршруты
+# (sso/grafana) или 404.
+---
+# Панель владельца: webui Service :8091 (→ прокси 18091 → петля 127.0.0.1:8091).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: raspisatr-webui
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public-gateway
+      namespace: gateway-system
+      sectionName: https-homelab-rupreht
+  hostnames:
+    - raspisatr.homelab.rupreht.ru
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /app
+        - path:
+            type: PathPrefix
+            value: /static
+        - path:
+            type: PathPrefix
+            value: /calendar
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: webui
+          port: 8091
+          weight: 1
+---
+# Публичные ссылки api: явка, отмена, медиа (api Service :8080, pod-IP
+# напрямую — loopback-guard эту поверхность не закрывает).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: raspisatr-api
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public-gateway
+      namespace: gateway-system
+      sectionName: https-homelab-rupreht
+  hostnames:
+    - raspisatr.homelab.rupreht.ru
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /arrival
+        - path:
+            type: PathPrefix
+            value: /cancel
+        - path:
+            type: PathPrefix
+            value: /media
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: api
+          port: 8080
+          weight: 1
