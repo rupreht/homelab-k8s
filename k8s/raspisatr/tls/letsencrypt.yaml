@@ -1,9 +1,17 @@
-# TLS Let's Encrypt для raspisatr (change raspisatr-letsencrypt-tls).
+# TLS Let's Encrypt для raspisatr + wildcard зоны *.homelab.rupreht.ru
+# (change raspisatr-public-ingress; ранее — raspisatr-letsencrypt-tls).
 #
-# Выпуск через cert-manager по DNS-01 (Cloudflare, зона rupreht.ru): публичный
-# вход в кластер не нужен (WAN-порты закрыты, change retire-public-gateway) —
-# валидация Let's Encrypt подтверждается временной TXT-записью
+# Выпуск через cert-manager по DNS-01 (Cloudflare, зона rupreht.ru): входящий
+# HTTP/HTTPS-порт для ACME не нужен — валидация подтверждается временными
+# TXT-записями _acme-challenge.homelab.rupreht.ru и
 # _acme-challenge.raspisatr.homelab.rupreht.ru в Cloudflare.
+# Certificate содержит SAN *.homelab.rupreht.ru (wildcard покрывает
+# raspisatr.homelab.rupreht.ru и будущие одноуровневые хосты
+# raspisatr-tg/raspisatr-max) и обслуживается wildcard-listener'ами Gateway
+# raspisatr-gateway (gateway.yaml). Точный SAN raspisatr.homelab.rupreht.ru в
+# dnsNames НЕ добавляется: Let's Encrypt отклоняет заказ с одновременно exact-
+# и wildcard-именем (400 malformed: «Domain name ... is redundant with a
+# wildcard domain in the same request»).
 #
 # Секреты (в git нет, созданы при установке cert-manager, ns cert-manager):
 #   * cloudflare-api-token — ключ api-token (Zone rupreht.ru: DNS Edit + Zone Read);
@@ -11,9 +19,9 @@
 #     переиспользуется существующий.
 #
 # Certificate создаёт/продлевает Secret gateway-system/raspisatr-tls, на который
-# ссылается listener https-raspisatr Gateway raspisatr-gateway (gateway.yaml);
-# Gateway перечитывает Secret без рестарта. Ручной сертификат homelab-ca
-# (k8s/raspisatr/tls/issue-cert.sh) — аварийный fallback.
+# ссылается listener https-homelab-rupreht Gateway raspisatr-gateway
+# (gateway.yaml); Gateway перечитывает Secret без рестарта. Ручной сертификат
+# homelab-ca (k8s/raspisatr/tls/issue-cert.sh) — аварийный fallback.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -48,7 +56,7 @@ spec:
   duration: 2160h      # 90 дней (срок Let's Encrypt)
   renewBefore: 720h    # продление за 30 дней до истечения
   dnsNames:
-    - raspisatr.homelab.rupreht.ru
+    - "*.homelab.rupreht.ru"
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer

@@ -2,7 +2,7 @@
 
 ## 1. Подготовка и сверка
 
-- [x] 1.1 Сверить живое состояние MikroTik: `ssh rupreht@192.168.88.1 '/ip/firewall/nat/print; /ip/firewall/filter/print'` → найти правила `public ingress 443 -> gateway .220`, `public ingress forward 443`, `kube api 6443 -> vip .2`, `kube api forward 6443` (трассировка: D1). **Выполнено**: все 4 правила присутствовали.
+- [x] 1.1 Сверить живое состояние MikroTik: `ssh 192.168.88.1 '/ip/firewall/nat/print; /ip/firewall/filter/print'` → найти правила `public ingress 443 -> gateway .220`, `public ingress forward 443`, `kube api 6443 -> vip .2`, `kube api forward 6443` (трассировка: D1). **Выполнено**: все 4 правила присутствовали.
 - [x] 1.2 Сверить кластер: `kubectl -n public-gateway get gateway public-gateway,httproute keycloak-public,certificate sso-homelab-rupreht-ru` → `Programmed=True`, `192.168.88.220`, `Ready=True`; `kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' | grep -c 'kube.homelab.rupreht.ru'` → `0` (трассировка: D2). **Выполнено**: Gateway/HTTPRoute/Certificate на месте, Argo CD `public-gateway` Synced/Healthy, публичного SAN в `certSANs` нет.
 - [x] 1.3 Проверить LAN-доступы до изменений: `curl -sk --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration` → `200`, `curl -sk https://192.168.88.2:6443/livez` → `ok`, `kubectl get nodes` → 3 `Ready` (трассировка: D2). **Выполнено**: 200 / ok / 3 Ready (`nuc1`–`nuc3`).
 

@@ -4,8 +4,8 @@
 #  (raspisatr dev-стенд, LAN)
 # ------------------------------------------------------------
 #  Apply:  Winbox -> New Terminal ->  /import file=dns-static-raspisatr.rsc
-#  или:    scp mikrotik/dns-static-raspisatr.rsc rupreht@192.168.88.1: && \
-#          ssh rupreht@192.168.88.1 '/import file=dns-static-raspisatr.rsc'
+#  или:    scp mikrotik/dns-static-raspisatr.rsc 192.168.88.1: && \
+#          ssh 192.168.88.1 '/import file=dns-static-raspisatr.rsc'
 #
 #  Why: ноды и ноутбуки резолвят имена через роутер (nameserver 192.168.88.1).
 #  raspisatr опубликован СВОИМ Gateway (k8s/raspisatr/gateway.yaml) на
