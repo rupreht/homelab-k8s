@@ -62,14 +62,12 @@
 ## Фаза 3b — Дашборд Grafana
 
 - [x] 3b.1. Создать `k8s/hw-monitoring/hw-dashboard.json` (чистый JSON
-  дашборда «Hardware Health (NUC8)») и генератор `build-dashboard.sh`, который
-  собирает ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`)
-  из JSON; применить:
-  `k8s/hw-monitoring/build-dashboard.sh && kubectl apply -f k8s/hw-monitoring/hw-dashboard.yaml`.
-  Проверка: `k8s/hw-monitoring/build-dashboard.sh --check` → `OK: … актуален`;
-  `kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'`
-  → `1`; в логах sidecar `grafana-sc-dashboard` — `Writing /tmp/dashboards/hw-dashboard.json` и
-  `reload: 200 OK`.
+  дашборда «Hardware Health (NUC8)») и скрипт `import-dashboard.sh`, который
+  импортирует дашборд в Grafana через HTTP API (`POST /api/dashboards/db`,
+  идемпотентный, `overwrite: true`). ConfigMap и sidecar-провижининг не
+  используются.
+  Проверка: `k8s/hw-monitoring/import-dashboard.sh` → `OK: дашборд импортирован
+  — uid: nuc8-hardware-health`.
 - [x] 3b.2. Проверить, что дашборд виден в Grafana и панели отдают данные:
   `curl -s -u admin:$PASS 'http://localhost:3000/api/search?type=dash-db'`
   содержит `Hardware Health (NUC8)`; запрос панелей через

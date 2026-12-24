@@ -134,18 +134,17 @@ Grafana-дашборд SHALL храниться как чистый JSON
   `python3 -c "import json; d=json.load(open('k8s/hw-monitoring/hw-dashboard.json')); print(d['title'], d['uid'])"`
   печатает `Hardware Health (NUC8) nuc8-hardware-health`
 
-### Requirement: ConfigMap дашборда генерируется из JSON и провижинится в Grafana
+### Requirement: Дашборд импортируется в Grafana через HTTP API
 
-ConfigMap `monitoring/hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`)
-генерируется из JSON скриптом `k8s/hw-monitoring/build-dashboard.sh` (идемпотентный;
-`--check` — проверка актуальности); sidecar `grafana-sc-dashboard` SHALL
-подхватить его и провижинить в Grafana.
+Дашборд SHALL импортироваться в Grafana через `POST /api/dashboards/db`
+(скрипт `k8s/hw-monitoring/import-dashboard.sh`, идемпотентный с
+`overwrite: true`); ConfigMap и sidecar-провижининг не используются.
 
-#### Scenario: ConfigMap актуален и дашборд виден в Grafana
+#### Scenario: Дашборд виден в Grafana после импорта
 
-- **WHEN** выполняют `k8s/hw-monitoring/build-dashboard.sh --check`
-  и `kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'`
+- **WHEN** выполняют `k8s/hw-monitoring/import-dashboard.sh`
   и `kubectl -n monitoring port-forward svc/grafana 3000:80` с авторизацией
   admin, затем `curl -s -u admin:$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d) 'http://localhost:3000/api/search?type=dash-db'`
-- **THEN** первый печатает `OK: … актуален`, второй — `1`, а третий содержит
-  дашборд с title `Hardware Health (NUC8)` и uid `nuc8-hardware-health`
+- **THEN** первый печатает `OK: дашборд импортирован — uid: nuc8-hardware-health`,
+  а третий содержит дашборд с title `Hardware Health (NUC8)` и uid
+  `nuc8-hardware-health`

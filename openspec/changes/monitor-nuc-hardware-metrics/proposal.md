@@ -31,10 +31,10 @@
   доступности самого экспортера.
 - Grafana-дашборд «Hardware Health (NUC8)» — чистый JSON
   (`k8s/hw-monitoring/hw-dashboard.json`, единственный источник истины) +
-  генератор `build-dashboard.sh`, который собирает ConfigMap
-  `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`) для sidecar'а
-  `grafana-sc-dashboard`; дашборд провижинится в Grafana (температуры CPU/пакета,
-  частоты, RPM вентилятора, S.M.A.R.T. temp/spare/used/status/errors/power-on).
+  скрипт `import-dashboard.sh`, импортирующий дашборд в Grafana через HTTP API
+  (`POST /api/dashboards/db`, идемпотентный); ConfigMap и sidecar-провижининг
+  не используются (температуры CPU/пакета, частоты, RPM вентилятора,
+  S.M.A.R.T. temp/spare/used/status/errors/power-on).
 - Доставка — через существующий Alertmanager (receiver `alerts`, Telegram-релей),
   без новых секретов и маршрутов.
 

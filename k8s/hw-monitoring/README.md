@@ -14,8 +14,7 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 | `smartctl-exporter.yaml` | ServiceAccount + DaemonSet + Service + ServiceMonitor `smartctl-exporter` (образ `prometheuscommunity/smartctl-exporter:v0.15.0`, privileged + `runAsUser: 0`, хост-пути `/dev`, `/sys`, `/run/udev`, толерация на taint `dedicated=blocked`) |
 | `hw-alerts.yaml` | `PrometheusRule` `hw-monitoring.rules` (группы `hw-cpu.rules`, `hw-fan.rules`, `hw-smart.rules`) — перегрев CPU/дисков, остановка вентилятора, деградация S.M.A.R.T., доступность экспортера |
 | `hw-dashboard.json` | Grafana-дашборд «Hardware Health (NUC8)» — чистый JSON, единственный источник истины |
-| `build-dashboard.sh` | Генератор ConfigMap из JSON (идемпотентный; `--check` — проверка актуальности) |
-| `hw-dashboard.yaml` | ConfigMap `hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`) — **генерируется** из `hw-dashboard.json`, вручную не править |
+| `import-dashboard.sh` | Импорт дашборда в Grafana через HTTP API (`POST /api/dashboards/db`), идемпотентный |
 
 ## Предварительные требования
 
@@ -39,14 +38,12 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 ```bash
 kubectl apply -f k8s/hw-monitoring/smartctl-exporter.yaml
 kubectl apply -f k8s/hw-monitoring/hw-alerts.yaml
-# ConfigMap дашборда генерируется из JSON (не править вручную):
-k8s/hw-monitoring/build-dashboard.sh
-kubectl apply -f k8s/hw-monitoring/hw-dashboard.yaml
+# Дашборд Grafana импортируется через API (не ConfigMap):
+k8s/hw-monitoring/import-dashboard.sh
 ```
 
-Все `kubectl apply` идемпотентны (повторный запуск безопасен). При правке
-`hw-dashboard.json` пересобери ConfigMap: `k8s/hw-monitoring/build-dashboard.sh`
-(проверка актуальности — `build-dashboard.sh --check`).
+`kubectl apply` идемпотентны; `import-dashboard.sh` тоже идемпотентен
+(повторный запуск перезаписывает дашборд через `overwrite: true`).
 
 ## Проверка
 
@@ -102,21 +99,24 @@ curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
 ### Дашборд Grafana
 
 ```bash
-kubectl -n monitoring get configmap hw-monitoring-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'
+k8s/hw-monitoring/import-dashboard.sh
 ```
 
-**Ожидаемо:** `1` (метка, по которой sidecar `grafana-sc-dashboard` подхватывает
-ConfigMap). В UI Grafana (`https://grafana.homelab.lan`) дашборд
-«Hardware Health (NUC8)» появляется автоматически после reload sidecar'а
-(~30 с). Проверка через API:
+**Ожидаемо:** `OK: дашборд импортирован — uid: nuc8-hardware-health, version: N`.
+
+Ручной вариант (если скрипт не подходит) — прямой curl в Grafana:
 
 ```bash
 PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
-kubectl -n monitoring port-forward svc/grafana 3000:80 &
-curl -s -u "admin:$PASS" 'http://localhost:3000/api/search?type=dash-db' | grep -o 'Hardware Health (NUC8)'
+curl -s -u "admin:$PASS" -X POST 'https://grafana.homelab.lan/api/dashboards/db' \
+  -H 'Content-Type: application/json' \
+  -d "{\"dashboard\": $(cat k8s/hw-monitoring/hw-dashboard.json), \"overwrite\": true}"
 ```
 
-**Ожидаемо:** `Hardware Health (NUC8)`.
+**Ожидаемо:** `{"status":"success","uid":"nuc8-hardware-health",...}`.
+
+В UI Grafana (`https://grafana.homelab.lan`) дашборд «Hardware Health (NUC8)»
+появляется сразу после импорта.
 
 ## Полезные параметры
 
@@ -148,11 +148,11 @@ curl -s -u "admin:$PASS" 'http://localhost:3000/api/search?type=dash-db' | grep 
 
 ```bash
 kubectl delete -f k8s/hw-monitoring/hw-alerts.yaml
-kubectl delete -f k8s/hw-monitoring/hw-dashboard.yaml
 kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml
+# Дашборд удаляется из Grafana через API:
+PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+curl -s -u "admin:$PASS" -X DELETE 'https://grafana.homelab.lan/api/dashboards/uid/nuc8-hardware-health'
 ```
 
 **Ожидаемо:** PVC/Secret не создаются; остаётся только образ в приватном
 registry (не мешает) и метрики в VictoriaMetrics (исчезают по retention 15d).
-ConfigMap `hw-monitoring-dashboard` удаляется вместе с дашбордом из Grafana
-(sidecar уберёт файл из `/tmp/dashboards`).

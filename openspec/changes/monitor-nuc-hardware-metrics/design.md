@@ -91,19 +91,10 @@ Scope»). Тепловая нагрузка графики косвенно ви
 ### 4. Grafana-дашборд «Hardware Health (NUC8)»
 
 Дашборд хранится как **чистый JSON** (`k8s/hw-monitoring/hw-dashboard.json`) —
-единственный источник истины. В кластер он доставляется через ConfigMap
-`hw-monitoring-dashboard` (метка `grafana_dashboard: "1"`, namespace
-`monitoring`), который sidecar `grafana-sc-dashboard` (kiwigrid/k8s-sidecar,
-контейнер пода `grafana-0`) watch'ит во всех namespace, кладёт JSON в
-`/tmp/dashboards` и дёргает `POST /api/admin/provisioning/dashboards/reload`.
-Тот же механизм, что у штатных дашбордов kube-prometheus-stack и Hubble
-(`k8s/cilium`).
-
-Чтобы не дублировать ~600 строк JSON в YAML, ConfigMap **генерируется** из
-JSON скриптом `k8s/hw-monitoring/build-dashboard.sh` (идемпотентный;
-`--check` — проверка актуальности). Править нужно JSON, затем пересобрать
-ConfigMap. Это честный способ доставки через sidecar (он читает только
-ConfigMap с меткой), но без ручного дублирования.
+единственный источник истины, версионируется в git. Доставка в Grafana — через
+HTTP API `POST /api/dashboards/db` (скрипт `k8s/hw-monitoring/import-dashboard.sh`,
+идемпотентный: `overwrite: true`). ConfigMap и sidecar-провижининг **не
+используются** — дашборд не провижинится, а импортируется в БД Grafana.
 
 Панели (datasource-переменная `${DS_PROMETHEUS}`, uid `prometheus` →
 vmselect-metrics):
@@ -119,6 +110,10 @@ vmselect-metrics):
 | SMART-статус | `smartctl_device_smart_status` (1=OK, 0=FAILED) |
 | Ошибки за час | `increase(smartctl_device_media_errors[1h])` / `increase(smartctl_read_total_uncorrected_errors[1h])` |
 | Наработка | `smartctl_device_power_on_seconds` |
+
+Ограничение: дашборд, импортированный через API, не версионируется sidecar'ом и
+пропадёт при reinstall Grafana с чистым PVC — поэтому источник истины (JSON)
+хранится в git, а импорт выполняется скриптом после установки Grafana.
 
 ## Скрейп (ServiceMonitor → VMServiceScrape)
 
@@ -203,10 +198,11 @@ spec:
 2. Применить `k8s/hw-monitoring/smartctl-exporter.yaml` (DaemonSet + Service +
    ServiceMonitor).
 3. Применить `k8s/hw-monitoring/hw-alerts.yaml` (PrometheusRule).
-4. Применить `k8s/hw-monitoring/hw-dashboard.yaml` (ConfigMap дашборда Grafana).
+4. Импортировать дашборд: `k8s/hw-monitoring/import-dashboard.sh` (HTTP API).
 
 Откат:
-- `kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml -f k8s/hw-monitoring/hw-alerts.yaml -f k8s/hw-monitoring/hw-dashboard.yaml`;
+- `kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml -f k8s/hw-monitoring/hw-alerts.yaml`;
+- удалить дашборд из Grafana: `curl -X DELETE .../api/dashboards/uid/nuc8-hardware-health`;
 - остаётся: образ в registry (не мешает), метрики в VictoriaMetrics (retention 15d,
   исчезнут сами). PVC/Secret не создаются.
 
