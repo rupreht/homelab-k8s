@@ -15,7 +15,7 @@ CNPG/Valkey → PVC → данные).
 | --- | --- |
 | `kustomization.yaml` | сборка набора; `images` — тег один на все образы raspisatr (`1de5fdc`) + sidecar nginx-unprivileged по дайджесту |
 | `db-cluster.yaml` | CNPG `Cluster raspisatr-db` (2 инстанса, nuc1/nuc2, `topolvm-thin-retain`) + `Database` CR `raspisatr` и `raspisatrcrm` (pgcrypto) |
-| `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone`, `anonymousAuth`, PVC 1Gi retain, Cilium networkPolicy, ServiceMonitor `release: monitoring`; экспортёр `metrics`: requests 50m/32Mi, limits 1000m/64Mi (CPU-лимит 1000m — чтобы скрейп-всплеск экспортёра не троттлился: при 100m ~90% периодов CFS throttled, при 300m ~50%, change `fix-valkey-exporter-throttling-and-alert-pod`) |
+| `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone: true` + `replicas: 1` — HA без шардирования и без прокси (1 primary + 1 реплика, operator-driven failover: метки `hyperspike.io/role=primary|replica`, `Service valkey:6379` селектит primary, `valkey-replicas:6379` — чтение с реплики; Sentinel/HAProxy не запускаются), `anonymousAuth`, PVC 1Gi retain на под (`valkey-data-valkey-0/-1`, `topolvm-thin-retain`), Cilium networkPolicy, ServiceMonitor `release: monitoring`; экспортёр `metrics`: requests 50m/32Mi, limits 1000m/64Mi на обоих подах (CPU-лимит 1000m — чтобы скрейп-всплеск экспортёра не троттлился: при 100m ~90% периодов CFS throttled, при 300m ~50%, change `fix-valkey-exporter-throttling-and-alert-pod`); change `valkey-ha-standalone-replicas` (пересоздание CR `delete valkey` + `apply` 24.12.2026: PVC-0 с Retain сохранён) |
 | `configmaps.yaml` | несекретный env юнитов (`api`, `ops`, `dialog`, `webui`) + конфиги sidecar-прокси (`/etc/nginx/conf.d/default.conf`) |
 | `api.yaml` | Deployment api (2 реплики: pod-IP :8080 + внутренние контуры на 127.0.0.1:8085 через sidecar 18085) + Service `api` (8080 `http-metrics`, 8085 internal) |
 | `dialog-service.yaml` | Deployment dialog-service (2 реплики: петля 8086 через sidecar 18086) + Service `dialog-service:8086` |
@@ -184,6 +184,14 @@ curl -m 5 -o /dev/null -w '%{http_code}\n' https://raspisatr.homelab.rupreht.ru:
 kubectl -n dev-raspisatr port-forward svc/webui 8091:8091 &                                  # локальная проверка
 curl -s http://127.0.0.1:8091/healthz
 # метрики: target up в vmselect / дашборд «raspisatr (dev)» в Grafana
+# Valkey HA (change valkey-ha-standalone-replicas): 2 пода primary/replica, метки ролей, PVC -0/-1, метрики
+kubectl -n dev-raspisatr get pod -l app.kubernetes.io/name=valkey -o custom-columns='N:.metadata.name,NODE:.spec.nodeName,READY:.status.containerStatuses[*].ready,ROLE:.metadata.labels.hyperspike\.io/role'   # valkey-0 primary (nuc1), valkey-1 replica (nuc2)
+kubectl -n dev-raspisatr get pvc | rg valkey   # valkey-data-valkey-0 (UID сохранён с 23.12.2026) и valkey-data-valkey-1 Bound 1Gi
+kubectl -n dev-raspisatr exec valkey-0 -c valkey -- sh -c 'valkey-cli -h valkey.dev-raspisatr.svc.cluster.local -p 6379 SET ha:probe 1 && valkey-cli -h valkey.dev-raspisatr.svc.cluster.local -p 6379 GET ha:probe'   # OK / 1
+kubectl -n dev-raspisatr delete pod <primary-pod>   # плановый failover ~9 с: метка primary переезжает на второй под, данные (GET) целы, app-поды переподключаются
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=up{namespace="dev-raspisatr",pod=~"valkey-.*"}==1'   # valkey-0, valkey-1 (9121)
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=valkey_cluster_ready{namespace="dev-raspisatr",name="valkey"}'   # 1
 # Valkey: ресурсы экспортёра и отсутствие CPU-throttling (change fix-valkey-exporter-throttling-and-alert-pod)
 kubectl -n dev-raspisatr get pod valkey-0 -o jsonpath='{range .spec.containers[*]}{.name}={.resources.limits.cpu}{"\n"}{end}'   # valkey=500m, metrics=1
 kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &

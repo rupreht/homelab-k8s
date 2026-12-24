@@ -82,7 +82,7 @@ tempo 1.24.4).
 | MikroTik RouterOS | **7.25.3** | [`mikrotik/README.md`](../mikrotik/README.md) | [`mikrotik.com/download`](https://mikrotik.com/download) (проверено на роутере 24.12.2026: `7.25.3` — up to date) |
 | Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | **4.176.0** | [`k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | [`wrangler`](https://www.npmjs.com/package/wrangler), [`Cloudflare Workers`](https://developers.cloudflare.com/workers/) |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) | [`@fission-ai/openspec`](https://www.npmjs.com/package/@fission-ai/openspec) |
-| Valkey-оператор (самообслуживание Valkey) | **0.6.0** | [`k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_VALKEY_OPERATOR`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`hyperspike/valkey-operator`](https://github.com/hyperspike/valkey-operator/releases/tag/v0.6.0) |
+| Valkey-оператор (самообслуживание Valkey; HA без шардирования — `standalone` + `replicas`, operator failover) | **0.7.0** | [`k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), [`k8s/valkey/examples/valkey-ha.yaml`](../k8s/valkey/examples/valkey-ha.yaml), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_VALKEY_OPERATOR`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`hyperspike/valkey-operator`](https://github.com/hyperspike/valkey-operator/releases/tag/v0.7.0) |
 
 > **Оформление таблицы.** «Версия в репозитории» — одна версия пина единым
 > стилем (у чартов — версия чарта); app-версии, теги образов и дайджесты
@@ -1525,7 +1525,7 @@ curl -s https://api.github.com/repos/<org>/<repo>/releases?per_page=5
 | VictoriaMetrics | 0.69.0 / v0.76.0 / v1.158.0 | без изменений | — |
 | metrics-server | 3.14.0 / 0.9.0 | без изменений | — |
 | CloudNativePG | 0.30.0 / 1.31.0 | без изменений | — |
-| valkey-operator | 0.6.0 | v0.6.0 — последняя | — |
+| valkey-operator | 0.7.0 | v0.7.0 (24.12.2026) — последняя | апгрейд 0.6.0 → 0.7.0 выполнен в change `valkey-ha-standalone-replicas` (standalone replicas + operator failover, 2 реплики оператора) |
 | kube-vip | v1.3.2 | v1.3.3 (21.12.2026) | кандидат (не в одном окне с k8s) |
 | containerd | 2.4.2-4~debian.13~trixie | 2.4.4 (22.12.2026); также 2.3.9 / 2.0.15 | кандидат, отдельным окном |
 | helm | v3.22.1 | v3.22.2 (06.12.2026), v4.3.3 | v4 (мажор) не берём; v3.22.2 — при следующей пересборке |
@@ -1821,6 +1821,72 @@ kube-prometheus-stack 96.8.1 (Grafana 13.4.0), argo-cd 10.20.12; в git доба
   `k8s/monitoring/README.md`, `k8s/access/README.md`, `k8s/argocd/README.md`,
   `k8s/raspisatr/README.md`, `mikrotik/README.md`, `docs/plan.md`; change
   `openspec/changes/open-external-grafana-sso/`.
+
+
+### 2026-12-24 — HA Valkey без шардирования и прокси (`valkey-ha-standalone-replicas`)
+
+Пины новой фичи (таблица «Пины» выше) сверены 24.12.2026:
+
+- чарт `valkey-operator` **0.7.0** (app `v0.7.0`) — релиз
+  `hyperspike/valkey-operator v0.7.0` от 24.12.2026 (PR #554 «standalone
+  replicas with operator-driven failover, no Sentinel»), asset
+  `valkey-operator-0.7.0.tgz` `sha256:e12ef4dbaff164930be1b01a385d9fee3a1f493b0fdb95f4b038c4e7ba87075d`;
+- образ `hyperspike/valkey-operator:v0.7.0`
+  (`sha256:9112049da88337ec61d45dc4aca4a4076e10e903af21017ce5d3c69085546817`,
+  manifest list по `crane digest` 24.12.2026); копия в
+  `192.168.88.210:5000/hyperspike/valkey-operator:v0.7.0` через `crane copy`
+  без `--platform` (дайджест сохранён);
+- `hyperspike/valkey:9.2.1` (`sha256:5c008379…`) и
+  `hyperspike/valkey-sidecar:v0.0.51` (`sha256:54bf27d1…`) — без изменений
+  (`Dockerfile.valkey` `VALKEY_VERSION ?= 9.2.1`, `config.exporterImage` чарта
+  0.7.0); HAProxy-образ не нужен — режим `standalone` + `replicas` работает
+  без `sentinel`/HAProxy.
+
+Применено и проверено на живом кластере 24.12.2026: CRD из `crds/` чарта
+обновлены вручную (`kubectl apply -f valkey-operator/crds/`); `helm upgrade` до
+0.7.0 с `controllerManager.replicas: 2` и `topologySpreadConstraints`
+(`maxSkew: 1`, `hostname`, `DoNotSchedule`, `nodeTaintsPolicy: Honor` — без
+`Honor` третий под в rollout висел `Pending`: `nuc3` под taint считался доменом
+с 0 подами); два пода оператора на `nuc1`/`nuc2`, Lease
+`4ca2c877.hyperspike.io`; удаление пода-лидера → перехват за ≤5 с
+(`LeaderElectionReleaseOnCancel`), новый лидер продолжил failover Valkey.
+
+HA-пример `k8s/valkey/examples/valkey-ha.yaml` в `dev-demo`: поды `valkey-0`
+(`primary`, `nuc2`) и `valkey-1` (`replica`, `nuc1`), PVC
+`valkey-data-valkey-0/-1` `Bound` 1Gi `topolvm-thin-retain`, метки
+`hyperspike.io/role=primary|replica`, `Service valkey:6379` селектит primary,
+`valkey-replicas:6379` — реплики, CNP: `6379`/`16379` свой namespace и оператор,
+`9121` — только `monitoring`; из `keycloak` `nc -z valkey.dev-demo.svc 6379` →
+`foreign_rc=1`. Плановый failover (`delete pod` primary): переключение за 9 с,
+`WAIT 1 5000`-подтверждённое значение сохранено, `valkey_failovers_total{reason="stopping_primary"}=1`,
+вернувшийся под — `replica`. Аварийный failover (имитация потери primary:
+`kubectl cordon nuc1` + `kubectl delete pod valkey-1 --grace-period=0 --force`):
+событие `Failover` «Promoting valkey-0: the primary valkey-1 was missing for
+12s; valkey-0 has the most data», `valkey_failovers_total{reason="lost_primary"}=1`,
+после `uncordon` вернувшийся `valkey-1` стартовал репликой (`master_link_status:up`),
+данные целы. Пересоздание CR (`delete valkey` + `apply`): UID PVC
+`valkey-data-valkey-0` сохранён, данные (`persist:probe`) читаются; повторный
+`kubectl apply` UID подов не меняет. Метрики: `up{namespace="dev-demo"}==1` по
+`valkey-0`/`valkey-1` (экспортёры `9121`), `valkey_cluster_ready=1`. Демо
+удалено: PVC/PV удалены, LV на нодах вычищены TopoLVM (`lvs` — `no-pvc-lv`).
+
+`dev-raspisatr` пересоздан 24.12.2026: `kubectl delete valkey` + `apply
+-f k8s/raspisatr/valkey.yaml`; PVC `valkey-data-valkey-0` (UID `1450574a…`)
+сохранён, данные (`migration:probe`) целы; `valkey-0` `primary` (`nuc1`),
+`valkey-1` `replica` (`nuc2`), поды `api`/`dialog-service` `Ready`; failover
+удалением пода primary — 9 с, данные целы; повторный `apply` UID не меняет;
+`up` по обоим подам, `valkey_cluster_ready{namespace="dev-raspisatr",name="valkey"}=1`.
+Откат проверен: `delete valkey` + standalone-манифест из `main` (`replicas: 0`)
+→ `PING`/`PONG`, данные целы, затем `valkey-data-valkey-1` (PVC/PV/LV) удалён и
+возвращён HA-манифест → `Ready=true`, поды `primary`/`replica` на `nuc1`/`nuc2`,
+данные целы.
+
+Замечания по ходу: `replicas` у `standalone` неизменяем `0 ↔ >0` (CEL «a
+standalone Valkey cannot go between 0 replicas and some after creation») —
+перевод только пересозданием CR с `Retain` PVC; аварийный promote ждёт, пока
+реплика не потеряет «живой линк» к primary (в тесте — ~12 с, потому что под
+исчез сразу); `kill -STOP 1` внутри контейнера не имитирует потерю сервера
+(PID 1 в PID-namespace игнорирует `SIGSTOP`).
 
 ## 5. Как проверить самому
 

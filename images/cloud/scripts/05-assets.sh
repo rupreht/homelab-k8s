@@ -18,7 +18,7 @@ export DEBIAN_FRONTEND=noninteractive
 HTTP_BASE="${HTTP_BASE:-http://10.0.2.2:8321}"
 DEST="/opt/offline"
 HELM_TGZ="helm-v3.22.1-linux-amd64.tar.gz"
-CHARTS="cilium-1.20.5.tgz topolvm-17.4.0.tgz kube-prometheus-stack-96.8.1.tgz opentelemetry-operator-0.132.0.tgz loki-7.7.0.tgz tempo-3.2.2.tgz victoria-metrics-operator-0.69.0.tgz argo-cd-10.20.12.tgz valkey-operator-0.6.0.tgz"
+CHARTS="cilium-1.20.5.tgz topolvm-17.4.0.tgz kube-prometheus-stack-96.8.1.tgz opentelemetry-operator-0.132.0.tgz loki-7.7.0.tgz tempo-3.2.2.tgz victoria-metrics-operator-0.69.0.tgz argo-cd-10.20.12.tgz valkey-operator-0.7.0.tgz"
 
 echo "==> [05] helm из локального HTTP-сервера сборщика"
 tmpdir="$(mktemp -d)"
@@ -51,7 +51,7 @@ cat > "${DEST}/README.md" <<'EOF'
 | `charts/tempo-3.2.2.tgz` | чарт Tempo 3.2.2 / app 3.1.2 (observability) |
 | `charts/victoria-metrics-operator-0.69.0.tgz` | чарт VictoriaMetrics Operator 0.69.0 / app v0.76.0 (observability, alerting-fault-tolerance) |
 | `charts/argo-cd-10.20.12.tgz` | чарт Argo CD 10.20.12 / app v3.6.6, образ 3.6.7 (gitops-argocd) |
-| `charts/valkey-operator-0.6.0.tgz` | чарт valkey-operator 0.6.0 / app v0.6.0 (valkey-cache-operator) |
+| `charts/valkey-operator-0.7.0.tgz` | чарт valkey-operator 0.7.0 / app v0.7.0 (valkey-cache-operator, valkey-ha-standalone-replicas) |
 | `README.md` | эта памятка |
 
 Helm-бинарник — `/usr/local/bin/helm` (v3.22.1).

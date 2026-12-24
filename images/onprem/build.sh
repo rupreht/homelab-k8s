@@ -121,10 +121,11 @@ CHART_VICTORIA_METRICS_OPERATOR="https://github.com/VictoriaMetrics/helm-charts/
 # 10.20.12 / app v3.6.6 (образ argocd в values — v3.6.7, security-патч).
 # Версия — из docs/versions.md, не latest.
 CHART_ARGOCD="https://github.com/argoproj/argo-helm/releases/download/argo-cd-10.20.12/argo-cd-10.20.12.tgz"
-# Самообслуживание Valkey (openspec/changes/valkey-cache-operator):
-# оператор hyperspike/valkey-operator — чарт 0.6.0 / app v0.6.0.
+# Самообслуживание Valkey (openspec/changes/valkey-cache-operator,
+# valkey-ha-standalone-replicas): оператор hyperspike/valkey-operator — чарт
+# 0.7.0 / app v0.7.0 (standalone replicas + operator failover, без Sentinel).
 # Версия — из docs/versions.md, не latest.
-CHART_VALKEY_OPERATOR="https://github.com/hyperspike/valkey-operator/releases/download/v0.6.0/valkey-operator-0.6.0.tgz"
+CHART_VALKEY_OPERATOR="https://github.com/hyperspike/valkey-operator/releases/download/v0.7.0/valkey-operator-0.7.0.tgz"
 
 # Gateway API CRD для Cilium Gateway API (k8s/gateway-api, k8s/cilium).
 # Cilium 1.20.5 поддерживает Gateway API v1.6.3 — версию не поднимать без
@@ -285,8 +286,8 @@ else
     curl -fL -o "${ASSETS}/charts/victoria-metrics-operator-0.69.0.tgz" "${CHART_VICTORIA_METRICS_OPERATOR}"
   [ -f "${ASSETS}/charts/argo-cd-10.20.12.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/argo-cd-10.20.12.tgz" "${CHART_ARGOCD}"
-  [ -f "${ASSETS}/charts/valkey-operator-0.6.0.tgz" ] || \
-    curl -fL -o "${ASSETS}/charts/valkey-operator-0.6.0.tgz" "${CHART_VALKEY_OPERATOR}"
+  [ -f "${ASSETS}/charts/valkey-operator-0.7.0.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/valkey-operator-0.7.0.tgz" "${CHART_VALKEY_OPERATOR}"
 
   say "Gateway API CRD v${GATEWAY_API_VERSION} (${GWAPI_FILE})"
   [ -f "${ASSETS}/gateway-api/${GWAPI_FILE}" ] || \

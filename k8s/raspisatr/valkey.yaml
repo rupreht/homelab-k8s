@@ -1,18 +1,29 @@
 # Valkey для raspisatr в dev (design k8s-deploy D-1): сессии диалога
 # (dialog-service) и лимит попыток входа (api) — общие и переживают рестарт
-# пода. Образец — k8s/valkey/examples/valkey.yaml, отличия:
+# пода. Образец — k8s/valkey/examples/valkey-ha.yaml
+# (openspec/changes/valkey-ha-standalone-replicas), отличия:
 #
 #   * anonymousAuth: true — Go-код не правится (решение 23.12.2026): клиент
 #     создаётся как redis.NewClient(&redis.Options{Addr: VALKEY_ADDR}) без
 #     пароля и TLS; в границах namespace доступ закрывает Cilium-политика
 #     оператора (6379 — только подам своего namespace);
-#   * standalone: true, replicas: 0 — одиночный сервер без cluster mode;
-#   * PVC 1Gi topolvm-thin-retain, rdb+aof — данные переживают пересоздание
-#     пода; том локальный (TopoLVM без репликации) — потерю данных при
-#     переезде ноды dev допускает (сессии/счётчики восстанавливаются);
-#   * affinity только nuc1/nuc2 (nuc3 отгорожена taint);
-#   * prometheus/serviceMonitor + метка release: monitoring — метрики
-#     Valkey собирает VMAgent `scraper`, алерты оператора работают.
+#   * standalone: true, replicas: 1 — HA без шардирования и без Sentinel/
+#     HAProxy: один primary + одна реплика, failover'ом управляет оператор
+#     >= 0.7.0 (метки hyperspike.io/role=primary|replica, Service valkey:6379
+#     селектит primary, valkey-replicas:6379 — чтение с реплик); адрес и
+#     порт для приложений не меняются;
+#   * число реплик у standalone неизменяемо 0 <-> >0 (CEL) — этот CR
+#     пересоздан 24.12.2026 (delete valkey + apply; PVC valkey-data-valkey-0
+#     с Retain сохранил данные, AOF подхвачен новым primary; valkey-1 получил
+#     новый PVC valkey-data-valkey-1 на другой ноде и полный ресинк);
+#   * PVC 1Gi topolvm-thin-retain на каждый под (valkey-data-valkey-0/-1),
+#     rdb+aof — данные переживают пересоздание пода; тома локальные (TopoLVM
+#     без репликации); при аварийном failover теряются записи, не доехавшие
+#     до реплики (асинхронная репликация), — сессии/счётчики восстанавливаются;
+#   * affinity только nuc1/nuc2 (nuc3 отгорожена taint); оператор разводит
+#     primary и реплику по разным нодам;
+#   * prometheus/serviceMonitor + метка release: monitoring — метрики обоих
+#     серверов собирает VMAgent `scraper`, алерты оператора работают.
 #
 # Адрес для сервисов: valkey.dev-raspisatr.svc.cluster.local:6379
 apiVersion: hyperspike.io/v1
@@ -25,6 +36,7 @@ metadata:
     app.kubernetes.io/part-of: homelab
 spec:
   standalone: true
+  replicas: 1
   anonymousAuth: true
   image: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
   exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
