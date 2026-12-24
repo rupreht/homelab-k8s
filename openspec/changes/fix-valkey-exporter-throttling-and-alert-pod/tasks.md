@@ -62,19 +62,45 @@
   шаблон, обе реплики `2/2 Running`; `amtool template render` в поде
   подтвердил новый формат (kubelet обновил смонтированный файл).
 
+## 3a. Хранилище метрик vmstorage: снять CPU-throttling [US3]
+
+- [x] 3a.1 В `k8s/monitoring/victoriametrics.yaml` (`spec.vmstorage.resources`)
+  поднять CPU: `requests.cpu: 100m → 200m`, `limits.cpu: 500m → 1500m`
+  (memory без изменений). Проверка: `rg -n -A8 "vmstorage:" -A40
+  k8s/monitoring/victoriametrics.yaml | rg 'cpu: (200m|1500m)'`.
+  **Выполнено**: в `resources` vmstorage `cpu: 200m` / `cpu: 1500m` и
+  комментарий о причине.
+- [x] 3a.2 Применить: `kubectl apply -f k8s/monitoring/victoriametrics.yaml`;
+  проверка: `kubectl -n monitoring get vmcluster metrics -o
+  jsonpath='{.spec.vmstorage.resources}'` и поды `vmstorage-metrics-0/1`
+  `Running` с `limits.cpu=1500m`. **Выполнено**: VMCluster/ServiceMonitor'ы
+  `configured`, оператор пересоздал поды по одному (OnDelete:
+  `vmstorage-metrics-0` 16:18:49Z на nuc2, `-1` 16:19:09Z на nuc1), оба
+  `Running`/`Ready` с `limits.cpu=1500m`, `requests.cpu=200m`.
+- [x] 3a.3 Через 10–15 минут проверить throttling (PromQL как в spec) —
+  значения < 25 для каждого пода, `ALERTS{alertname="CPUThrottlingHigh",
+  namespace="monitoring",container="vmstorage",alertstate="firing"}` пуст;
+  факт зафиксировать в задаче/README. **Выполнено** (24.12.2026, 16:24 UTC):
+  throttling `vmstorage-metrics-0` = 0, `vmstorage-metrics-1` = 0 (было 3.3%
+  и 23.5–27.2%), `ALERTS` пуст; в Alertmanager остались только `Watchdog` и
+  подавленный `InfoInhibitor` (`KubeCPUQuotaOvercommit` ушёл после удаления
+  старого NS `dev-thefish` — осталась одна квота 16/17.75 = 0.90 < 1.5);
+  README `k8s/monitoring/README.md` дополнен.
+
 ## 4. Документация и доводка
 
 - [x] 4.1 Обновить `k8s/monitoring/README.md` (формат Telegram-сообщения с
-  `[namespace/pod]`, проверка рендера `amtool`) и `k8s/raspisatr/README.md`
-  (ресурсы экспортёра Valkey и проверка throttling). **Выполнено**:
-  разделы «Проверка», таблица компонентов/файлов и диагностика обновлены.
+  `[namespace/pod/container]`, проверка рендера `amtool`, CPU-лимит vmstorage
+  и проверка throttling) и `k8s/raspisatr/README.md` (ресурсы экспортёра
+  Valkey и проверка throttling). **Выполнено**: разделы «Проверка», таблица
+  компонентов/файлов и диагностика обновлены.
 - [x] 4.2 Проверить `docs/plan.md` (изменений топологии/адресов нет — отметка
   не требуется) и `docs/versions.md` (версии/образы не менялись); зафиксировать
   фактические результаты проверок в задачах. **Выполнено**: топология, адреса
-  и пины не менялись; факты — в 2.3 и 3.3.
+  и пины не менялись; факты — в 2.3, 3.3 и 3a.3.
 - [x] 4.3 `openspec validate --all --strict` чистый; коммит в ветке
-  `fix/valkey-exporter-throttling-and-alert-pod`. **Выполнено**: 18 passed,
-  0 failed; коммит в ветке.
+  `fix/valkey-exporter-throttling-and-alert-pod`. **Выполнено**: `openspec
+  validate --all --strict` — passed, 0 failed; коммит в ветке.
 - [ ] 4.4 Архивировать change (`openspec archive
   fix-valkey-exporter-throttling-and-alert-pod`) после подтверждения
   оператора/мержа PR — обновляет канон `openspec/specs/observability/alerting-resilience/spec.md`.

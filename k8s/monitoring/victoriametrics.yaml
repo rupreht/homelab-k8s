@@ -84,12 +84,15 @@ spec:
                   values:
                     - nuc1
                     - nuc2
+    # CPU: при limits 500m vmstorage-metrics-1 троттлился ~23–27% периодов
+    # CFS (многопоточные слияния/скрейпы при среднем ~190m и пике ~272m);
+    # 1500m перекрывает всплески, запрос 200m отражает среднее потребление.
     resources:
       requests:
-        cpu: 100m
+        cpu: 200m
         memory: 256Mi
       limits:
-        cpu: 500m
+        cpu: 1500m
         memory: 768Mi
   vminsert:
     replicaCount: 2

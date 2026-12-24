@@ -13,6 +13,11 @@
   `requests.cpu: 20m`, `limits.cpu: 100m`;
 - квота `dev-raspisatr`: `limits.cpu` 4200m/16, `requests.cpu` 820m/16 — запас
   есть;
+- `CPUThrottlingHigh` по `vmstorage` (`vmstorage-metrics-1`, monitoring):
+  ~27.2% периодов CFS throttled (5m, замер 24.12.2026), среднее потребление
+  ~190m (пик за 2ч ~272m), `vmstorage-metrics-0` ~3%; в
+  `k8s/monitoring/victoriametrics.yaml` у `vmstorage` `requests.cpu: 100m`,
+  `limits.cpu: 500m`;
 - шаблон Telegram (`k8s/monitoring/kube-prometheus-stack-values.yaml`,
   `telegram.tmpl`) выводит `alertname [namespace] (severity): summary`;
   метки `pod` в строке нет. Штатные правила кладут имя пода в `description`,
@@ -22,8 +27,9 @@
 ## Goals / Non-Goals
 
 **Goals:**
-- Убрать постоянный CPU-throttling экспортёра Valkey в `dev-raspisatr`.
-- Показывать в Telegram-уведомлениях имя пода (вместе с namespace).
+- Убрать постоянный CPU-throttling экспортёра Valkey в `dev-raspisatr` и
+  хранилища метрик `vmstorage` в `monitoring`.
+- Показывать в Telegram-уведомлениях имя пода и контейнера.
 
 **Non-Goals:**
 - Квоты/overcommit и метка `cluster` (см. «Вне области» proposal).
@@ -48,7 +54,22 @@
 сохраняются; для dev-стенда допустимо). Альтернатива — sync ArgoCD-приложения
 `raspisatr` после мержа PR.
 
-### 2. Telegram-шаблон: под и контейнер в скобках после namespace
+### 2. Ресурсы vmstorage: requests 200m, limits 1500m
+
+`k8s/monitoring/victoriametrics.yaml`, `spec.vmstorage.resources`:
+`requests.cpu: 100m → 200m`, `limits.cpu: 500m → 1500m` (memory без изменений:
+256Mi/768Mi). Обоснование: при 500m (50ms/100ms) многопоточные слияния и
+скрейпы vmstorage дают 23–27% throttled при среднем ~190m и пике ~272m;
+1500m (150ms/100ms) перекрывает многопоточные всплески, при этом place на
+nuc1/nuc2 (7.25 CPU, низкая загрузка, квот в monitoring нет) достаточно;
+профиль нагрузки — storage-компонент, деградация которого бьёт по метрикам и
+алертам (принцип resilience важнее экономии лимита).
+
+Применение: `kubectl apply -f k8s/monitoring/victoriametrics.yaml` (оператор
+обновляет StatefulSet vmstorage, поды перекатываются по одному). Откат —
+`git revert` + `kubectl apply -f k8s/monitoring/victoriametrics.yaml`.
+
+### 3. Telegram-шаблон: под и контейнер в скобках после namespace
 
 `telegram.tmpl` (обе строки — FIRING и RESOLVED):
 `[namespace/pod/container]`, отсутствующие метки опускаются (`[namespace/pod]`,
@@ -68,7 +89,7 @@ namespace. Формат сохраняет прежний вид для алер
 контуре); Alertmanager подхватывает Secret `alertmanager-monitoring-kube-prometheus-alertmanager`
 через config-reloader, реплики не перезапускаются.
 
-### 3. Проверка
+### 4. Проверка
 
 - Ресурсы: `kubectl -n dev-raspisatr get pod valkey-0 -o jsonpath='{range .spec.containers[*]}{.name}={.resources.limits.cpu}{"\n"}{end}'`
   → `metrics=1`.
@@ -77,7 +98,7 @@ namespace. Формат сохраняет прежний вид для алер
 - Шаблон: `amtool template render` → `• CPUThrottlingHigh [dev-raspisatr/valkey-0] (info): ...`;
   после `helm upgrade` секрет конфигурации AM содержит `Labels "pod"`.
 
-### 4. Риски и откат
+### 5. Риски и откат
 
 - Пересоздание `valkey-0` в dev — кратковременный разрыв сессий/лимитов входа
   (данные на PVC сохраняются; TopoLVM без репликации — риск существующий).
