@@ -36,6 +36,11 @@
 | `nuc2` | `192.168.88.12` (`wlp0s20f3`) | `10.10.200.12/24` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8` |
 | `nuc3` | `192.168.88.13` (`wlo1`) | `10.10.200.13/24` | Debian 13.8, `Ready control-plane`, Kubernetes `v1.36.8` |
 
+> Железо нод (модель NUC, CPU, RAM, диски, сеть, BIOS) — [`hardware.md`](hardware.md):
+> `nuc1` — NUC8i5BEK (i5-8259U, 12 GiB), `nuc2` — NUC8i5BEH (i5-8259U, 16 GiB),
+> `nuc3` — NUC8i3CYS (i3-8121U, 4 GiB). Общие runbook'и написаны для NUC8i5BEK2 —
+> это только `nuc1`.
+>
 > Первые две ноды при установке получили адреса `.103`/`.105` из динамического пула;
 > они переведены на статические резервации `.11`/`.12` (порядок смены — в
 > [`../mikrotik/README.md`](../mikrotik/README.md), раздел «Смена IP уже установленной ноды»).

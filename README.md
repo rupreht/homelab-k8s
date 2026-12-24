@@ -1,9 +1,11 @@
 # homelab — Kubernetes-лаборатория на Intel NUC + MikroTik
 
-Домашняя лаборатория Kubernetes: 3× Intel NUC8i5BEK2, роутер
+Домашняя лаборатория Kubernetes: 3× Intel NUC (NUC8i5BEK, NUC8i5BEH,
+NUC8i3CYS), роутер
 MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 
 - Полный план: [`docs/plan.md`](docs/plan.md)
+- Железо нод (CPU, RAM, диски, сеть, BIOS): [`docs/hardware.md`](docs/hardware.md)
 - Версии, матрица совместимости и правило апгрейда: [`docs/versions.md`](docs/versions.md)
 - Патч-апгрейд Kubernetes (1.36.x) — runbook: [`docs/upgrade-k8s-patch.md`](docs/upgrade-k8s-patch.md)
 - Spec-Driven Development (OpenSpec 2.4.1: change → дельта спеки → design → задачи): [`docs/sdd.md`](docs/sdd.md)
@@ -37,7 +39,7 @@ MikroTik RouterOS 7.21.1, CNI Cilium с BGP и LoadBalancer IPAM.
 | L7 / Gateway API | Cilium Gateway API v1.6.3 (`GatewayClass cilium`; CRD — в `/opt/offline` preseed) |
 | MikroTik ASN / ноды ASN | 64512 / 64513 (eBGP) |
 | VIP API server | `192.168.88.2` |
-| Ноды | `nuc1` `192.168.88.11`, `nuc2` `192.168.88.12`, `nuc3` `192.168.88.13` — все `control-plane` + worker, etcd 2/3 |
+| Ноды | `nuc1` `192.168.88.11`, `nuc2` `192.168.88.12`, `nuc3` `192.168.88.13` — все `control-plane` + worker, etcd 2/3; железо — [`docs/hardware.md`](docs/hardware.md) |
 | NTP | `chrony` на нодах, источник — MikroTik `192.168.88.1` (`mikrotik/ntp.rsc`) |
 | Доступ разработчиков | OIDC-вход через IdP `https://sso.homelab.lan` (Keycloak 26.8.1, LB `192.168.88.211`); аудит API-сервера `Metadata`; тенант `dev-<логин>` — `k8s/access/tenant.sh` |
 | IdP и БД IdP | Keycloak `keycloak-0` (1 реплика, `codecentric/keycloakx` 7.4.0) + `Cluster keycloak-db` (CNPG 1.31.0, 3× PostgreSQL 18.7 на разных нодах) |

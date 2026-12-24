@@ -337,7 +337,8 @@ sudo kubeadm init \
   ```
 
   Перед копированием проверьте в манифесте `vip_interface` (`ip -br link`; на
-  NUC8i5BEK2 обычно `enp0s31f6`). Порядок шагов, join-ноды и проверка VIP —
+  NUC8i5BEK2 обычно `enp0s31f6`; фактически на нодах — `wlp0s20f3`/`wlo1`,
+  см. [`hardware.md`](hardware.md)). Порядок шагов, join-ноды и проверка VIP —
   [`../k8s/kube-vip/README.md`](../k8s/kube-vip/README.md).
 
   > Ноды, установленные по [`../images/onprem/README.md`](../images/onprem/README.md),
