@@ -1,0 +1,162 @@
+# SmartctlExporter — S.M.A.R.T.-метрики накопителей нод (DaemonSet).
+#
+# Назначение: по одному поду на ноду (nuc1/nuc2/nuc3), который через smartctl
+# (v0.15.0, smartmontools ≥ 7.0 внутри образа) отдаёт метрики здоровья дисков:
+#   smartctl_device_smart_status      — общий SMART-статус (0=OK)
+#   smartctl_device_temperature       — температура накопителя
+#   smartctl_device_available_spare   — резервNVMe (0–100%)
+#   smartctl_device_percentage_used   — износ NVMe (write amplification)
+#   smartctl_device_media_errors      — unrecovered data integrity errors
+#   smartctl_device_attribute         — SATA-атрибуты (attribute_id)
+#
+# Предусловия:
+#   * образ prometheuscommunity/smartctl-exporter:v0.15.0 запечён в приватный
+#     registry 192.168.88.210:5000 (офлайн-пайплайн images/common/images.list);
+#   * namespace monitoring (существует, метка release=monitoring).
+#
+# Почему privileged + /dev: smartctl требует CAP_SYS_RAWIO; `smartctl -d sat`
+# для SATA-дисков не работает без root (FAQ smartctl_exporter). /sys и /run/udev
+# нужны для температурных атрибутов и предсказуемых имён устройств.
+#
+# Скрейп: ServiceMonitor (метка release=monitoring) → оператор VictoriaMetrics
+# конвертирует в VMServiceScrape, VMAgent `scraper` (release: monitoring)
+# забирает цель. Порт 9633, path /metrics, interval 30s.
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/hw-monitoring/smartctl-exporter.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: smartctl-exporter
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: smartctl-exporter
+    app.kubernetes.io/part-of: homelab
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: smartctl-exporter
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: smartctl-exporter
+    app.kubernetes.io/part-of: homelab
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: smartctl-exporter
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: smartctl-exporter
+        app.kubernetes.io/part-of: homelab
+    spec:
+      serviceAccountName: smartctl-exporter
+      # Один под на ноду; hostNetwork не нужен (порт 9633 в pod-сети ноды,
+      # скрейпится VMAgent по node-IP).
+      hostPID: false
+      hostIPC: false
+      # Толерация на все taints — как у monitoring-prometheus-node-exporter и
+      # otel-agent-collector: nuc3 имеет taint dedicated=blocked:NoSchedule,
+      # без неё DaemonSet не调度нется на nuc3 (nuc3 — единственная нода с NVMe).
+      tolerations:
+        - operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: smartctl-exporter
+          image: prometheuscommunity/smartctl-exporter:v0.15.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --web.listen-address=:9633
+            - --smartctl.interval=60s
+            # Автоскан найденных дисков (nvme0n1 на nuc3, sda на nuc1/nuc2);
+            # при явных --smartctl.device автоскан отключается.
+            - --smartctl.scan
+          ports:
+            - name: http-metrics
+              containerPort: 9633
+              protocol: TCP
+          # smartctl работает от root (CAP_SYS_RAWIO) — privileged. Образ
+          # smartctl-exporter задан USER nobody (Dockerfile), поэтому явно
+          # ставим runAsUser: 0 — иначе /dev/sda и /dev/nvme0 (root:disk 660)
+          # недоступны процессу от имени nobody (Permission denied).
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            runAsGroup: 0
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: dev
+              mountPath: /dev
+            - name: sys
+              mountPath: /sys
+              readOnly: true
+            - name: udev
+              mountPath: /run/udev
+              readOnly: true
+      volumes:
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+        - name: sys
+          hostPath:
+            path: /sys
+            type: Directory
+        - name: udev
+          hostPath:
+            path: /run/udev
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smartctl-exporter
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: smartctl-exporter
+    app.kubernetes.io/part-of: homelab
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: smartctl-exporter
+  ports:
+    - name: http-metrics
+      port: 9633
+      targetPort: http-metrics
+      protocol: TCP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: smartctl-exporter
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: smartctl-exporter
+    app.kubernetes.io/part-of: homelab
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: smartctl-exporter
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 30s
+      # Метка node для серий: из имени пода DaemonSet (под на каждой ноде).
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node
