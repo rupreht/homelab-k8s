@@ -35,7 +35,7 @@
   (LAN-вход Argo CD, Cilium Gateway `argocd-gateway`; в WAN не публикуется).
 - `close-public-ingress.rsc` — закрытие публичного WAN-входа Kubernetes API:
   идемпотентно удаляет правила dst-nat/forward `WAN:6443 → 192.168.88.2:6443`
-  (VIP kube-vip, `kube.homelab.rupreht.ru:6443`). Публичный Gateway
+  (VIP kube-vip). Публичный Gateway
   (`WAN:443 → .220`, `sso.homelab.rupreht.ru`) и его объекты удалены 23.12.2026;
   create-скрипты `public-ingress.rsc` и `kube-api-public-ingress.rsc` удалены из
   репозитория (история git).
@@ -169,7 +169,7 @@ Keycloak (IdP для OIDC-входа разработчиков) опублик�
 
 ## Закрытие публичного WAN-входа (`close-public-ingress.rsc`)
 
-WAN-доступ к Kubernetes API (`kube.homelab.rupreht.ru:6443`, WAN:6443 →
+WAN-доступ к Kubernetes API (WAN:6443 →
 `192.168.88.2:6443`) закрыт 23.12.2026: правила dst-nat/forward удалены на
 MikroTik. Публичный Gateway `public-gateway` (`WAN:443 → .220`,
 `sso.homelab.rupreht.ru`) и его DNS-запись удалены тогда же (change
@@ -185,8 +185,7 @@ ssh 192.168.88.1 '/import file=close-public-ingress.rsc'
 `/ip/firewall/nat/print where comment~"public ingress"` и
 `/ip/firewall/filter/print where comment~"public ingress"` пусты. LAN-доступы
 `*.homelab.lan` и VIP `192.168.88.2:6443` не затрагиваются (правила `public ingress` 24.12.2026 снова есть — вход
-raspisatr на `.214` :80/:443, см. следующий раздел). Runbook:
-[`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md).
+raspisatr на `.214` :80/:443, см. следующий раздел).
 
 ## Публичный WAN-вход raspisatr (`public-ingress-raspisatr.rsc`)
 

@@ -76,16 +76,14 @@ SHALL содержать только приватные адреса; `kubelet.
 ### Requirement: Сертификаты etcd и apiserver с приватными SAN
 
 Serving-сертификат `kube-apiserver` SHALL содержать IP SAN `10.10.200.11–13`,
-`192.168.88.11–13`, `192.168.88.2` и DNS SAN `kube.homelab.rupreht.ru`;
-сертификаты etcd peer/server SHALL содержать IP SAN приватного адреса своей
+`192.168.88.11–13`, `192.168.88.2`; сертификаты etcd peer/server SHALL содержать IP SAN приватного адреса своей
 ноды, а server — также `127.0.0.1`; прежние LAN-SAN SHALL сохраняться.
 
 #### Scenario: Сертификат apiserver содержит старые и новые SAN
 
 - **WHEN** на ноде выполняют `openssl s_client -connect 10.10.200.<x>:6443 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName`
 - **THEN** в выводе есть IP `10.10.200.11`, `10.10.200.12`, `10.10.200.13`,
-  `192.168.88.11`, `192.168.88.12`, `192.168.88.13`, `192.168.88.2` и DNS
-  `kube.homelab.rupreht.ru`
+  `192.168.88.11`, `192.168.88.12`, `192.168.88.13`, `192.168.88.2`
 
 #### Scenario: Сертификаты etcd содержат приватный SAN и loopback
 

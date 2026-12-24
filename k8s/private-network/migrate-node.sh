@@ -118,7 +118,6 @@ apiserver_cert_ok() {
   for ip in 192.168.88.11 192.168.88.12 192.168.88.13 10.10.200.11 10.10.200.12 10.10.200.13 192.168.88.2 10.96.0.1; do
     cert_has_ip "${f}" "${ip}" || return 1
   done
-  cert_has_dns "${f}" kube.homelab.rupreht.ru || return 1
   cert_has_dns "${f}" kubernetes.default.svc || return 1
 }
 etcd_certs_ok() {
@@ -138,7 +137,7 @@ if ! apiserver_cert_ok; then
   kubeadm init phase certs apiserver \
     --apiserver-advertise-address="${IP}" \
     --control-plane-endpoint=192.168.88.2:6443 \
-    --apiserver-cert-extra-sans=192.168.88.11,192.168.88.12,192.168.88.13,10.10.200.11,10.10.200.12,10.10.200.13,kube.homelab.rupreht.ru \
+    --apiserver-cert-extra-sans=192.168.88.11,192.168.88.12,192.168.88.13,10.10.200.11,10.10.200.12,10.10.200.13,127.0.0.1 \
     --service-cidr=10.96.0.0/12 \
     --service-dns-domain=cluster.local \
     --kubernetes-version="${K8S_VERSION}"
