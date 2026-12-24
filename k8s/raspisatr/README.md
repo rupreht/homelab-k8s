@@ -25,7 +25,8 @@ CNPG/Valkey → PVC → данные).
 | `migrate-jobs.yaml` | Job'ы `raspisatr-migrate` / `-crm` (ArgoCD hook `PreSync`, образ `raspisatr-migrate`, args goose) |
 | `gateway.yaml` | Gateway `raspisatr-gateway` в `gateway-system` (LB-IP `192.168.88.214`, `raspisatr.homelab.rupreht.ru`; тенантная квота `dev-raspisatr` запрещает `nodeports=0`, а Cilium Gateway создаёт LB-Service с nodePort'ами), редирект 80→443, HTTPRoute в `dev-raspisatr` webui (`/app*, /static*, /calendar/*`) и api (`/arrival/*, /cancel/*, /media/*`) |
 | `monitoring.yaml` | ServiceMonitor + VMServiceScrape `raspisatr-api` (`release: monitoring`), VMRule `raspisatr-alerts`, ConfigMap дашборда (`grafana_dashboard=1`) |
-| `tls/issue-cert.sh` | выпуск серверного сертификата `raspisatr.homelab.rupreht.ru` от `homelab-ca` (ключи вне git) |
+| `tls/letsencrypt.yaml` | ClusterIssuer `letsencrypt-prod` (ACME DNS-01 Cloudflare, email `git@rupreht.ru`) и Certificate `raspisatr-tls` в `gateway-system` (Secret `raspisatr-tls`, автопродление cert-manager) |
+| `tls/issue-cert.sh` | аварийный fallback: серверный сертификат `raspisatr.homelab.rupreht.ru` от `homelab-ca` (ключи вне git) |
 
 Связанные файлы вне каталога: `apps/raspisatr/application.yaml`,
 `apps/homelab-project.yaml` (destination `dev-raspisatr`),
@@ -80,9 +81,20 @@ kubectl -n dev-raspisatr create secret generic raspisatr-credentials \
   --from-literal=secrets.key="$(openssl rand -hex 32)" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# 6) TLS-секрет от homelab-ca
+# 6) TLS Let's Encrypt (cert-manager, DNS-01 Cloudflare):
+#    ClusterIssuer letsencrypt-prod + Certificate raspisatr-tls (gateway-system)
+kubectl apply -f k8s/raspisatr/tls/letsencrypt.yaml
+kubectl -n gateway-system wait certificate/raspisatr-tls --for=condition=Ready --timeout=5m
+# Secret raspisatr-tls создаёт cert-manager в gateway-system (не в dev-raspisatr),
+# его использует listener https-raspisatr Gateway raspisatr-gateway.
+```
+
+Аварийный fallback (если ACME/Cloudflare недоступны): удалить Certificate
+`raspisatr-tls`, выпустить сертификат от `homelab-ca` и вернуть Secret руками:
+
+```bash
+kubectl -n gateway-system delete certificate raspisatr-tls
 k8s/raspisatr/tls/issue-cert.sh
-# TLS-секрет — в namespace Gateway (gateway-system), не в dev-raspisatr
 kubectl -n gateway-system create secret tls raspisatr-tls \
   --cert="$HOME/.homelab-ca/raspisatr/tls.crt" \
   --key="$HOME/.homelab-ca/raspisatr/tls.key" \
@@ -105,7 +117,9 @@ kubectl apply -f /tmp/raspisatr.yaml
 ```bash
 kubectl -n dev-raspisatr get cluster,valkey,pods,pvc,svc,gateway,httproute
 kubectl -n dev-raspisatr get jobs
-curl -sk https://raspisatr.homelab.rupreht.ru/app/login -o /dev/null -w '%{http_code}\n'   # 200/302
+kubectl -n gateway-system get certificate raspisatr-tls            # READY=True
+curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/app/login   # 200 0 (без -k)
+echo | openssl s_client -connect 192.168.88.214:443 -servername raspisatr.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer -dates -ext subjectAltName   # issuer Let's Encrypt, SAN raspisatr.homelab.rupreht.ru
 kubectl -n dev-raspisatr port-forward svc/webui 8091:8091 &                                  # локальная проверка
 curl -s http://127.0.0.1:8091/healthz
 # метрики: target up в vmselect / дашборд «raspisatr (dev)» в Grafana
@@ -128,5 +142,6 @@ curl -s http://127.0.0.1:8091/healthz
 - Образы `bot-max`/`billing-driver` в репозитории есть, но их секреты
   (`yookassa.key`, webhook-базы) не настроены до включения.
 - Пароль/TLS Valkey — нет (`anonymousAuth`, только LAN-namespace с
-  Cilium-политикой); бэкапов CNPG нет; сертификат — от `homelab-ca`
-  (клиентам нужен доверенный CA).
+  Cilium-политикой); бэкапов CNPG нет; TLS — Let's Encrypt (DNS-01 Cloudflare,
+  автопродление cert-manager, change `raspisatr-letsencrypt-tls`), fallback —
+  `homelab-ca` (`tls/issue-cert.sh`).

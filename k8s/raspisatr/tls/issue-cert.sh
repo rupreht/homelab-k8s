@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# issue-cert.sh — выпуск серверного TLS-сертификата для LAN-входа raspisatr (raspisatr.homelab.rupreht.ru)
-# от лабораторного CA homelab-ca.
+# issue-cert.sh — АВАРИЙНЫЙ FALLBACK: выпуск серверного TLS-сертификата для
+# LAN-входа raspisatr (raspisatr.homelab.rupreht.ru) от лабораторного CA
+# homelab-ca.
 #
-# Назначение: TLS для Cilium Gateway raspisatr-gateway в namespace dev-raspisatr:
+# Основной путь — Let's Encrypt через cert-manager (DNS-01 Cloudflare):
+# k8s/raspisatr/tls/letsencrypt.yaml (ClusterIssuer letsencrypt-prod +
+# Certificate raspisatr-tls в gateway-system, автопродление). Этот скрипт
+# нужен только как fallback, если ACME/Cloudflare недоступны; перед возвратом
+# Secret'а от homelab-ca удалить Certificate (иначе cert-manager перезапишет его).
+#
+# Назначение: TLS для Cilium Gateway raspisatr-gateway в namespace gateway-system:
 #   * raspisatr-gateway (LB-IP 192.168.88.214:443, hostname
 #     raspisatr.homelab.rupreht.ru: k8s/raspisatr/gateway.yaml);
 #   * секрет raspisatr-tls создаётся руками (ниже).
@@ -21,8 +28,9 @@
 #
 # Каталог ключей — $CA_DIR/<первая метка DNS-имени> (raspisatr).
 #
-# Дальше (см. k8s/raspisatr/README.md, «Первый запуск»):
-#   kubectl -n dev-raspisatr create secret tls raspisatr-tls \
+# Дальше (см. k8s/raspisatr/README.md, «Первый запуск», аварийный fallback):
+#   kubectl -n gateway-system delete certificate raspisatr-tls
+#   kubectl -n gateway-system create secret tls raspisatr-tls \
 #     --cert="$HOME/.homelab-ca/raspisatr/tls.crt" \
 #     --key="$HOME/.homelab-ca/raspisatr/tls.key" \
 #     --dry-run=client -o yaml | kubectl apply -f -

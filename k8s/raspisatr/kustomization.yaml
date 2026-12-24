@@ -25,6 +25,7 @@ resources:
   - disabled-units.yaml
   - migrate-jobs.yaml
   - gateway.yaml
+  - tls/letsencrypt.yaml
   - monitoring.yaml
 images:
   - name: 192.168.88.210:5000/raspisatr-api
