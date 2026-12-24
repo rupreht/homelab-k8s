@@ -23,16 +23,17 @@ CNPG/Valkey → PVC → данные).
 | `ops.yaml` | Deployment ops (1 реплика; /healthz на pod-IP:8090) |
 | `disabled-units.yaml` | Deployment'ы `replicas: 0` для Stage 2/прода: `bot-telegram`, `bot-max`, `mail-relay`, `billing-driver-yookassa` |
 | `migrate-jobs.yaml` | Job'ы `raspisatr-migrate` / `-crm` (ArgoCD hook `PreSync`, образ `raspisatr-migrate`, args goose) |
-| `gateway.yaml` | Gateway `raspisatr-gateway` в `gateway-system` (LB-IP `192.168.88.214`, `raspisatr.homelab.rupreht.ru`; тенантная квота `dev-raspisatr` запрещает `nodeports=0`, а Cilium Gateway создаёт LB-Service с nodePort'ами), редирект 80→443, HTTPRoute в `dev-raspisatr` webui (`/app*, /static*, /calendar/*`) и api (`/arrival/*, /cancel/*, /media/*`) |
+| `gateway.yaml` | Gateway `raspisatr-gateway` в `gateway-system` (LB-IP `192.168.88.214`, wildcard-listener'ы `http-homelab-rupreht`/`https-homelab-rupreht` с hostname `*.homelab.rupreht.ru`; тенантная квота `dev-raspisatr` запрещает `nodeports=0`, а Cilium Gateway создаёт LB-Service с nodePort'ами), редирект 80→443 для любого хоста зоны, HTTPRoute в `dev-raspisatr` webui (`/app*, /static*, /calendar/*`) и api (`/arrival/*, /cancel/*, /media/*`) только на `raspisatr.homelab.rupreht.ru` |
 | `monitoring.yaml` | ServiceMonitor + VMServiceScrape `raspisatr-api` (`release: monitoring`), VMRule `raspisatr-alerts`, ConfigMap дашборда (`grafana_dashboard=1`) |
-| `tls/letsencrypt.yaml` | ClusterIssuer `letsencrypt-prod` (ACME DNS-01 Cloudflare, email `git@rupreht.ru`) и Certificate `raspisatr-tls` в `gateway-system` (Secret `raspisatr-tls`, автопродление cert-manager) |
+| `tls/letsencrypt.yaml` | ClusterIssuer `letsencrypt-prod` (ACME DNS-01 Cloudflare, email `git@rupreht.ru`) и Certificate `raspisatr-tls` в `gateway-system` (Secret `raspisatr-tls`, автопродление cert-manager; wildcard SAN `*.homelab.rupreht.ru`, покрывает и `raspisatr.homelab.rupreht.ru` — exact-SAN не добавляется, LE отклоняет `redundant`) |
 | `tls/issue-cert.sh` | аварийный fallback: серверный сертификат `raspisatr.homelab.rupreht.ru` от `homelab-ca` (ключи вне git) |
 
 Связанные файлы вне каталога: `apps/raspisatr/application.yaml`,
 `apps/homelab-project.yaml` (destination `dev-raspisatr`),
-`mikrotik/dns-static-raspisatr.rsc` (A-запись → `.214`), исходные образы —
-`raspisatr`/`deploy/k8s` (Dockerfile + bake), спека —
-`raspisatr/openspec/changes/k8s-deploy/`.
+`mikrotik/dns-static-raspisatr.rsc` (A-запись → `.214` в LAN DNS),
+`mikrotik/public-ingress-raspisatr.rsc` (WAN :80/:443 → `.214`, change
+`raspisatr-public-ingress`), исходные образы — `raspisatr`/`deploy/k8s`
+(Dockerfile + bake), спека — `raspisatr/openspec/changes/k8s-deploy/`.
 
 ## Первый запуск (бутстрап)
 
@@ -43,8 +44,8 @@ CNPG/Valkey → PVC → данные).
 k8s/access/tenant.sh raspisatr
 
 # 1) DNS-запись на роутере (LAN) — A raspisatr.homelab.rupreht.ru → 192.168.88.214
-scp mikrotik/dns-static-raspisatr.rsc rupreht@192.168.88.1:
-ssh rupreht@192.168.88.1 '/import file=dns-static-raspisatr.rsc'
+scp mikrotik/dns-static-raspisatr.rsc 192.168.88.1:
+ssh 192.168.88.1 '/import file=dns-static-raspisatr.rsc'
 
 # 2) секрет CNPG и кластер БД (в git секретов нет)
 kubectl -n dev-raspisatr create secret generic raspisatr-db-credentials \
@@ -83,10 +84,28 @@ kubectl -n dev-raspisatr create secret generic raspisatr-credentials \
 
 # 6) TLS Let's Encrypt (cert-manager, DNS-01 Cloudflare):
 #    ClusterIssuer letsencrypt-prod + Certificate raspisatr-tls (gateway-system)
+#    dnsNames: ["*.homelab.rupreht.ru"] (wildcard покрывает raspisatr.*)
 kubectl apply -f k8s/raspisatr/tls/letsencrypt.yaml
 kubectl -n gateway-system wait certificate/raspisatr-tls --for=condition=Ready --timeout=5m
 # Secret raspisatr-tls создаёт cert-manager в gateway-system (не в dev-raspisatr),
-# его использует listener https-raspisatr Gateway raspisatr-gateway.
+# его использует listener https-homelab-rupreht Gateway raspisatr-gateway.
+```
+
+Публичный вход из интернета (change `raspisatr-public-ingress`, порядок после
+кластера):
+
+```bash
+# 7) MikroTik: WAN :80/:443 → 192.168.88.214 (wanIp — фактический WAN-IP, не в git)
+sed 's|^:local wanIp ""$|:local wanIp "<WAN-IP>"|' mikrotik/public-ingress-raspisatr.rsc \
+  > /tmp/public-ingress-raspisatr.rsc
+scp /tmp/public-ingress-raspisatr.rsc 192.168.88.1:public-ingress-raspisatr.rsc
+ssh 192.168.88.1 '/import file=public-ingress-raspisatr.rsc'
+# повторный импорт: dst-nat 80/443 и forward accept 80/443 — already present
+
+# 8) Cloudflare DNS (зона rupreht.ru, режим DNS only, proxied=false):
+#    A raspisatr.homelab.rupreht.ru и wildcard A *.homelab.rupreht.ru → WAN-IP
+#    (API-токен — Secret cert-manager/cloudflare-api-token, в git не попадает;
+#    запись идемпотентно создаётся/сверяется через Cloudflare API)
 ```
 
 Аварийный fallback (если ACME/Cloudflare недоступны): удалить Certificate
@@ -112,14 +131,49 @@ kustomize build k8s/raspisatr > /tmp/raspisatr.yaml
 kubectl apply -f /tmp/raspisatr.yaml
 ```
 
+## Публичный доступ (WAN)
+
+`https://raspisatr.homelab.rupreht.ru` открыт из интернета (change
+`raspisatr-public-ingress`, 24.12.2026):
+
+- MikroTik (`mikrotik/public-ingress-raspisatr.rsc`): 2 dst-nat (`<WAN-IP>:80` и
+  `<WAN-IP>:443` → `192.168.88.214`) + 2 точечных forward accept для `.214`;
+  остальной WAN закрыт дефолтным `drop all from WAN not DSTNATed` (6443 и
+  прочие LB-IP `.211`/`.212`/`.213` — недоступны).
+- Cloudflare DNS (зона `rupreht.ru`, **DNS only** `proxied=false`): A
+  `raspisatr.homelab.rupreht.ru` и wildcard A `*.homelab.rupreht.ru` → WAN-IP.
+- Gateway `raspisatr-gateway`: listener'ы `http-homelab-rupreht` (:80) и
+  `https-homelab-rupreht` (:443) с hostname `*.homelab.rupreht.ru` и
+  wildcard-сертификатом Let's Encrypt (`Certificate raspisatr-tls`, SAN
+  `*.homelab.rupreht.ru`); редирект `raspisatr-http-redirect` — 301 → HTTPS
+  для любого хоста зоны (Envoy в `Location` добавляет `:443`).
+- Наружу публикуются только пути webui/api (`/app*`, `/static*`, `/calendar/*`,
+  `/arrival/*`, `/cancel/*`, `/media/*`) на `raspisatr.homelab.rupreht.ru`;
+  прочие хосты зоны и `/internal/*`, `/healthz`, `/metrics` — `404`.
+- LAN DNS MikroTik (`raspisatr.homelab.rupreht.ru → 192.168.88.214`) и LAN-вход
+  не меняются. Будущие `raspisatr-tg`/`raspisatr-max` покрыты wildcard DNS,
+  сертификатом и listener'ами — нужен только HTTPRoute (отдельный change).
+- Из LAN хайрпин на WAN-IP не работает (dst-nat требует `in-interface=ether1`)
+  — внешние проверки — с внешнего хоста (не из LAN).
+
 ## Проверка
 
 ```bash
 kubectl -n dev-raspisatr get cluster,valkey,pods,pvc,svc,gateway,httproute
 kubectl -n dev-raspisatr get jobs
-kubectl -n gateway-system get certificate raspisatr-tls            # READY=True
+kubectl -n gateway-system get certificate raspisatr-tls            # READY=True, dnsNames ["*.homelab.rupreht.ru"]
 curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/app/login   # 200 0 (без -k)
-echo | openssl s_client -connect 192.168.88.214:443 -servername raspisatr.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer -dates -ext subjectAltName   # issuer Let's Encrypt, SAN raspisatr.homelab.rupreht.ru
+echo | openssl s_client -connect 192.168.88.214:443 -servername raspisatr.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer -dates -ext subjectAltName   # issuer Let's Encrypt, SAN DNS:*.homelab.rupreht.ru
+# wildcard: любой хост зоны по HTTP → 301, по HTTPS → 404 (сертификат валиден)
+curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' --resolve foo.homelab.rupreht.ru:80:192.168.88.214 http://foo.homelab.rupreht.ru/x   # 301 https://foo.homelab.rupreht.ru:443/x
+curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' --resolve foo.homelab.rupreht.ru:443:192.168.88.214 https://foo.homelab.rupreht.ru/   # 404 0
+# из интернета (внешний хост, не LAN):
+curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' https://raspisatr.homelab.rupreht.ru/app/login   # 200 0
+curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://raspisatr.homelab.rupreht.ru/app/login   # 301 https://raspisatr.homelab.rupreht.ru:443/app/login
+curl -m 5 -o /dev/null -w '%{http_code}\n' https://raspisatr.homelab.rupreht.ru:8091/   # 000 (timeout — порт не открыт)
+# MikroTik (ssh 192.168.88.1):
+# /ip/firewall/nat/print where comment~"public ingress"       → 2 dst-nat (80/443)
+# /ip/firewall/filter/print where comment~"public ingress"    → 2 accept (.214 :80/:443)
 kubectl -n dev-raspisatr port-forward svc/webui 8091:8091 &                                  # локальная проверка
 curl -s http://127.0.0.1:8091/healthz
 # метрики: target up в vmselect / дашборд «raspisatr (dev)» в Grafana
@@ -134,9 +188,11 @@ curl -s http://127.0.0.1:8091/healthz
 
 ## Ограничения Stage 1 (осознанные)
 
-- Мессенджеры выключены (`bot-telegram`, `bot-max` — `replicas: 0`): без
-  публичного URL вебхука клиент боту не напишет; `/tg/webhook`, `/max/*`,
-  `TRANSPORT_*_WEBHOOK_BASE_URL` — Stage 2 (D-5).
+- Мессенджеры выключены (`bot-telegram`, `bot-max` — `replicas: 0`):
+  `/tg/webhook`, `/max/*`, `TRANSPORT_*_WEBHOOK_BASE_URL` — Stage 2 (D-5);
+  публичный wildcard-вход (`*.homelab.rupreht.ru`, DNS/сертификат/listener'ы)
+  уже готов (change `raspisatr-public-ingress`) — для `raspisatr-tg`/`raspisatr-max`
+  достаточно HTTPRoute и конфига приложения.
 - `mail-relay` и `billing-driver-yookassa` выключены (`replicas: 0`,
   `BILLING_DRIVER=none`, `MAIL_RELAY_URL=` в api — штатная деградация).
 - Образы `bot-max`/`billing-driver` в репозитории есть, но их секреты
@@ -145,3 +201,17 @@ curl -s http://127.0.0.1:8091/healthz
   Cilium-политикой); бэкапов CNPG нет; TLS — Let's Encrypt (DNS-01 Cloudflare,
   автопродление cert-manager, change `raspisatr-letsencrypt-tls`), fallback —
   `homelab-ca` (`tls/issue-cert.sh`).
+
+## Удаление / откат
+
+```bash
+# 1) MikroTik: снять публичный вход (действует сразу; LAN-доступ остаётся)
+ssh 192.168.88.1 '/ip/firewall/nat remove [find where comment~"public ingress"]'
+ssh 192.168.88.1 '/ip/firewall/filter remove [find where comment~"public ingress"]'
+# 2) Cloudflare: удалить A-запись *.homelab.rupreht.ru (API/UI; A raspisatr — оставить)
+# 3) Git/кластер: вернуть gateway.yaml (listener'ы raspisatr) и letsencrypt.yaml
+#    (один SAN raspisatr.homelab.rupreht.ru), удалить mikrotik/public-ingress-raspisatr.rsc,
+#    kubectl kustomize k8s/raspisatr | kubectl apply -f -
+# Остаётся: Secret raspisatr-tls (cert-manager перевыпустит под один SAN),
+# cert-manager/ClusterIssuer, LAN-доступ .214, A-запись raspisatr в Cloudflare.
+```

@@ -60,7 +60,7 @@ NAT указывает на **VIP**, а не на адрес ноды: failover 
    Secret `cert-manager/cloudflare-api-token` (тот же, что у cert-manager; в git
    не коммитится). Для ручного создания записи — команда в шаге 1 ниже
    (placeholder `<TOKEN>`).
-5. Доступ к нодам по ssh с `sudo` и к MikroTik (`ssh rupreht@192.168.88.1`).
+5. Доступ к нодам по ssh с `sudo` и к MikroTik (`ssh 192.168.88.1`).
 6. Существующие способы входа в API не меняются: OIDC-токены Keycloak и
    клиентские сертификаты CA. Для внешнего клиента без OIDC-issuer'а в интернете
    (issuer остаётся LAN-hostname `https://sso.homelab.lan/realms/homelab`)
@@ -199,8 +199,8 @@ comment); create-скрипт `mikrotik/kube-api-public-ingress.rsc` удалё�
 репозитория (история git). Повторный импорт закрывающего скрипта безопасен:
 
 ```bash
-scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
-ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
+scp mikrotik/close-public-ingress.rsc 192.168.88.1:close-public-ingress.rsc
+ssh 192.168.88.1 '/import file=close-public-ingress.rsc'
 # -> Already absent ... (4 раза), вывод правил пуст
 ```
 
@@ -208,7 +208,7 @@ ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
 
 ```bash
 # MikroTik: правила на месте (и только они)
-ssh rupreht@192.168.88.1 '/ip firewall nat/print detail where comment~"kube api"; /ip firewall/filter/print where comment~"kube api"'
+ssh 192.168.88.1 '/ip firewall nat/print detail where comment~"kube api"; /ip firewall/filter/print where comment~"kube api"'
 # -> 1 dst-nat WAN:6443 → 192.168.88.2:6443 и 1 forward accept ether1 → .2:6443
 
 # DNS
@@ -343,8 +343,8 @@ WAN-доступ закрыт 23.12.2026: dst-nat и forward accept для 6443 
 
 ```bash
 # 1) MikroTik: закрыть доступ (действует сразу)
-scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
-ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
+scp mikrotik/close-public-ingress.rsc 192.168.88.1:close-public-ingress.rsc
+ssh 192.168.88.1 '/import file=close-public-ingress.rsc'
 # проверка: в /ip/firewall/nat и /ip/firewall/filter нет comment~"kube api";
 # с внешнего хоста: curl -m 5 -o /dev/null https://kube.homelab.rupreht.ru:6443/ -> timeout
 

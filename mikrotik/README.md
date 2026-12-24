@@ -39,6 +39,13 @@
   (`WAN:443 → .220`, `sso.homelab.rupreht.ru`) и его объекты удалены 23.12.2026;
   create-скрипты `public-ingress.rsc` и `kube-api-public-ingress.rsc` удалены из
   репозитория (история git).
+- `dns-static-raspisatr.rsc` — LAN A-запись `raspisatr.homelab.rupreht.ru` →
+  `192.168.88.214` (Gateway `raspisatr-gateway`; не меняется при публичном входе).
+- `public-ingress-raspisatr.rsc` — **публичный WAN-вход raspisatr** (change
+  `raspisatr-public-ingress`, 24.12.2026): 2 dst-nat (`<WAN-IP>:80` и
+  `<WAN-IP>:443` → `192.168.88.214`) + 2 точечных forward accept для `.214`;
+  `wanIp` — placeholder в SETTINGS; остальной WAN (6443, `.211`/`.212`/`.213`)
+  остаётся закрытым.
 
 ## Предварительные требования
 
@@ -170,15 +177,53 @@ MikroTik. Публичный Gateway `public-gateway` (`WAN:443 → .220`,
 comment):
 
 ```text
-scp mikrotik/close-public-ingress.rsc rupreht@192.168.88.1:close-public-ingress.rsc
-ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
+scp mikrotik/close-public-ingress.rsc 192.168.88.1:close-public-ingress.rsc
+ssh 192.168.88.1 '/import file=close-public-ingress.rsc'
 ```
 
 Ожидаемо: `Already absent ...` (после первого запуска — `Removed ...`), выводы
 `/ip/firewall/nat/print where comment~"public ingress"` и
 `/ip/firewall/filter/print where comment~"public ingress"` пусты. LAN-доступы
-`*.homelab.lan` и VIP `192.168.88.2:6443` не затрагиваются. Runbook:
+`*.homelab.lan` и VIP `192.168.88.2:6443` не затрагиваются (правила `public ingress` 24.12.2026 снова есть — вход
+raspisatr на `.214` :80/:443, см. следующий раздел). Runbook:
 [`../k8s/kube-api-public-ingress/README.md`](../k8s/kube-api-public-ingress/README.md).
+
+## Публичный WAN-вход raspisatr (`public-ingress-raspisatr.rsc`)
+
+Открыт 24.12.2026 (change `raspisatr-public-ingress`): из интернета доступен
+только `raspisatr.homelab.rupreht.ru` (и wildcard-зона `*.homelab.rupreht.ru`)
+через Cilium Gateway `raspisatr-gateway` (LB-IP `192.168.88.214`). Почему :80 и
+:443: DNS в Cloudflare — **DNS only** (`proxied=false`), редирект HTTP → HTTPS
+(301) делает Envoy на Gateway, поэтому WAN-порт 80 тоже DNAT'ится.
+
+```bash
+# wanIp в SETTINGS — фактический WAN-IP (в git — placeholder "")
+sed 's|^:local wanIp ""$|:local wanIp "<WAN-IP>"|' mikrotik/public-ingress-raspisatr.rsc \
+  > /tmp/public-ingress-raspisatr.rsc
+scp /tmp/public-ingress-raspisatr.rsc 192.168.88.1:public-ingress-raspisatr.rsc
+ssh 192.168.88.1 '/import file=public-ingress-raspisatr.rsc'
+```
+
+Ожидаемо: `dst-nat: ... added` ×2, `forward accept: ... added` ×2;
+повторный импорт — `already present` ×4 (идемпотентно). Проверка на роутере:
+
+```text
+/ip/firewall/nat/print where comment~"public ingress"
+# → 2 dst-nat: 80 и 443 → to-addresses=192.168.88.214, in-interface=ether1
+/ip/firewall/filter/print where comment~"public ingress"
+# → 2 accept: dst-address=192.168.88.214, dst-port=80/443, in-interface=ether1
+```
+
+Откат (действует сразу, LAN-доступ не затрагивается):
+
+```bash
+ssh 192.168.88.1 '/ip/firewall/nat remove [find where comment~"public ingress"]'
+ssh 192.168.88.1 '/ip/firewall/filter remove [find where comment~"public ingress"]'
+```
+
+Из LAN хайрпин на WAN-IP не работает (dst-nat только `in-interface=ether1`) —
+внешние проверки — с внешнего хоста; LAN-проверки — `--resolve ...:443:192.168.88.214`.
+Runbook: [`../k8s/raspisatr/README.md`](../k8s/raspisatr/README.md).
 
 ## Проверка
 
@@ -195,15 +240,16 @@ ssh rupreht@192.168.88.1 '/import file=close-public-ingress.rsc'
 # полученные от Cilium /32 маршруты LB-адресов
 /ip/route/print where dst-address~"192.168.88"
 
-# публичный WAN-вход закрыт (443 → Gateway .220, 6443 → VIP .2): правил нет
+# публичный WAN-вход: 4 правила raspisatr (80/443 → .214), kube api — нет
 /ip/firewall/nat/print detail where comment~"public ingress|kube api"
 /ip/firewall/filter/print where comment~"public ingress|kube api"
 ```
 
 Ожидаемо: 3× `ESTABLISHED` в `/routing/bgp/session` (по одной сессии на ноду),
 маршруты `/32` на LB-IP с несколькими nexthop (ECMP) после того, как сервис
-`LoadBalancer` будет анонсирован, и пустой вывод по правилам публичного входа
-(закрыт 23.12.2026, см. `close-public-ingress.rsc`).
+`LoadBalancer` будет анонсирован; в правилах публичного входа — 2 dst-nat и 2
+forward accept только для `192.168.88.214` :80/:443 (правила kube api 6443 и
+старого `.220` отсутствуют — закрыты 23.12.2026, см. `close-public-ingress.rsc`).
 
 NTP (на роутере и на ноде):
 

@@ -1362,7 +1362,7 @@ WAN:6443 → `192.168.88.2:6443`) закрыт на MikroTik; кластерны
 
 ```bash
 # MikroTik: правил публичного входа нет
-ssh rupreht@192.168.88.1 '/ip/firewall/nat/print where comment~"public ingress" or comment~"kube api"; /ip/firewall/filter/print where comment~"public ingress" or comment~"kube api"'
+ssh 192.168.88.1 '/ip/firewall/nat/print where comment~"public ingress" or comment~"kube api"; /ip/firewall/filter/print where comment~"public ingress" or comment~"kube api"'
 # -> пусто; в /ip/firewall/nat остались только redirect dns-query и defconf: masquerade
 
 # Внешний хост (h31.netangels.ru, не LAN): оба входа недоступны
@@ -1641,6 +1641,77 @@ curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' --resolve raspisa
 удалён solver'ом; WAN-правила не менялись, публичная A-запись в Cloudflare не
 трогалась. DNS-01 через Cloudflare (Secret `cert-manager/cloudflare-api-token`),
 ACME-ключ `letsencrypt-prod-account-key` переиспользован, email `git@rupreht.ru`.
+
+### 2026-12-24 — публичный WAN-вход raspisatr и wildcard `*.homelab.rupreht.ru` (`raspisatr-public-ingress`)
+
+Новых пинов нет: используются Cilium 1.20.5 (Gateway API, LB IPAM, BGP),
+cert-manager v1.21.3, Gateway API CRD v1.6.3, MikroTik RouterOS 7.25.3 — как в
+разделе 1. Изменены только манифесты Gateway/TLS, скрипт MikroTik, DNS и
+документация.
+
+Кластер (DNS-01 Cloudflare, `ClusterIssuer letsencrypt-prod`):
+
+```bash
+kubectl -n gateway-system get certificate raspisatr-tls -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.spec.dnsNames} {.spec.duration} {.spec.renewBefore}'
+# -> True ["*.homelab.rupreht.ru"] 2160h 720h
+kubectl -n gateway-system get gateway raspisatr-gateway -o jsonpath='{.status.addresses[0].value} {.status.conditions[?(@.type=="Programmed")].status}'
+# -> 192.168.88.214 True
+kubectl -n dev-raspisatr get httproute
+# -> raspisatr-api, raspisatr-http-redirect, raspisatr-webui — все Accepted=True ResolvedRefs=True
+echo | openssl s_client -connect 192.168.88.214:443 -servername raspisatr.homelab.rupreht.ru 2>/dev/null | openssl x509 -noout -issuer -dates -ext subjectAltName
+# -> issuer=C=US, O=Let's Encrypt, CN=YR2; notBefore=Dec 24 12:28:30 2026 GMT;
+#    notAfter=Mar 24 12:28:29 2027 GMT; DNS:*.homelab.rupreht.ru
+dig +short @1.1.1.1 TXT _acme-challenge.homelab.rupreht.ru        # пусто
+kubectl -n cert-manager get challenges.acme.cert-manager.io        # No resources found
+```
+
+Выявлено и исправлено при выпуске: сначала в `dnsNames` было два имени
+(`raspisatr.homelab.rupreht.ru` и `*.homelab.rupreht.ru`) — Let's Encrypt
+отклонил заказ `400 urn:ietf:params:acme:error:malformed: Domain name
+"raspisatr.homelab.rupreht.ru" is redundant with a wildcard domain in the same
+request`. Оставлен только wildcard SAN (он покрывает и `raspisatr.*`); после
+ошибки сертификат ушёл в backoff на 2 часа — удалены failed CR/order (`raspisatr-tls-2`),
+перезапущен `deploy/cert-manager`, сброшены `status.failedIssuanceAttempts` и
+`status.lastFailureTime` → перевыпуск прошёл (`NotAfter` 24.03.2027).
+
+MikroTik (ssh 192.168.88.1, `mikrotik/public-ingress-raspisatr.rsc`, `wanIp` —
+фактический WAN-IP, в git placeholder):
+
+```text
+/ip/firewall/nat/print detail where comment~"public ingress"
+# -> 2 dst-nat: 80 и 443 → to-addresses=192.168.88.214, in-interface=ether1, dst-address=92.54.127.201
+/ip/firewall/filter/print detail where comment~"public ingress"
+# -> 2 accept: dst-address=192.168.88.214, dst-port=80/443, in-interface=ether1, connection-state=new
+```
+
+Повторный импорт — `dst-nat 80/443: already present`, `forward accept 80/443:
+already present` (идемпотентно, дублей нет).
+
+Cloudflare DNS (зона `rupreht.ru`, scoped-токен из Secret
+`cert-manager/cloudflare-api-token`):
+
+```text
+created: True *.homelab.rupreht.ru 92.54.127.201 proxied= False
+dig +short @1.1.1.1 foo.homelab.rupreht.ru         # 92.54.127.201
+dig +short @1.1.1.1 raspisatr.homelab.rupreht.ru    # 92.54.127.201
+```
+
+Проверка из LAN (`--resolve ...:192.168.88.214`): `/app/login` → `200 0`,
+`/` → `404 0`, `foo` https → `404 0`, `foo` http → `301
+https://foo.homelab.rupreht.ru:443/x` (Envoy добавляет `:443`), `/internal/health`,
+`/healthz`, `/metrics` → `404`. Из LAN хайрпин на WAN-IP не работает (dst-nat
+требует `in-interface=ether1`), поэтому внешние проверки — через внешние узлы
+(`check-host.net`):
+
+```text
+https://raspisatr.homelab.rupreht.ru/app/login  -> 200 OK (ru2/ru5, 92.54.127.201)
+http://raspisatr.homelab.rupreht.ru/app/login   -> 301 Moved Permanently (il2/vn1)
+https://foo.homelab.rupreht.ru/                 -> 404 Not Found (bg1/us3, TLS валиден)
+92.54.127.201:6443 (check-tcp)                  -> Connection timed out (nl2/us3)
+```
+
+Runbook — [`../k8s/raspisatr/README.md`](../k8s/raspisatr/README.md),
+[`../mikrotik/README.md`](../mikrotik/README.md).
 
 ## 5. Как проверить самому
 
