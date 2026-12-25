@@ -1928,6 +1928,32 @@ ServiceMonitor `smartctl-exporter` (метка `release=monitoring`, порт `9
   `smart_status.passed` (1 = PASSED/OK, 0 = FAILED) — правило
   `SmartStatusFailed` срабатывает на `== 0`.
 
+### 2026-12-25 — CPU-лимит `smartctl-exporter` (`fix-smartctl-exporter-throttling`)
+
+Пины не менялись: `prometheuscommunity/smartctl-exporter:v0.15.0` (см. запись
+выше) — правка только поля `resources.limits.cpu` DaemonSet'а в
+`k8s/hw-monitoring/smartctl-exporter.yaml` (`200m → 1000m`, `requests.cpu`
+остаётся `50m`).
+
+Замер до/после (25.12.2026, VMSelect `svc/vmselect-metrics:8481`, PromQL
+`100 * sum(rate(container_cpu_cfs_throttled_periods_total{namespace="monitoring",container="smartctl-exporter"}[5m])) by (pod) / sum(rate(container_cpu_cfs_periods_total{namespace="monitoring",container="smartctl-exporter"}[5m])) by (pod)`):
+
+| Под (нода) | до (`limits.cpu: 200m`) | после (`limits.cpu: 1000m`) |
+| --- | --- | --- |
+| `smartctl-exporter-l52ls` (`nuc1`) | 61.02% | `smartctl-exporter-6mb45` — 0% |
+| `smartctl-exporter-zh7nr` (`nuc2`) | 64.29% | `smartctl-exporter-ssbv8` — 0% |
+| `smartctl-exporter-74zd6` (`nuc3`) | 73.81% | `smartctl-exporter-pv4wv` — 0% |
+
+Применено 25.12.2026 19:30 UTC (`kubectl apply -f
+k8s/hw-monitoring/smartctl-exporter.yaml`, перекат DaemonSet
+`maxUnavailable: 1`); замер 19:42 UTC: throttling 0% по всем трём подам,
+`ALERTS{alertname="CPUThrottlingHigh",namespace="monitoring",container="smartctl-exporter",alertstate="firing"}`
+пуст (алерты погасли, в Alertmanager остались только `Watchdog` и
+`InfoInhibitor`), `up{job="smartctl-exporter"}=1` ×3,
+`smartctl_device_temperature{temperature_type="current"}` и
+`smartctl_device_smart_status=1` по-прежнему отдаются для `sda` (`nuc1`,
+`nuc2`) и `nvme0` (`nuc3`). Среднее потребление CPU 3–6m, память 15–29Mi.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:

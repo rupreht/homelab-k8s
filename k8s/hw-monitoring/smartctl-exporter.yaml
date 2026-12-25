@@ -88,12 +88,18 @@ spec:
             privileged: true
             runAsUser: 0
             runAsGroup: 0
+          # CPU: лимит 1000m (1 CPU) — однопоточный всплеск `smartctl` при опросе
+          # диска раз в 60с (~0.2–0.3 CPU·с) не режется CFS-квотой. При 200m
+          # (20 мс/100 мс период) троттлилось 61–74% активных периодов CFS на всех
+          # нодах и горел CPUThrottlingHigh (change fix-smartctl-exporter-throttling);
+          # requests скромные (50m, среднее потребление 3–6m), лимит — потолок
+          # кратковременного всплеска.
           resources:
             requests:
               cpu: 50m
               memory: 64Mi
             limits:
-              cpu: 200m
+              cpu: 1000m
               memory: 128Mi
           volumeMounts:
             - name: dev

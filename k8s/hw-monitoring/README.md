@@ -11,7 +11,7 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 
 | Файл | Назначение |
 | --- | --- |
-| `smartctl-exporter.yaml` | ServiceAccount + DaemonSet + Service + ServiceMonitor `smartctl-exporter` (образ `prometheuscommunity/smartctl-exporter:v0.15.0`, privileged + `runAsUser: 0`, хост-пути `/dev`, `/sys`, `/run/udev`, толерация на taint `dedicated=blocked`) |
+| `smartctl-exporter.yaml` | ServiceAccount + DaemonSet + Service + ServiceMonitor `smartctl-exporter` (образ `prometheuscommunity/smartctl-exporter:v0.15.0`, privileged + `runAsUser: 0`, хост-пути `/dev`, `/sys`, `/run/udev`, толерация на taint `dedicated=blocked`, CPU `requests 50m` / `limits 1000m` — чтобы всплеск `smartctl` не троттлился, change `fix-smartctl-exporter-throttling`) |
 | `hw-alerts.yaml` | `PrometheusRule` `hw-monitoring.rules` (группы `hw-cpu.rules`, `hw-fan.rules`, `hw-smart.rules`) — перегрев CPU/дисков, остановка вентилятора, деградация S.M.A.R.T., доступность экспортера |
 | `hw-dashboard.json` | Grafana-дашборд «Hardware Health (NUC8)» — чистый JSON, единственный источник истины |
 | `import-dashboard.sh` | Импорт дашборда в Grafana через HTTP API (`POST /api/dashboards/db`), идемпотентный |
@@ -87,6 +87,24 @@ curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
 `SmartPercentageUsedHigh`, `SmartMediaErrors`, `SmartUncorrectableErrors`,
 `SmartctlExporterDown`) → `health: ok`.
 
+### Отсутствие CPU-throttling экспортёра
+
+```bash
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481
+# 1) доля throttled-периодов CFS по подам экспортёра (должна быть < 25%)
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=100 * sum(rate(container_cpu_cfs_throttled_periods_total{namespace="monitoring",container="smartctl-exporter"}[5m])) by (pod) / sum(rate(container_cpu_cfs_periods_total{namespace="monitoring",container="smartctl-exporter"}[5m])) by (pod)'
+# 2) алерт CPUThrottlingHigh по экспортёру не в состоянии firing
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=ALERTS{alertname="CPUThrottlingHigh",namespace="monitoring",container="smartctl-exporter",alertstate="firing"}'
+```
+
+**Ожидаемо:** по всем трём подам (`nuc1`/`nuc2`/`nuc3`) значение < 25
+(после снятия throttling — единицы процентов или 0; до правки лимита было
+61.0/64.3/73.8% при `limits.cpu: 200m`), второй запрос возвращает пустой
+результат (`"result":[]`). После `kubectl apply` поды перекатываются по
+одному (`maxUnavailable: 1`), замер имеет смысл через 10–15 минут.
+
 ### Доступность экспортера (scrape)
 
 ```bash
@@ -124,6 +142,7 @@ curl -s -u "admin:$PASS" -X POST 'https://grafana.homelab.lan/api/dashboards/db'
 | --- | --- | --- |
 | Порт экспортера | `9633` | `smartctl-exporter.yaml` (containerPort, Service, ServiceMonitor) |
 | Интервал опроса smartctl | `60s` (`--smartctl.interval`) | `smartctl-exporter.yaml` (args) |
+| Ресурсы экспортёра | `requests 50m` / `limits 1000m` CPU, `64Mi` / `128Mi` memory | `smartctl-exporter.yaml` (`resources`) |
 | Порог CPU critical / warning | `90°C` / `80°C` | `hw-alerts.yaml` (`hw-cpu.rules`) |
 | Порог диска critical / warning | `70°C` / `60°C` | `hw-alerts.yaml` (`hw-smart.rules`) |
 | `smartctl_device_smart_status` | `1 = PASSED/OK`, `0 = FAILED` | проверено на живых дисках |
@@ -140,6 +159,11 @@ curl -s -u "admin:$PASS" -X POST 'https://grafana.homelab.lan/api/dashboards/db'
 - **Нет метрик fan RPM**: на NUC8 ядро не экспортирует обороты вентилятора в
   `/sys/class/hwmon/fan*_input` (`node_hwmon_fan1_rpm` = 0 серий). Правило
   `NucFanStopped` молчит; индикатор отказа охлаждения — рост температуры CPU.
+- **`CPUThrottlingHigh` по `smartctl-exporter` (все ноды, 60–74% периодов)**:
+  при `limits.cpu: 200m` однопоточный всплеск `smartctl` (опрос диска раз в
+  60с, ~0.2–0.3 CPU·с) растягивался CFS-квотой. Решение — `limits.cpu: 1000m`
+  (`requests.cpu` остаётся `50m`), change `fix-smartctl-exporter-throttling`;
+  проверка — PromQL из раздела «Отсутствие CPU-throttling экспортёра».
 - **`smartctl_device_temperature` с несколькими `temperature_type`**: у NVMe
   есть `current`, `critical_limit_max`, `op_limit_max`; в алертах фильтруем
   `temperature_type="current"`.
