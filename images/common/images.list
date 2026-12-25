@@ -78,6 +78,11 @@ quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0@sha256:02d6d5a337
 docker.io/grafana/grafana:13.4.0-distroless@sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
 docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
 quay.io/kiwigrid/k8s-sidecar:2.18.0@sha256:50fd64ea92f7b1091c221f5185db7566ef27e39e63277ff14cec5c1bed3b41c9
+# smartctl-exporter v0.15.0 (openspec/changes/monitor-nuc-hardware-metrics) —
+# S.M.A.R.T.-метрики накопителей (DaemonSet, k8s/hw-monitoring/).
+# Digest linux/amd64 сверен `crane digest --platform linux/amd64` 25.12.2026,
+# скопирован в приватный registry `crane copy --insecure`.
+prometheuscommunity/smartctl-exporter:v0.15.0@sha256:4b2b5c9912c95899ad4720b3ada368e7b0d46f4c2fd6dc7d174922c325ef9855
 docker.io/kiwigrid/k8s-sidecar:2.5.0@sha256:a6b3f707f883108376514489a94d6629109a327b2978e1d826cd104c4ca436df
 ghcr.io/jkroepke/kube-webhook-certgen:1.11.2@sha256:37829ee2ea964422ab07eaac6b33d81245918173e69f0db9396724f48895672d
 docker.io/grafana/loki:3.6.20@sha256:be040ec94865dabe4821ce1c0f109452bd4b5acb566ae376672696eb43caedb7

@@ -65,6 +65,7 @@ tempo 1.24.4).
 | TopoLVM | **17.4.0** | [`k8s/storage/topolvm/values.yaml`](../k8s/storage/topolvm/values.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/build.sh`](../images/cloud/build.sh) | [`topolvm/topolvm`](https://github.com/topolvm/topolvm/releases/tag/v0.43.0) |
 | metrics-server | **3.14.0** | [`k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | [`kubernetes-sigs/metrics-server`](https://github.com/kubernetes-sigs/metrics-server) |
 | kube-prometheus-stack (Grafana, Alertmanager, CRD, экспортёры; Prometheus отключён с 19.12.2026) | **96.8.1** | [`k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`prometheus-community/helm-charts`](https://github.com/prometheus-community/helm-charts) |
+| smartctl-exporter (S.M.A.R.T. накопителей, DaemonSet) | **v0.15.0** | [`k8s/hw-monitoring/smartctl-exporter.yaml`](../k8s/hw-monitoring/smartctl-exporter.yaml), [`images/common/images.list`](../images/common/images.list) | [`prometheus-community/smartctl_exporter`](https://github.com/prometheus-community/smartctl_exporter/releases/tag/v0.15.0) |
 | VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | **0.69.0** | [`k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`VictoriaMetrics/helm-charts`](https://github.com/VictoriaMetrics/helm-charts), [`operator`](https://github.com/VictoriaMetrics/operator/releases/tag/v0.76.0), [`VictoriaMetrics`](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0) |
 | Argo CD (GitOps-контур) | **10.20.12** | [`k8s/argocd/values.yaml`](../k8s/argocd/values.yaml), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_ARGOCD`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`argoproj/argo-helm`](https://github.com/argoproj/argo-helm); образ v3.6.7 — security-патч ([GHSA-32j2-vqvw-hj3m](https://github.com/advisories/GHSA-32j2-vqvw-hj3m), [GHSA-43vj-mr2c-f2gw](https://github.com/advisories/GHSA-43vj-mr2c-f2gw)); в индексе уже есть 10.20.13/10.20.14 с app v3.6.7 |
 | OpenTelemetry Operator (CRD/Collector) | **0.132.0** | [`k8s/monitoring/`](../k8s/monitoring/), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`open-telemetry/opentelemetry-helm-charts`](https://github.com/open-telemetry/opentelemetry-helm-charts) |
@@ -1887,6 +1888,46 @@ standalone Valkey cannot go between 0 replicas and some after creation») —
 реплика не потеряет «живой линк» к primary (в тесте — ~12 с, потому что под
 исчез сразу); `kill -STOP 1` внутри контейнера не имитирует потерю сервера
 (PID 1 в PID-namespace игнорирует `SIGSTOP`).
+
+### 2026-12-25 — Аппаратный мониторинг нод NUC8 (`monitor-nuc-hardware-metrics`)
+
+Пин новой фичи (таблица «Пины» выше) сверен 25.12.2026:
+
+- образ `prometheuscommunity/smartctl-exporter:v0.15.0`
+  (`sha256:4b2b5c9912c95899ad4720b3ada368e7b0d46f4c2fd6dc7d174922c325ef9855`
+  linux/amd64, `crane digest --platform linux/amd64` 25.12.2026); копия в
+  `192.168.88.210:5000/prometheuscommunity/smartctl-exporter:v0.15.0` через
+  `crane copy --insecure` (дайджест сохранён);
+- `prom/node-exporter v1.13.1-distroless` — уже в кластере (DaemonSet чарта
+  `kube-prometheus-stack` 96.8.1), изменений нет; temperatures CPU
+  (`node_hwmon_temp_celsius{chip="platform_coretemp_0"}`), термозоны
+  (`node_thermal_zone_temp{type="x86_pkg_temp"}`) и частоты
+  (`node_cpu_scaling_frequency_hertz`) он уже отдаёт.
+
+Применено и проверено на живом кластере 25.12.2026: DaemonSet
+`smartctl-exporter` ×3 (`nuc1`/`nuc2`/`nuc3`, по `1/1 Running`), Service +
+ServiceMonitor `smartctl-exporter` (метка `release=monitoring`, порт `9633`);
+`PrometheusRule` `hw-monitoring.rules` → `VMRule` `operational`, все 12 правил
+`health: ok`. Метки S.M.A.R.T. в VictoriaMetrics: `smartctl_device_temperature`
+(`sda` nuc1 52°C / nuc2 30°C, `nvme0` nuc3 30°C, `temperature_type="current"`),
+`smartctl_device_smart_status=1` (PASSED) на всех трёх дисках,
+`smartctl_device_available_spare=100` / `percentage_used=2` (nvme0),
+`up{job="smartctl-exporter"}=1` ×3.
+
+Ограничения, зафиксированные по ходу (см. `k8s/hw-monitoring/README.md`):
+- fan RPM на NUC8 отсутствует (`node_hwmon_fan1_rpm` = 0 серий — нет драйвера
+  вентилятора); правило `NucFanStopped` молчит, индикатор отказа охлаждения —
+  рост температуры CPU;
+- `smartctl-exporter` в образе задан `USER nobody`, а `/dev/sda` и `/dev/nvme0`
+  — `root:disk 660`: без `runAsUser: 0` в `securityContext` smartctl получает
+  `Permission denied` (исправлено в манифесте);
+- `nuc3` имеет taint `dedicated=blocked:NoSchedule` — для调度нения DaemonSet
+  добавлена толерация `operator: Exists` (как у `monitoring-prometheus-node-exporter`);
+- `smartctl_device_temperature` имеет label `temperature_type` (`current`,
+  `critical_limit_max`, `op_limit_max`) — в алертах фильтруется
+  `temperature_type="current"`; `smartctl_device_smart_status` =
+  `smart_status.passed` (1 = PASSED/OK, 0 = FAILED) — правило
+  `SmartStatusFailed` срабатывает на `== 0`.
 
 ## 5. Как проверить самому
 

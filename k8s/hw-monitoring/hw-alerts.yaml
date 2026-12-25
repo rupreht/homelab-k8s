@@ -1,0 +1,194 @@
+# Правила алертов по физическому здоровью нод NUC8 (openspec/changes/
+# monitor-nuc-hardware-metrics, design «Правила алертов»).
+#
+# Назначение: VMAlert `ruler` загружает PrometheusRule с меткой release=monitoring
+# (оператор VictoriaMetrics конвертирует его в VMRule) и доставляет алерты в
+# Alertmanager → Telegram (receiver `alerts`).
+#
+# Источники метрик (сверено с живым кластером 24.12.2026):
+#   * температуры CPU / термозоны — prometheus-node-exporter (DaemonSet):
+#       node_hwmon_temp_celsius{chip="platform_coretemp_0"}  — ядра CPU (temp1..temp5);
+#       node_thermal_zone_temp{type="x86_pkg_temp"}          — температура пакета CPU;
+#     у node-exporter НЕТ метки `node`, поэтому имя ноды подтягивается из
+#     node_uname_info (nodename) по instance (`* on(instance) group_left(nodename)`).
+#     ВНИМАНИЕ: thermal_zone отдаёт мусор (acpitz zone0 = -263.2, iwlwifi_1 =
+#     температура Wi-Fi) — в правилах берём только x86_pkg_temp.
+#   * S.M.A.R.T. накопителей — smartctl-exporter (DaemonSet,
+#     k8s/hw-monitoring/smartctl-exporter.yaml): smartctl_device_*; у них есть
+#     метка `device`, а `node` проставляется relabel-ом ServiceMonitor.
+#     smartctl_device_temperature имеет label `temperature_type` (current,
+#     critical_limit_max, op_limit_max) — в алертах берём только current.
+#     smartctl_device_smart_status = smart_status.passed (1 = PASSED/OK,
+#     0 = FAILED) — проверено на живых дисках (healthy SATA sda и NVMe nvme0
+#     дают 1); правило SmartStatusFailed срабатывает на == 0.
+#
+# ОГРАНИЧЕНИЯ железа (проверено на кластере):
+#   * fan RPM ОТСУТСТВУЕТ: node_hwmon_fan1_rpm = 0 серий (ядро NUC8 не отдаёт
+#     обороты вентилятора в /sys/class/hwmon/fan*_input — нет драйвера).
+#     Правило NucFanStopped оставлено, но на текущих нодах не сработает
+#     (сигнал не появляется); фактическое наличие проверяется на нодах.
+#   * iGPU (Iris Plus 655) отдельно не мониторится (нет стабильной метрики
+#     загрузки); тепловая нагрузка видна по coretemp/x86_pkg_temp.
+#
+# Пороги (согласованы с DoD NUC8, i5-8259U Tjmax ~100°C; NVMe/SATA
+# throttling ~70°C):
+#   CPU  > 90°C critical / > 80°C warning
+#   диск > 70°C critical / > 60°C warning
+#   S.M.A.R.T.: status==0 (FAILED), spare<10, used>90, media/uncorrectable errors>0
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/hw-monitoring/hw-alerts.yaml
+#
+# Проверка:
+#   kubectl -n monitoring get prometheusrule hw-monitoring.rules
+#   kubectl -n monitoring get vmrule hw-monitoring.rules
+#   kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080
+#   curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+#     select(.name | startswith("hw-")) | .rules[] | [.name,.health] | @tsv'
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hw-monitoring.rules
+  namespace: monitoring
+  labels:
+    release: monitoring
+    app.kubernetes.io/part-of: homelab
+spec:
+  groups:
+    # --- Температуры CPU (coretemp / x86_pkg_temp) --------------------------
+    - name: hw-cpu.rules
+      rules:
+        - alert: CpuTemperatureCritical
+          expr: (max by(instance) (node_hwmon_temp_celsius{job="node-exporter",chip="platform_coretemp_0"}) * on(instance) group_left(nodename) node_uname_info) > 90
+          for: 2m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "Критическая температура CPU на ноде {{ $labels.nodename }} (> 90°C)"
+            description: "Максимальная температура ядра CPU {{ $value }}°C дольше 2 минут."
+
+        - alert: CpuTemperatureWarning
+          expr: (max by(instance) (node_hwmon_temp_celsius{job="node-exporter",chip="platform_coretemp_0"}) * on(instance) group_left(nodename) node_uname_info) > 80
+          for: 5m
+          labels:
+            severity: warning
+            component: hardware
+          annotations:
+            summary: "Повышенная температура CPU на ноде {{ $labels.nodename }} (> 80°C)"
+            description: "Максимальная температура ядра CPU {{ $value }}°C дольше 5 минут."
+
+        - alert: CpuPkgTemperatureCritical
+          expr: (max by(instance) (node_thermal_zone_temp{job="node-exporter",type="x86_pkg_temp"}) * on(instance) group_left(nodename) node_uname_info) > 90
+          for: 2m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "Критическая температура пакета CPU на ноде {{ $labels.nodename }} (> 90°C)"
+            description: "Температура пакета CPU (x86_pkg_temp) {{ $value }}°C дольше 2 минут."
+
+    # --- Вентилятор ---------------------------------------------------------
+    # На NUC8i5BEK/i5BEH/i3CYS ядро Debian НЕ отдаёт RPM в
+    # /sys/class/hwmon/fan*_input (проверено: node_hwmon_fan1_rpm = 0 серий).
+    # Правило оставлено для случая, когда RPM-метрика появится (драйвер/BIOS);
+    # на текущих нодах оно молчит. Альтернативный индикатор отказа охлаждения —
+    # рост CpuTemperatureCritical/CpuPkgTemperatureCritical.
+    - name: hw-fan.rules
+      rules:
+        - alert: NucFanStopped
+          expr: (min by(instance) (node_hwmon_fan1_rpm{job="node-exporter"}) * on(instance) group_left(nodename) node_uname_info) == 0
+          for: 1m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "Вентилятор остановлен на ноде {{ $labels.nodename }} (RPM == 0)"
+            description: "Обороты вентилятора fan1 равны 0 дольше 1 минуты."
+
+    # --- S.M.A.R.T. накопителей (smartctl-exporter) -------------------------
+    - name: hw-smart.rules
+      rules:
+        - alert: DiskTemperatureCritical
+          expr: max by(node, device) (smartctl_device_temperature{temperature_type="current"}) > 70
+          for: 2m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "Критическая температура диска {{ $labels.device }} на ноде {{ $labels.node }} (> 70°C)"
+            description: "Температура накопителя {{ $value }}°C дольше 2 минут."
+
+        - alert: DiskTemperatureWarning
+          expr: max by(node, device) (smartctl_device_temperature{temperature_type="current"}) > 60
+          for: 5m
+          labels:
+            severity: warning
+            component: hardware
+          annotations:
+            summary: "Повышенная температура диска {{ $labels.device }} на ноде {{ $labels.node }} (> 60°C)"
+            description: "Температура накопителя {{ $value }}°C дольше 5 минут."
+
+        # smartctl_device_smart_status = smart_status.passed (1 = PASSED/OK,
+        # 0 = FAILED). Проверено на живых дисках: healthy SATA sda и NVMe nvme0
+        # дают 1. Правило срабатывает на 0 (деградация).
+        - alert: SmartStatusFailed
+          expr: smartctl_device_smart_status == 0
+          for: 1m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "SMART-статус FAILED на диске {{ $labels.device }} (нода {{ $labels.node }})"
+            description: "smartctl_device_smart_status = {{ $value }} (0 = FAILED, 1 = PASSED)."
+
+        - alert: SmartAvailableSpareLow
+          expr: smartctl_device_available_spare < 10
+          for: 2m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "Резерв NVMe исчерпан на диске {{ $labels.device }} (нода {{ $labels.node }}) (< 10%)"
+            description: "Available Spare = {{ $value }}%."
+
+        - alert: SmartPercentageUsedHigh
+          expr: smartctl_device_percentage_used > 90
+          for: 5m
+          labels:
+            severity: warning
+            component: hardware
+          annotations:
+            summary: "Высокий износ NVMe на диске {{ $labels.device }} (нода {{ $labels.node }}) (> 90%)"
+            description: "Percentage Used = {{ $value }}%."
+
+        - alert: SmartMediaErrors
+          expr: increase(smartctl_device_media_errors[1h]) > 0
+          for: 1m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "Новые media errors на диске {{ $labels.device }} (нода {{ $labels.node }})"
+            description: "Прирост smartctl_device_media_errors за час > 0 ({{ $value }})."
+
+        - alert: SmartUncorrectableErrors
+          expr: increase(smartctl_read_total_uncorrected_errors[1h]) > 0
+          for: 1m
+          labels:
+            severity: critical
+            component: hardware
+          annotations:
+            summary: "Новые uncorrected read errors на диске {{ $labels.device }} (нода {{ $labels.node }})"
+            description: "Прирост smartctl_read_total_uncorrected_errors за час > 0 ({{ $value }})."
+
+        # --- Доступность самого экспортера ----------------------------------
+        - alert: SmartctlExporterDown
+          expr: up{job="smartctl-exporter"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            component: hardware
+          annotations:
+            summary: "smartctl-exporter недоступен на ноде {{ $labels.node }}"
+            description: "Цель job=smartctl-exporter не отвечает 5 минут."
