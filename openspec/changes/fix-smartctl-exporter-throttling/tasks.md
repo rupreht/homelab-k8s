@@ -57,6 +57,9 @@
   повторный apply не меняет `metadata.generation` DaemonSet (остаётся `4`) и
   не перезапускает поды, `kubectl diff -f ...` пуст; откат описан в
   `design.md` (`git revert` + apply → `limits.cpu: 200m`).
-- [ ] 3.4 Закоммитить изменения в ветке `fix/smartctl-exporter-throttling`
+- [x] 3.4 Закоммитить изменения в ветке `fix/smartctl-exporter-throttling`
   (сообщение: что и зачем), запушить и открыть PR в `main`; проверка:
   `git log --oneline -1` и `gh pr view --json number,title,url`.
+  **Выполнено**: коммит `89df426` «fix(hw-monitoring): снять CPU-throttling
+  smartctl-exporter на всех нодах», ветка запушена, PR
+  [#58](https://github.com/rupreht/homelab-k8s/pull/58).
