@@ -50,7 +50,7 @@
   временный админ `master` штатной процедурой Keycloak 26
   (`kc.sh bootstrap-admin user` в поде с `KC_HEALTH_ENABLED=false
   KC_METRICS_ENABLED=false KC_HTTP_ENABLED=false`, иначе конфликт порта 9000) —
-  после работ удалён; `thefish`/`rupreht` не менялись. Группа `grafana-users`
+  после работ удалён. Группа `grafana-users`
   создана (HTTP 201), клиент `grafana` создан (HTTP 201), client secret
   выпущен и записан в Secret `monitoring/grafana-oauth` (в git не попал).
   Повторные curl-проверки — как в задаче (совпадают).
@@ -177,8 +177,7 @@
   `gn-test`) и их записи Grafana (Admin API
   `DELETE /api/admin/users/:id`, где применимо); проверка:
   `curl … /admin/realms/homelab/users?username=gv-test` → `[]`.
-  **Выполнено**: пользователи Keycloak удалены (в БД realm остался только
-  `thefish`), записи Grafana удалены через `DELETE /api/admin/users/<userId>`
+  **Выполнено**: пользователи Keycloak удалены, записи Grafana удалены через `DELETE /api/admin/users/<userId>`
   (userId 3 и 4; в Grafana 13 список `GET /api/admin/users` отдаёт `404`, id
   берётся из `/api/org/users`; после удаления `/api/admin/stats` →
   `users: 1`); временный админ `grafana-sso-temp` в `master` удалён (в БД

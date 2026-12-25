@@ -83,8 +83,7 @@
   факт зафиксировать в задаче/README. **Выполнено** (24.12.2026, 16:24 UTC):
   throttling `vmstorage-metrics-0` = 0, `vmstorage-metrics-1` = 0 (было 3.3%
   и 23.5–27.2%), `ALERTS` пуст; в Alertmanager остались только `Watchdog` и
-  подавленный `InfoInhibitor` (`KubeCPUQuotaOvercommit` ушёл после удаления
-  старого NS `dev-thefish` — осталась одна квота 16/17.75 = 0.90 < 1.5);
+  подавленный `InfoInhibitor` (осталась одна квота 16/17.75 = 0.90 < 1.5);
   README `k8s/monitoring/README.md` дополнен.
 
 ## 4. Документация и доводка

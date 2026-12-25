@@ -67,7 +67,7 @@
   Проверка: `curl -s https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration | jq -r .issuer`
   → `https://sso.homelab.lan/realms/homelab`; в админке Keycloak в realm
   `homelab` клиент `argocd` присутствует.
-  **Выполнено**: клиент создан в живом realm `homelab` через Admin REST (временный админ в realm `master` создан и удалён; `thefish`/`rupreht` не менялись), client secret выпущен и записан в `argocd-secret`; discovery issuer `https://sso.homelab.lan/realms/homelab`.
+  **Выполнено**: клиент создан в живом realm `homelab` через Admin REST (временный админ в realm `master` создан и удалён), client secret выпущен и записан в `argocd-secret`; discovery issuer `https://sso.homelab.lan/realms/homelab`.
 - [x] 2.3 Создать `mikrotik/dns-static-argocd.rsc` по шаблону
   `mikrotik/dns-static-*.rsc` (`argocd.homelab.lan → 192.168.88.213`, TTL `1d`,
   sanity-проверка LAN-префикса) и импортировать на MikroTik (трассировка: D4,
