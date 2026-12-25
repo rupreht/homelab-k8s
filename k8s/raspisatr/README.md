@@ -1,6 +1,6 @@
-# raspisatr в кластере — dev-стенд (namespace `dev-raspisatr`)
+# TopTimer в кластере — dev-стенд (namespace `dev-raspisatr`)
 
-Манифесты Stage 1 продукта raspisatr в homelab-кластере (`thefish`):
+Манифесты Stage 1 продукта TopTimer в homelab-кластере:
 панельная часть сценария (владелец, локации, расписание, брони) без
 мессенджеров (мессенджеры отложены до Stage 2 — см.
 `raspisatr/openspec/changes/k8s-deploy/design.md`, D-5/Q4).

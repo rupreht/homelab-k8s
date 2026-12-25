@@ -68,6 +68,18 @@ homelab/
 │   ├── keycloak/            # IdP Keycloak: values, realm, db-cluster, TLS
 │   ├── databases/           # оператор БД CloudNativePG
 │   ├── access/              # OIDC-аутентификация, аудит, RBAC/тенанты, kubeconfig
+│   ├── argocd/              # GitOps-контур Argo CD (app-of-apps)
+│   ├── monitoring/          # мониторинг (VictoriaMetrics/Grafana/Alertmanager)
+│   ├── hw-monitoring/       # мониторинг железа нод
+│   ├── private-network/     # приватная сеть
+│   ├── raspisatr/           # приложение TopTimer
+│   ├── valkey/              # Valkey
+│   ├── kubelet-resources/   # настройки ресурсов kubelet
 │   └── storage/topolvm/
-└── apps/         # тестовое приложение для приёмки
+├── apps/         # GitOps-приложения (app-of-apps): root, registry,
+│   │             #   keycloak, gateway-api, monitoring-gateway,
+│   │             #   raspisatr, victoriametrics
+├── scripts/      # вспомогательные скрипты (decide.py)
+├── static/       # статика (uploads)
+└── assets/       # статические ресурсы (media)
 ```

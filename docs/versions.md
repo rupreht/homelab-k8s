@@ -1120,8 +1120,7 @@ Argo CD расхождением не считает (predicted-live) — не �
 восстанавливается sync'ом. Лишние поля после проверки убраны вручную.
 
 Клиент `argocd` в живом realm `homelab` добавлен через Admin REST (временный
-администратор в realm `master` создан/удалён, учётные записи `thefish`/`rupreht`
-не менялись); секрет клиента записан в `argocd-secret`
+администратор в realm `master` создан/удалён); секрет клиента записан в `argocd-secret`
 (`oidc.keycloak.clientSecret`) и в git не попал. `argocd-secret` переживает
 `helm upgrade` (шаблон чарта без `data`-секции). OIDC-редирект проверен
 (`/auth/login` → 303 на Keycloak с `client_id=argocd`).

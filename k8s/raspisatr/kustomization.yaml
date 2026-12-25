@@ -1,4 +1,4 @@
-# Kustomize-набор raspisatr для dev-стенда в кластере thefish
+# Kustomize-набор raspisatr для dev-стенда в кластере
 # (design k8s-deploy, решение 23.12.2026: манифесты в homelab-k8s под ArgoCD).
 #
 # Применяется ArgoCD-приложением raspisatr (apps/raspisatr/application.yaml,
