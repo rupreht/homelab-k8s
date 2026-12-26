@@ -9,7 +9,12 @@
 #   * БД у юнита нет (DatabaseOptional) — DSN ему не нужен; сессии — в
 #     Valkey (D-1), поэтому 2 реплики безопасны;
 #   * CA/zoneinfo/секретов юниту не нужно, кроме сервисного токена пары
-#     api↔dialog (DIALOG_ENGINE_TOKEN из raspisatr-secrets).
+#     api↔dialog (DIALOG_ENGINE_TOKEN из raspisatr-secrets);
+#   * 2 реплики: hard anti-affinity по hostname не даёт репликам сесть на одну
+#     ноду (при выводе nuc1/nuc2 вторая реплика остаётся Pending), nodeAffinity
+#     фиксирует nuc1/nuc2 (nuc3 отгорожена taint dedicated=blocked);
+#     maxUnavailable: 1 — иначе RollingUpdate при maxUnavailable=0/maxSurge=1
+#     с hard anti-affinity на двух нодах залипает в Pending, как у vminsert.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,6 +26,9 @@ metadata:
     app.kubernetes.io/part-of: homelab
 spec:
   replicas: 2
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: raspisatr-dialog-service
@@ -38,13 +46,20 @@ spec:
           type: RuntimeDefault
       affinity:
         podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchLabels:
-                    app.kubernetes.io/name: raspisatr-dialog-service
-                topologyKey: kubernetes.io/hostname
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: raspisatr-dialog-service
+              topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - nuc1
+                      - nuc2
       containers:
         - name: dialog-service
           image: 192.168.88.210:5000/raspisatr/dialog-service:dev

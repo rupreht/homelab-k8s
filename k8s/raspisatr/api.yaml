@@ -16,8 +16,13 @@
 #     (CREDENTIALS_DIRECTORY, ADR-0018, D-7), не в env;
 #   * CA CNPG — секрет raspisatr-db-ca в /etc/ssl/postgres (sslmode=verify-full
 #     в DSN);
-#   * 2 реплики: лимит входа и сессии в общем Valkey (D-1), anti-affinity
-#     разводит по nuc1/nuc2; nuc3 отгорожена taint.
+#   * 2 реплики: лимит входа и сессии в общем Valkey (D-1); hard
+#     anti-affinity по hostname не даёт репликам сесть на одну ноду (при
+#     выводе nuc1/nuc2 вторая реплика остаётся Pending), nodeAffinity
+#     фиксирует nuc1/nuc2 (nuc3 отгорожена taint dedicated=blocked);
+#     maxUnavailable: 1 — иначе RollingUpdate при maxUnavailable=0/maxSurge=1
+#     с hard anti-affinity на двух нодах залипает в Pending (surge-под некуда
+#     поставить), как у vminsert.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,6 +34,9 @@ metadata:
     app.kubernetes.io/part-of: homelab
 spec:
   replicas: 2
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: raspisatr-api
@@ -47,13 +55,20 @@ spec:
           type: RuntimeDefault
       affinity:
         podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchLabels:
-                    app.kubernetes.io/name: raspisatr-api
-                topologyKey: kubernetes.io/hostname
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: raspisatr-api
+              topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - nuc1
+                      - nuc2
       containers:
         - name: api
           image: 192.168.88.210:5000/raspisatr/api:dev
