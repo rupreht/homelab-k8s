@@ -91,7 +91,12 @@
   `docs/versions.md` (образы/версии не меняются); зафиксировать факты
   проверок в задачах. **Выполнено**: топология, адреса и пины не менялись;
   факты — в 2.4, 3.1–3.3.
-- [ ] 4.3 `openspec validate --all --strict` чистый; коммит в ветке
-  `fix/raspisatr-replica-anti-affinity`.
-- [ ] 4.4 Архивировать change (`openspec archive
+- [x] 4.3 `openspec validate --all --strict` чистый; коммит в ветке
+  `fix/raspisatr-replica-anti-affinity`. **Выполнено**: 21/21 passed, PR
+  #59 смержен в `main` (`00cdbcc`, 26.12.2026).
+- [x] 4.4 Архивировать change (`openspec archive
   fix-raspisatr-replica-anti-affinity`) после подтверждения оператора/мержа PR.
+  **Выполнено** (27.12.2026): change в
+  `openspec/changes/archive/2026-12-27-fix-raspisatr-replica-anti-affinity`,
+  канон `openspec/specs/cluster/node-memory-resilience/spec.md` дополнен
+  4 требованиями.
