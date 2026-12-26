@@ -84,9 +84,10 @@ spec:
   Альтернатива `maxSurge: 0` тоже работает, но `maxUnavailable: 1` — уже
   принятый в репозитории паттерн (`vminsert`).
 
-### 2. `valkey`: required anti-affinity в `spec.affinity`
+### 2. `valkey`: required anti-affinity + `topologySpreadConstraints`
 
-`k8s/raspisatr/valkey.yaml`, в существующий `spec.affinity` добавляется:
+`k8s/raspisatr/valkey.yaml` и `k8s/valkey/examples/valkey-ha.yaml`, в
+существующий `spec.affinity` добавляется:
 
 ```yaml
   affinity:
@@ -97,14 +98,27 @@ spec:
               app.kubernetes.io/name: valkey
           topologyKey: kubernetes.io/hostname
     nodeAffinity: ...   # nuc1/nuc2 — без изменений
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
 ```
 
 - CRD оператора: `affinity` заменяет его дефолтный preferred anti-affinity;
   добавление required-терма в тот же `spec.affinity` сохраняет `nodeAffinity`
   и делает разведение primary/реплики обязательным;
-- `topologySpreadConstraints` CRD не используем: required anti-affinity уже
-  даёт нужный инвариант, а спред-констрейнт с `maxSkew: 1` и
-  `whenUnsatisfiable: DoNotSchedule` ведёт себя так же, но менее явно.
+- `topologySpreadConstraints` — явное правило распределения **на первый
+  старт** (и при пересоздании пода): CRD оператора документирует, что
+  констрейнт без `labelSelector` селектит поды этого кластера (оператор сам
+  подставляет селектор), поэтому правило не зависит от точного набора меток
+  подов; `maxSkew: 1` + `DoNotSchedule` не даёт второму поду встать на ноду,
+  где уже есть первый (при выводе ноды — `Pending`, а не co-location);
+  применяется поверх `affinity` (не конфликтует с required anti-affinity);
+- тот же дефект был в HA-примере для команд
+  `k8s/valkey/examples/valkey-ha.yaml`: `spec.affinity` с одним `nodeAffinity`
+  заменял дефолтный preferred anti-affinity оператора — при копировании
+  примера поды могли сесть на одну ноду; правило добавлено и туда, и в
+  `k8s/valkey/README.md`.
 
 ### 3. Живое применение и перенос PVC реплики Valkey
 

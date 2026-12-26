@@ -9,31 +9,16 @@ Deployment'ы `api`, `dialog-service` и Valkey CR `valkey` в namespace
 `app.kubernetes.io/name` своего юнита), чтобы две реплики одного юнита не
 могли быть на одной ноде.
 
-#### Scenario: Манифесты содержат hard anti-affinity и nodeAffinity
+#### Scenario: Манифесты содержат hard anti-affinity
 
 - **WHEN** выполняют
   `kubectl kustomize k8s/raspisatr | rg -A6 'podAntiAffinity'`
-- **THEN** для `api` и `dialog-service` в выводе есть
+- **THEN** для `api`, `dialog-service` и `valkey` в выводе есть
   `requiredDuringSchedulingIgnoredDuringExecution` с `topologyKey:
   kubernetes.io/hostname` и меткой `app.kubernetes.io/name`
-  (`raspisatr-api`/`raspisatr-dialog-service`), а
+  (`raspisatr-api`/`raspisatr-dialog-service`/`valkey`), а
   `preferredDuringSchedulingIgnoredDuringExecution` в `k8s/raspisatr/api.yaml`
   и `k8s/raspisatr/dialog-service.yaml` отсутствует
-
-### Requirement: Прикладные поды dev-raspisatr не размещаются на nuc3
-
-Deployment'ы `api`, `dialog-service` и Valkey CR `valkey` в namespace
-`dev-raspisatr` SHALL иметь `nodeAffinity` с
-`requiredDuringSchedulingIgnoredDuringExecution` по `kubernetes.io/hostname`
-со значениями `nuc1`, `nuc2` (как у `raspisatr-db` и `vminsert`/`vmselect`).
-
-#### Scenario: Манифесты содержат nodeAffinity nuc1 и nuc2
-
-- **WHEN** выполняют
-  `kubectl kustomize k8s/raspisatr | rg -A8 'nodeAffinity'`
-- **THEN** в выводе у `api`, `dialog-service` и `valkey` есть
-  `requiredDuringSchedulingIgnoredDuringExecution` с `key: kubernetes.io/hostname`,
-  `operator: In`, `values: [nuc1, nuc2]`
 
 #### Scenario: Под api и dialog-service не садятся на одну ноду
 
@@ -62,6 +47,36 @@ Deployment'ы `api`, `dialog-service` и Valkey CR `valkey` в namespace
   одного пода каждого юнита, а вторая реплика (при наличии PVC на выведенной
   ноде — `valkey`) находится в статусе `Pending` и не размещается на `nuc2`
   вместе с первой
+
+### Requirement: Valkey задаёт правило распределения на первый старт
+
+Valkey CR `valkey` в namespace `dev-raspisatr` SHALL задавать
+`topologySpreadConstraints` с `maxSkew: 1`, `topologyKey:
+kubernetes.io/hostname` и `whenUnsatisfiable: DoNotSchedule`, чтобы на первом
+старте primary и реплика не могли случайно сесть на одну ноду.
+
+#### Scenario: Valkey не селятся на одну ноду с первого старта
+
+- **WHEN** выполняют
+  `kubectl -n dev-raspisatr get valkey valkey -o jsonpath='{.spec.topologySpreadConstraints[0].maxSkew}{" "}{.spec.topologySpreadConstraints[0].topologyKey}{" "}{.spec.topologySpreadConstraints[0].whenUnsatisfiable}{"\n"}'`
+  и `kubectl -n dev-raspisatr get pod valkey-0 valkey-1 -o custom-columns=N:.metadata.name,NODE:.spec.nodeName`
+- **THEN** вывод — `1 kubernetes.io/hostname DoNotSchedule`, а поды
+  `valkey-0`/`valkey-1` — на разных нодах (`nuc1`/`nuc2`)
+
+### Requirement: Прикладные поды dev-raspisatr не размещаются на nuc3
+
+Deployment'ы `api`, `dialog-service` и Valkey CR `valkey` в namespace
+`dev-raspisatr` SHALL иметь `nodeAffinity` с
+`requiredDuringSchedulingIgnoredDuringExecution` по `kubernetes.io/hostname`
+со значениями `nuc1`, `nuc2` (как у `raspisatr-db` и `vminsert`/`vmselect`).
+
+#### Scenario: Манифесты содержат nodeAffinity nuc1 и nuc2
+
+- **WHEN** выполняют
+  `kubectl kustomize k8s/raspisatr | rg -A8 'nodeAffinity'`
+- **THEN** в выводе у `api`, `dialog-service` и `valkey` есть
+  `requiredDuringSchedulingIgnoredDuringExecution` с `key: kubernetes.io/hostname`,
+  `operator: In`, `values: [nuc1, nuc2]`
 
 ### Requirement: RollingUpdate dev-raspisatr не залипает при hard anti-affinity
 

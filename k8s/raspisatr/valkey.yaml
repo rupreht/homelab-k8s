@@ -21,10 +21,12 @@
 #     без репликации); при аварийном failover теряются записи, не доехавшие
 #     до реплики (асинхронная репликация), — сессии/счётчики восстанавливаются;
 #   * affinity: nodeAffinity только nuc1/nuc2 (nuc3 отгорожена taint) +
-#     hard podAntiAffinity по hostname — primary и реплика не могут сесть на
-#     одну ноду (spec.affinity заменяет дефолтный preferred anti-affinity
-#     оператора; при выводе ноды под с локальным PVC остаётся Pending, а не
-#     делит ноду с напарником);
+#     hard podAntiAffinity по hostname; topologySpreadConstraints (maxSkew 1,
+#     DoNotSchedule, без labelSelector — оператор сам селектит поды этого
+#     кластера) — правило на первый старт: primary и реплика не могут
+#     случайно сесть на одну ноду (spec.affinity заменяет дефолтный
+#     preferred anti-affinity оператора; при выводе ноды под с локальным PVC
+#     остаётся Pending, а не делит ноду с напарником);
 #   * prometheus/serviceMonitor + метка release: monitoring — метрики обоих
 #     серверов собирает VMAgent `scraper`, алерты оператора работают.
 #
@@ -59,6 +61,14 @@ spec:
                 values:
                   - nuc1
                   - nuc2
+  # Явное правило распределения на первый старт (и при пересоздании пода):
+  # без labelSelector оператор сам селектит поды этого кластера; maxSkew 1
+  # и DoNotSchedule не дают второму поду встать на ноду, где уже есть первый
+  # (при выводе ноды — Pending, а не co-location).
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
   resources:
     requests:
       cpu: 100m

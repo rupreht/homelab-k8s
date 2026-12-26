@@ -30,12 +30,18 @@ primary, и реплику (у `valkey` — вместе с HA-контуром)
   иначе RollingUpdate при `maxUnavailable=0`/`maxSurge=1` с hard
   anti-affinity на двух нодах залипает в `Pending` (как у `vminsert`,
   `k8s/monitoring/victoriametrics.yaml`).
-- `k8s/raspisatr/valkey.yaml`: в `spec.affinity` добавлен
+- `k8s/raspisatr/valkey.yaml` и `k8s/valkey/examples/valkey-ha.yaml`: в `spec.affinity` добавлен
   `podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution` по
-  `app.kubernetes.io/name=valkey` и `kubernetes.io/hostname` — primary и
-  реплика не могут сесть на одну ноду.
-- Документация: `k8s/raspisatr/README.md` — описание hard anti-affinity,
-  поведения при выводе ноды (вторая реплика `Pending` до возврата ноды) и
+  `app.kubernetes.io/name=valkey` и `kubernetes.io/hostname`, а также
+  `topologySpreadConstraints` (`maxSkew: 1`, `topologyKey:
+  kubernetes.io/hostname`, `whenUnsatisfiable: DoNotSchedule`, без
+  `labelSelector` — оператор сам селектит поды кластера): явное правило на
+  первый старт, primary и реплика не могут случайно сесть на одну ноду.
+  Пример для команд (`k8s/valkey/examples/valkey-ha.yaml`) страдал той же
+  проблемой: `affinity` с одним `nodeAffinity` заменял дефолтный preferred
+  anti-affinity оператора.
+- Документация: `k8s/raspisatr/README.md`, `k8s/valkey/README.md` — описание hard anti-affinity и
+  `topologySpreadConstraints`, поведения при выводе ноды (вторая реплика `Pending` до возврата ноды) и
   проверок.
 - Применение на живом кластере: `api`/`dialog-service` — `kubectl apply`
   (RollingUpdate пересоздаёт поды, по одному на ноду); для `valkey` — сначала
@@ -59,6 +65,7 @@ primary, и реплику (у `valkey` — вместе с HA-контуром)
 
 - затрагиваемые пути репозитория: `k8s/raspisatr/api.yaml`,
   `k8s/raspisatr/dialog-service.yaml`, `k8s/raspisatr/valkey.yaml`,
+  `k8s/valkey/examples/valkey-ha.yaml`, `k8s/valkey/README.md`,
   `k8s/raspisatr/README.md`.
 - внешние эффекты: применение обновляет Deployment'ы `api` и
   `dialog-service` в `dev-raspisatr` (кратковременный перезапуск подов,

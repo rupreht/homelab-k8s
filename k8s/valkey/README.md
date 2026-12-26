@@ -24,7 +24,7 @@ Failover Valkey не зависит от одного пода оператор�
 | `rbac.yaml` | Aggregated `ClusterRole valkey-editor` (`aggregate-to-edit: "true"`, `hyperspike.io`: `valkeys`, `valkeyusers`) — `edit` в namespace даёт право заказать Valkey |
 | `metrics-rbac.yaml` | `ClusterRoleBinding valkey-operator-metrics-reader` → ServiceAccount `monitoring/vmagent-scraper` (VMAgent читает метрики оператора) |
 | `examples/valkey.yaml` | Пример `Valkey` для namespace команды (одиночный сервер): `standalone`, PVC 1Gi `topolvm-thin-retain`, `rdb+aof`, `nodeAffinity` `nuc1`/`nuc2`, ресурсы + `exporterResources`, Cilium-политика, метрики `release=monitoring` |
-| `examples/valkey-ha.yaml` | HA-пример без шардирования и без прокси: `standalone: true` + `replicas: 1` (1 primary + 1 реплика, operator-driven failover: метки `hyperspike.io/role=primary|replica`, `Service valkey:6379` → primary, `valkey-replicas:6379` → реплики; Sentinel/HAProxy не запускаются), PVC 1Gi на под (`valkey-data-valkey-0/-1`), Cilium-политика, метрики `release=monitoring` |
+| `examples/valkey-ha.yaml` | HA-пример без шардирования и без прокси: `standalone: true` + `replicas: 1` (1 primary + 1 реплика, operator-driven failover: метки `hyperspike.io/role=primary|replica`, `Service valkey:6379` → primary, `valkey-replicas:6379` → реплики; Sentinel/HAProxy не запускаются), hard `podAntiAffinity` + `topologySpreadConstraints` (реплики не на одной ноде с первого старта), PVC 1Gi на под (`valkey-data-valkey-0/-1`), Cilium-политика, метрики `release=monitoring` |
 | `examples/valkeyuser.yaml` | Пример `ValkeyUser` `app-user`: ACL-пользователь на приложение (`keys: app:*`, `+@read +@write -@dangerous`) |
 | `README.md` | этот документ |
 
@@ -204,7 +204,10 @@ kubectl -n dev-<логин> exec valkey-0 -c valkey -- \
 у каждого контейнера; лимит CPU экспортёра 1000m — чтобы скрейп-всплеск не
 троттлился), без `volumePermissions` (root-init нарушает `restricted`),
 `maxmemory 384mb` + `noeviction`, `rdb+aof`, PVC 1Gi, `nodeAffinity`
-`nuc1`/`nuc2`, Cilium-политика (6379 — только свой namespace и оператор, 9121 —
+`nuc1`/`nuc2`, hard `podAntiAffinity` + `topologySpreadConstraints`
+(`maxSkew: 1`, `whenUnsatisfiable: DoNotSchedule` по `kubernetes.io/hostname`)
+— `spec.affinity` заменяет дефолтный preferred anti-affinity оператора, без
+явного правила на первом старте оба пода могут сесть на одну ноду; Cilium-политика (6379 — только свой namespace и оператор, 9121 —
 `monitoring`), метрики `release=monitoring`. Доступ из **другого** namespace
 открывается добавлением в `spec.networkPolicy.clients` (например
 `namespaceSelector.matchLabels.kubernetes.io/metadata.name: <ns>`) — по умолчанию

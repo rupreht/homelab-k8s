@@ -33,9 +33,12 @@
 #     аварийном failover теряются записи, не доехавшие до реплики
 #     (асинхронная репликация); AOF включён — упавший primary поднимается
 #     сразу со своими записями и становится репликой нового primary;
-#   * affinity только nuc1/nuc2: nuc3 отгорожена taint
-#     dedicated=blocked:NoSchedule и мала (~3.1GiB); оператор разводит primary
-#     и реплику по разным нодам;
+#   * affinity: nodeAffinity только nuc1/nuc2 + hard podAntiAffinity по
+#     hostname; topologySpreadConstraints (maxSkew 1, DoNotSchedule) —
+#     правило на первый старт, чтобы primary и реплика не сели случайно на
+#     одну ноду (spec.affinity заменяет дефолтный preferred anti-affinity
+#     оператора; nuc3 отгорожена taint dedicated=blocked:NoSchedule и мала
+#     ~3.1GiB);
 #   * networkPolicy Cilium: clients не задаём — по умолчанию 6379 доступен
 #     только подам этого namespace (клиенты и репликация); открыть доступ из
 #     другого namespace — добавить networkPolicy.clients; metrics 9121 — только
@@ -58,6 +61,12 @@ spec:
   image: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
   exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
   affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: valkey
+          topologyKey: kubernetes.io/hostname
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
@@ -67,6 +76,10 @@ spec:
                 values:
                   - nuc1
                   - nuc2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
   resources:
     requests:
       cpu: 100m

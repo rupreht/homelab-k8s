@@ -38,9 +38,24 @@
 - [x] 3.1 В `k8s/raspisatr/valkey.yaml` в `spec.affinity` добавить
   `podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution`
   (`app.kubernetes.io/name=valkey`, `topologyKey: kubernetes.io/hostname`),
-  `nodeAffinity` `nuc1`/`nuc2` сохранить; обновить комментарий. Проверка:
-  `rg -n -A8 'podAntiAffinity' k8s/raspisatr/valkey.yaml` → required-терм по
-  hostname.
+  `nodeAffinity` `nuc1`/`nuc2` сохранить, добавить
+  `topologySpreadConstraints` (`maxSkew: 1`, `topologyKey:
+  kubernetes.io/hostname`, `whenUnsatisfiable: DoNotSchedule`, без
+  `labelSelector` — оператор сам селектит поды кластера); обновить
+  комментарий. Проверка: `rg -n -A8 'podAntiAffinity' k8s/raspisatr/valkey.yaml`
+  → required-терм по hostname; `rg -n -A4 'topologySpreadConstraints'
+  k8s/raspisatr/valkey.yaml` → `maxSkew: 1`, `DoNotSchedule`.
+  **Выполнено**: оба правила в CR; `kubectl apply --dry-run=server -f
+  k8s/raspisatr/valkey.yaml` → `valkey.hyperspike.io/valkey configured`.
+- [x] 3.1a То же правило в HA-примере для команд
+  `k8s/valkey/examples/valkey-ha.yaml` (тот же дефект: `affinity` с одним
+  `nodeAffinity` заменял preferred anti-affinity оператора) и в
+  `k8s/valkey/README.md`. Проверка: `rg -n -A4 'topologySpreadConstraints'
+  k8s/valkey/examples/valkey-ha.yaml` → `maxSkew: 1`, `DoNotSchedule`;
+  `kubectl -n dev-<логин> apply --dry-run=server -f
+  k8s/valkey/examples/valkey-ha.yaml` → `configured (server dry run)`.
+  **Выполнено**: пример и README обновлены, server dry-run — `configured
+  (server dry run)`.
 - [ ] 3.2 Согласовать с оператором и перенести PVC реплики на `nuc1` (оба PVC
   сейчас на `nuc2`): `kubectl -n dev-raspisatr delete pod valkey-1` →
   `kubectl -n dev-raspisatr delete pvc valkey-data-valkey-1` → `kubectl apply
@@ -56,9 +71,12 @@
 ## 4. Документация и доводка
 
 - [x] 4.1 Обновить `k8s/raspisatr/README.md`: таблица файлов (hard
-  anti-affinity у `api`/`dialog-service`/`valkey`, `maxUnavailable: 1`),
-  раздел «Проверка» (команды проверки распределения подов и поведения при
-  выводе ноды — вторая реплика `Pending`, а не на одной ноде).
+  anti-affinity у `api`/`dialog-service`/`valkey`, `topologySpreadConstraints`
+  у `valkey`, `maxUnavailable: 1`), раздел «Проверка» (команды проверки
+  распределения подов и поведения при выводе ноды — вторая реплика
+  `Pending`, а не на одной ноде), и `k8s/valkey/README.md` (hard anti-affinity +
+  `topologySpreadConstraints` в HA-примере). **Выполнено**: README обоих
+  компонентов обновлены.
 - [x] 4.2 Проверить `docs/plan.md` (топология/адреса не меняются) и
   `docs/versions.md` (образы/версии не меняются); зафиксировать факты
   проверок в задачах.
