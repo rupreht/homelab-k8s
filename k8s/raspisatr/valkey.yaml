@@ -30,7 +30,7 @@
 #   * prometheus/serviceMonitor + метка release: monitoring — метрики обоих
 #     серверов собирает VMAgent `scraper`, алерты оператора работают.
 #
-# Адрес для сервисов: valkey.dev-raspisatr.svc.cluster.local:6379
+# Адрес для сервисов: valkey:6379
 apiVersion: hyperspike.io/v1
 kind: Valkey
 metadata:

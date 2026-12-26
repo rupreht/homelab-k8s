@@ -1,11 +1,11 @@
-# Юнит dialog-service (Stage 1): FSM диалога клиента, POST /input на петле
-# 127.0.0.1:8086 за onlyLoopback + сервисный bearer (ADR-0023); снаружи —
-# sidecar-прокси nginx-unprivileged (pod-IP:18086 → 127.0.0.1:8086, D-6).
+# Юнит dialog-service (Stage 1): FSM диалога клиента, POST /input на
+# pod-IP:8086 (change remove-raspisatr-sidecar-proxy; с change 86 в raspisatr
+# проверка «только с петли» снята); периметр — CiliumNetworkPolicy
+# raspisatr-dialog (только поды api) + сервисный bearer (ADR-0023).
 #
 # Почему так:
-#   * своего /healthz у юнита нет (единственный маршрут — POST /input),
-#     поэтому проба — tcpSocket на прокси-порт 18086: проверяет, что связка
-#     живёт (shell/exec-проб в scratch нет);
+#   * пробы — httpGet /healthz (readiness) и /livez (liveness) на порту
+#     юнита (юнит получил их в change 86-cluster-runtime);
 #   * БД у юнита нет (DatabaseOptional) — DSN ему не нужен; сессии — в
 #     Valkey (D-1), поэтому 2 реплики безопасны;
 #   * CA/zoneinfo/секретов юниту не нужно, кроме сервисного токена пары
@@ -70,8 +70,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          # Порт информационный: юнит слушает 127.0.0.1:8086, наружу — через
-          # sidecar-прокси на 18086 (объявлен в контейнере proxy ниже).
+          # Слушатель юнита на pod-IP:8086 (POST /input, /healthz, /livez).
           ports:
             - name: http-internal
               containerPort: 8086
@@ -86,15 +85,19 @@ spec:
             - secretRef:
                 name: raspisatr-dsn
           readinessProbe:
-            tcpSocket:
-              port: 18086
-            initialDelaySeconds: 2
+            httpGet:
+              path: /healthz
+              port: 8086
+            initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 12
           livenessProbe:
-            tcpSocket:
-              port: 18086
+            httpGet:
+              path: /livez
+              port: 8086
             initialDelaySeconds: 10
             periodSeconds: 20
+            timeoutSeconds: 12
           resources:
             requests:
               cpu: 50m
@@ -102,44 +105,9 @@ spec:
             limits:
               cpu: 300m
               memory: 256Mi
-        - name: proxy
-          image: 192.168.88.210:5000/library/nginx-unprivileged:1.29-alpine
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            runAsUser: 101
-            runAsGroup: 101
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          ports:
-            - name: proxy
-              containerPort: 18086
-          volumeMounts:
-            - name: proxy-conf
-              mountPath: /etc/nginx/conf.d/default.conf
-              subPath: dialog.conf
-              readOnly: true
-          readinessProbe:
-            tcpSocket:
-              port: 18086
-            initialDelaySeconds: 2
-            periodSeconds: 10
-          resources:
-            requests:
-              cpu: 20m
-              memory: 24Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-      volumes:
-        - name: proxy-conf
-          configMap:
-            name: raspisatr-proxy
-            items:
-              - key: dialog.conf
-                path: dialog.conf
 ---
-# Service dialog-service: порт 8086 → прокси 18086 (для api).
+# Service dialog-service: порт 8086 → порт юнита 8086 (для api;
+# периметр — CiliumNetworkPolicy raspisatr-dialog).
 apiVersion: v1
 kind: Service
 metadata:
@@ -154,4 +122,4 @@ spec:
   ports:
     - name: internal
       port: 8086
-      targetPort: 18086
+      targetPort: 8086

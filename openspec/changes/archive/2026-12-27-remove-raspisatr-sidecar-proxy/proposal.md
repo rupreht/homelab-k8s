@@ -33,20 +33,26 @@ change 86.
 ## What Changes
 
 - `k8s/raspisatr/kustomization.yaml`: тег всех девяти образов
-  `1de5fdc` → `v0.9.0-26-g20ee5dd`; запись образа
-  `library/nginx-unprivileged` удаляется.
-- `k8s/raspisatr/configmaps.yaml`: слушатели юнитов переводятся на pod-IP
-  (`TRANSPORT_ADDR: ":8085"`, `DIALOG_HTTP_ADDR: ":8086"`,
-  `WEBUI_ADDR: ":8091"`); ConfigMap `raspisatr-proxy` удаляется.
-- `k8s/raspisatr/api.yaml`, `dialog-service.yaml`, `webui.yaml`: удаляются
-  контейнер `proxy`, том `proxy-conf` и порты прокси; Service'ы смотрят на
-  порты юнитов (`8085`/`8086`/`8091`); пробы — `httpGet /healthz` и
-  `/livez` на порту юнита (`timeoutSeconds: 12`, у `api` — пинг БД до 10 с).
+  `1de5fdc` → `v0.9.0-26-g20ee5dd`; образ
+  `library/nginx-unprivileged` остаётся — он нужен sidecar'у `webui` до
+  app-change в `raspisatr` (design D-4, вариант A).
+- `k8s/raspisatr/configmaps.yaml`: слушатели `api` и `dialog-service`
+  переводятся на pod-IP (`TRANSPORT_ADDR: ":8085"`,
+  `DIALOG_HTTP_ADDR: ":8086"`); из ConfigMap `raspisatr-proxy` удаляются
+  `api.conf` и `dialog.conf`, остаётся `webui.conf`.
+- `k8s/raspisatr/api.yaml`, `dialog-service.yaml`: удаляются контейнер
+  `proxy`, том `proxy-conf` и порты прокси; Service'ы смотрят на порты
+  юнитов (`api` internal `8085`, `dialog-service` `8086`); пробы —
+  `httpGet /healthz` и `/livez` на порту юнита (`timeoutSeconds: 12`, у
+  `api` — пинг БД до 10 с). `webui` со своим sidecar не трогается
+  (вариант A: снимается отдельным шагом после app-change в `raspisatr`).
 - `k8s/raspisatr/ops.yaml`: liveness `/livez`, readiness `/healthz` с
   `timeoutSeconds: 12` (по контракту `deploy/k8s/README.md`).
 - новый `k8s/raspisatr/network-policy.yaml`: CiliumNetworkPolicy —
-  внутренние контуры (`api:8085`, `dialog-service:8086`) доступны только
-  подам namespace, публичные порты (`api:8080`, `webui:8091`) — только
+  внутренний контур `api:8085` доступен только периферии namespace по
+  `docs/services.md` (`webui`, `ops`, `dialog-service`, `bot-telegram`,
+  `bot-max`, `billing-driver-yookassa`), `dialog-service:8086` — только
+  `api`, публичные порты (`api:8080`, `webui:18091`/`8091`) — только
   identity `ingress` (Cilium Gateway), скрейп метрик — из `monitoring`,
   пробы kubelet — от `host`.
 - документация: `k8s/raspisatr/README.md`, `docs/plan.md`,
@@ -57,9 +63,10 @@ change 86.
 
 ### New Capabilities
 
-- `network/raspisatr-pod-perimeter`: поды raspisatr в `dev-raspisatr` не
-  содержат sidecar-прокси, юниты слушают pod-IP на портах Service'ов, пробы
-  идут на порт юнита, а границу доступа держит CiliumNetworkPolicy.
+- `network/raspisatr-pod-perimeter`: `api` и `dialog-service` в
+  `dev-raspisatr` без sidecar-прокси, юниты слушают pod-IP на портах
+  Service'ов, пробы идут на порт юнита, а границу доступа держит
+  CiliumNetworkPolicy.
 
 ### Modified Capabilities
 
@@ -85,8 +92,8 @@ change 86.
 
 - Изменение кода `raspisatr` (в том числе разбор адреса клиента из
   `X-Forwarded-For`/`X-Envoy-External-Address` для лимита попыток входа —
-  отдельный change в репозитории `raspisatr`, если оператор выберет
-  вариант B в design D-4).
+  отдельный change в репозитории `raspisatr`; после него снимается sidecar
+  `webui`, вариант A design D-4).
 - mTLS между внутренними контурами (ADR-0023, «остаётся на потом»).
 - Включение выключенных юнитов (`bot-telegram`, `bot-max`, `mail-relay`,
   `billing-driver-yookassa`) и их сетевые политики.
