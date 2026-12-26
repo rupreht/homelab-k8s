@@ -13,10 +13,10 @@ CNPG/Valkey → PVC → данные).
 
 | Файл | Назначение |
 | --- | --- |
-| `kustomization.yaml` | сборка набора; `images` — тег один на все образы raspisatr (`v0.9.0-26-g20ee5dd`, HEAD `raspisatr`: change `86-cluster-runtime` — петля снята, `/livez`, `/healthz` у `dialog-service`) + sidecar nginx-unprivileged по дайджесту (только для `webui`) |
+| `kustomization.yaml` | сборка набора; `images` — тег один на все образы raspisatr (`v0.9.0-29-g9ae3535`, ветка `raspisatr` `feat/webui-static-delivery`: change `webui-static-delivery` — статика без Bulma, `auth.css` инлайном, gzip/ETag/`Cache-Control` в `webui`; попутно фикс теста `dialog`) + sidecar nginx-unprivileged по дайджесту (только для `webui`) |
 | `db-cluster.yaml` | CNPG `Cluster raspisatr-db` (2 инстанса, nuc1/nuc2, `topolvm-thin-retain`) + `Database` CR `raspisatr` и `raspisatrcrm` (pgcrypto) |
 | `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone: true` + `replicas: 1`, hard anti-affinity по hostname + `topologySpreadConstraints` (`maxSkew: 1`, `DoNotSchedule`) — primary и реплика не на одной ноде с первого старта, nodeAffinity `nuc1`/`nuc2` — HA без шардирования и без прокси (1 primary + 1 реплика, operator-driven failover: метки `hyperspike.io/role=primary|replica`, `Service valkey:6379` селектит primary, `valkey-replicas:6379` — чтение с реплики; Sentinel/HAProxy не запускаются), `anonymousAuth`, PVC 1Gi retain на под (`valkey-data-valkey-0/-1`, `topolvm-thin-retain`), Cilium networkPolicy, ServiceMonitor `release: monitoring`; экспортёр `metrics`: requests 50m/32Mi, limits 1000m/64Mi на обоих подах (CPU-лимит 1000m — чтобы скрейп-всплеск экспортёра не троттлился: при 100m ~90% периодов CFS throttled, при 300m ~50%, change `fix-valkey-exporter-throttling-and-alert-pod`); change `valkey-ha-standalone-replicas` (пересоздание CR `delete valkey` + `apply` 24.12.2026: PVC-0 с Retain сохранён) |
-| `configmaps.yaml` | несекретный env юнитов (`api`, `ops`, `dialog`, `webui`) + конфиг sidecar-прокси `webui` (`webui.conf`: `/etc/nginx/conf.d/default.conf`; gzip `text/css`/`text/html`/js/json и `Cache-Control: public, max-age=3600` для `/static/` — change `raspisatr-static-delivery`, design D-1/D-2) |
+| `configmaps.yaml` | несекретный env юнитов (`api`, `ops`, `dialog`, `webui`) + конфиг sidecar-прокси `webui` (`webui.conf`: `/etc/nginx/conf.d/default.conf`; gzip для `text/html` документов; `Cache-Control`/`ETag` статики отдаёт сам `webui` — change `raspisatr-webui-own-static-headers`, design D-2) |
 | `api.yaml` | Deployment api (1 контейнер, 2 реплики: pod-IP :8080 + внутренние контуры на pod-IP :8085, без sidecar; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`, пробы `/healthz`/`/livez`) + Service `api` (8080 `http-metrics`, 8085 internal) |
 | `dialog-service.yaml` | Deployment dialog-service (1 контейнер, 2 реплики: pod-IP :8086, без sidecar; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`, пробы `/healthz`/`/livez`) + Service `dialog-service:8086` |
 | `webui.yaml` | Deployment webui (1 реплика: петля 8091 через sidecar 18091 — остаётся до app-change в `raspisatr`, design D-4 вариант A; sidecar ставит `X-Real-IP` клиента из XFF Gateway) + Service `webui:8091` |
@@ -193,10 +193,13 @@ kubectl -n dev-raspisatr get deploy api dialog-service webui -o jsonpath='{range
 kubectl -n dev-raspisatr get svc api dialog-service -o jsonpath='{range .items[*]}{.metadata.name}{"="}{range .spec.ports[*]}{.port}{"->"}{.targetPort}{","}{end}{"\n"}{end}'   # api=8080->8080,8085->8085, dialog-service=8086->8086,
 # из пода webui (или временного пода с его метками): api:8085 -> 200, dialog:8086 -> timeout; из monitoring — api:8085/dialog:8086 timeout
 # sidecar webui (design D-4 вариант A) остаётся до app-change в raspisatr; после него — снять proxy/webui.conf и перевести Service на 8091
-# сжатие и кэш статики (change raspisatr-static-delivery, design D-1/D-2):
-curl -sS -o /dev/null -D - -H 'Accept-Encoding: gzip' -w 'size=%{size_download}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/static/bulma.min.css | rg -i 'content-encoding|vary|cache-control|size='   # content-encoding: gzip, vary: Accept-Encoding, cache-control: public, max-age=3600, size=67855 (до change — 677931 несжатого)
-curl -sS -o /dev/null -D - -H 'Accept-Encoding:' -w 'size=%{size_download}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/static/app.css | rg -i 'content-encoding|size='   # без content-encoding, size=9386
-curl -sS -o /dev/null -D - --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/app/login | rg -i 'HTTP/|cache-control'   # HTTP/1.1 200, cache-control нет (динамика не кэшируется)
+# сжатие, кэш и инлайн статики (change raspisatr-static-delivery + raspisatr-webui-own-static-headers, design D-1/D-2):
+# /static/* жмёт, отдаёт ETag и Cache-Control сам webui (с тега v0.9.0-29-g9ae3535); nginx жмёт только HTML документов
+curl -sS -o /dev/null -D - -H 'Accept-Encoding: gzip' -w 'size=%{size_download}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 'https://raspisatr.homelab.rupreht.ru/static/ui.css?v=v0.9.0-29-g9ae3535' | rg -i 'content-encoding|vary|cache-control|etag|size='   # gzip, vary: Accept-Encoding, cache-control: public, max-age=31536000, immutable, etag, size=13213 (несжатый 60814)
+curl -sS -o /dev/null -D - --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/static/ui.css | rg -ci 'cache-control: public, max-age=3600'   # 1 — ровно один Cache-Control (без ?v= — час, не immutable)
+curl -sS -o /dev/null -D - -H 'Accept-Encoding:' -w 'size=%{size_download}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/static/ui.css | rg -i 'content-encoding|size='   # без content-encoding, size=60814
+curl -sS -o /dev/null -w '%{http_code}\n' --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/static/bulma.min.css   # 404 — Bulma удалена (ассеты: ui.css/auth.css/shell.js/островки/картинки)
+curl -sS --resolve raspisatr.homelab.rupreht.ru:443:192.168.88.214 https://raspisatr.homelab.rupreht.ru/app/login | rg -c '<style>|rel="stylesheet"'   # 1 <style> (auth.css инлайном), 0 rel=stylesheet — внешнего render-blocking CSS нет
 kubectl -n dev-raspisatr get cm raspisatr-proxy -o jsonpath='{.data.webui\.conf}' | rg -c 'gzip on;'   # 1 (после правки ConfigMap — rollout restart deploy/webui: subPath и nginx конфиг не перечитывают)
 kubectl -n dev-raspisatr get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase' | rg 'api-|dialog-service-|valkey-'
 kubectl -n dev-raspisatr get deploy api -o jsonpath='{.spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey}{"\n"}'
@@ -247,11 +250,13 @@ curl -s 'localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'quer
   Снимается после отдельного change в `raspisatr` (webui читает адрес клиента
   из доверенного заголовка Gateway); `api` и `dialog-service` уже без sidecar
   (change `remove-raspisatr-sidecar-proxy`, design D-4 вариант A).
-- Сжатие (gzip) и кэш-заголовок `/static/` живут в этом же sidecar
-  (`webui.conf`, change `raspisatr-static-delivery`): до change статика
-  уходила несжатой (678 КБ render-blocking CSS, мобильный Lighthouse —
-  FCP/LCP 4.5 s). При снятии sidecar сжатие должно переехать в `webui`
-  (или в pre-compressed ассеты) — отдельный change в `raspisatr`.
+- Сжатие и кэш-заголовки статики с тега `v0.9.0-29-g9ae3535` отдаёт сам
+  `webui` (change `webui-static-delivery` в `raspisatr`): `auth.css`
+  (3 593 B) инлайнится в `<head>` auth-экранов (Bulma и `app.css` удалены),
+  `/static/*` — gzip, `ETag`, `Cache-Control` (`immutable` для
+  `?v=<AssetVersion>`, час иначе). Sidecar-nginx остался ради `X-Real-IP` и
+  сжатия HTML документов (change `raspisatr-webui-own-static-headers`); при
+  его снятии сжатие HTML должно переехать в `webui`.
 - HTTP/2 (ALPN `h2`) на публичном входе нет: TLS-листенер Cilium 1.20.5 не
   анонсирует ALPN `h2` (`openssl s_client -alpn h2,http/1.1` → `No ALPN
   negotiated`), поэтому все хосты `*.homelab.rupreht.ru` отдаются по
