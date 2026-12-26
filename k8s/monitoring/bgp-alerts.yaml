@@ -1,0 +1,105 @@
+# Правила алертов по BGP Control Plane Cilium (openspec/changes/bgp-monitoring,
+# design «Правила алертов»).
+#
+# Назначение: VMAlert `ruler` загружает PrometheusRule с меткой release=monitoring
+# (оператор VictoriaMetrics конвертирует его в VMRule) и доставляет алерты в
+# Alertmanager → Telegram (receiver `alerts`).
+#
+# Источник метрик: cilium-agent :9962 (ServiceMonitor kube-system/cilium-agent,
+# release=monitoring; включён change'ем network-and-power-monitoring).
+# Метрики (сверено с живым кластером 27.12.2026):
+#   * cilium_bgp_control_plane_session_state{node,neighbor,neighbor_asn,local_asn}
+#     — HELP: «Up = 1 or Down = 0»; сейчас 3 серии = 1
+#     (nuc1/nuc2/nuc3 → 192.168.88.1:179, ASN 64513 → 64512);
+#   * cilium_bgp_control_plane_advertised_routes{node,afi,safi,...} — 5 на ноду
+#     (LoadBalancerIP сервисов с меткой `bgp: advertise`, LB-пул 192.168.88.200–240);
+#   * cilium_bgp_control_plane_received_routes — 0 (nuc1) / 5 (nuc2, nuc3): в
+#     алерты не входит (на анонсы LB-IP не влияет, см. design);
+#   * cilium_bgp_control_plane_reconcile_run_duration_seconds_{bucket,count,sum}
+#     — реконсиляция ~26–31 раз/час на ноду, p99 ≈ 5 мс, поэтому окно 1h
+#     (на [5m]/[15m] гистограмма пуста).
+# Метка `node` есть на всех сериях (VMAgent relabel по поду DaemonSet'а),
+# поэтому group_left(node_uname_info) не нужен.
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/monitoring/bgp-alerts.yaml
+#
+# Проверка:
+#   kubectl -n monitoring get vmrule bgp-monitoring.rules
+#   kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080
+#   curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+#     select(.name=="bgp.rules") | .rules[] | [.name,.health,.state] | @tsv'
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: bgp-monitoring.rules
+  namespace: monitoring
+  labels:
+    release: monitoring
+    app.kubernetes.io/part-of: homelab
+spec:
+  groups:
+    - name: bgp.rules
+      rules:
+        - alert: CiliumBGPSessionDown
+          expr: cilium_bgp_control_plane_session_state == 0
+          for: 2m
+          labels:
+            severity: critical
+            component: network
+          annotations:
+            summary: "BGP-сессия Down: {{ $labels.node }} → {{ $labels.neighbor }} (AS{{ $labels.neighbor_asn }})"
+            description: >-
+              BGP-сессия Cilium (local ASN {{ $labels.local_asn }}) с пиром
+              {{ $labels.neighbor }} (AS{{ $labels.neighbor_asn }}) на ноде
+              {{ $labels.node }} в состоянии Down дольше 2 минут: LB-IP
+              (192.168.88.200–240) с этой ноды не анонсируются.
+
+        - alert: CiliumBGPNoAdvertisedRoutes
+          expr: >-
+            (cilium_bgp_control_plane_advertised_routes == 0)
+            and on(node, neighbor)
+            (cilium_bgp_control_plane_session_state == 1)
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "BGP: нет анонсов на {{ $labels.node }} → {{ $labels.neighbor }} (afi={{ $labels.afi }})"
+            description: >-
+              BGP-сессия на {{ $labels.node }} с {{ $labels.neighbor }} поднята,
+              но cilium_bgp_control_plane_advertised_routes = 0 дольше 10 минут:
+              проверьте сервисы с меткой `bgp: advertise`, CiliumBGPAdvertisement
+              и CiliumBGPClusterConfig.
+
+        - alert: CiliumBGPReconcileSlow
+          expr: >-
+            histogram_quantile(0.99,
+              sum by (le, node) (
+                rate(cilium_bgp_control_plane_reconcile_run_duration_seconds_bucket[1h])
+              )
+            ) > 1
+          for: 15m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "BGP: медленная реконсиляция на {{ $labels.node }}"
+            description: >-
+              p99 длительности реконсиляции BGP-менеджера на {{ $labels.node }} —
+              {{ $value | humanizeDuration }} (порог 1s, окно 1h): проверьте
+              число BGP-объектов/сервисов и загрузку cilium-agent.
+
+        - alert: CiliumBGPMetricsAbsent
+          expr: absent(cilium_bgp_control_plane_session_state)
+          for: 30m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Метрики BGP Cilium отсутствуют в VictoriaMetrics"
+            description: >-
+              Нет ни одной серии `cilium_bgp_control_plane_session_state`:
+              проверьте скрейп `cilium-agent` :9962 (ServiceMonitor
+              `kube-system/cilium-agent`, `release: monitoring`) и
+              `prometheus.enabled` в k8s/cilium/values.yaml.

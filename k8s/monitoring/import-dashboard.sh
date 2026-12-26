@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Импорт Grafana-дашборда «Network Health (NUC8)» через HTTP API.
+# Импорт Grafana-дашбордов из k8s/monitoring/ через HTTP API.
 #
-# Зачем: дашборд хранится как чистый JSON (k8s/monitoring/network-dashboard.json)
-# и доставляется в Grafana через POST /api/dashboards/db — без ConfigMap и
-# sidecar-провижининга. Это одноразовый/идемпотентный импорт: повторный запуск
-# перезаписывает дашборд (overwrite: true).
+# Зачем: дашборды хранятся как чистые JSON (`*-dashboard.json` в этом каталоге,
+# единственный источник истины) и доставляются в Grafana через
+# POST /api/dashboards/db — без ConfigMap и sidecar-провижининга. Импорт
+# идемпотентный: повторный запуск перезаписывает дашборды (overwrite: true).
 #
 # Использование (из корня репозитория):
-#   k8s/monitoring/import-dashboard.sh              # импорт в кластерный Grafana
-#   k8s/monitoring/import-dashboard.sh --url https://grafana.homelab.lan  # внешний URL
+#   k8s/monitoring/import-dashboard.sh                          # все *-dashboard.json каталога
+#   k8s/monitoring/import-dashboard.sh bgp-dashboard.json       # только указанные (имя в каталоге или путь)
+#   k8s/monitoring/import-dashboard.sh --url https://grafana.homelab.lan
 #
 # Требуется admin-пароль Grafana (break-glass; в кластере Grafana за Keycloak
 # OIDC, локальный admin — резервный вход). Пароль берётся из секрета
@@ -16,24 +17,51 @@
 set -euo pipefail
 
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-json="${dir}/network-dashboard.json"
 
-if [[ ! -f "${json}" ]]; then
-  echo "ERROR: ${json} не найден" >&2
-  exit 1
-fi
-
-# Валидация JSON.
-python3 -c "import json,sys; json.load(open('${json}'))" || {
-  echo "ERROR: ${json} — невалидный JSON" >&2
-  exit 1
-}
-
-# URL по умолчанию — кластерный Grafana через port-forward (локально).
 url=""
-if [[ "${1:-}" == "--url" ]]; then
-  url="${2:-}"
+files=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --url)
+      url="${2:-}"
+      shift 2
+      ;;
+    -h|--help)
+      sed -n '2,15p' "${BASH_SOURCE[0]}"
+      exit 0
+      ;;
+    *)
+      if [[ -f "$1" ]]; then
+        files+=("$1")
+      elif [[ -f "${dir}/$1" ]]; then
+        files+=("${dir}/$1")
+      else
+        echo "ERROR: файл дашборда не найден: $1" >&2
+        exit 1
+      fi
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#files[@]} -eq 0 ]]; then
+  shopt -s nullglob
+  files=("${dir}"/*-dashboard.json)
+  shopt -u nullglob
 fi
+
+if [[ ${#files[@]} -eq 0 ]]; then
+  echo "ERROR: в ${dir} нет *-dashboard.json" >&2
+  exit 1
+fi
+
+# Валидация JSON до подъёма port-forward.
+for f in "${files[@]}"; do
+  python3 -c "import json,sys; json.load(open(sys.argv[1]))" "${f}" || {
+    echo "ERROR: ${f} — невалидный JSON" >&2
+    exit 1
+  }
+done
 
 # Пароль admin из секрета (break-glass).
 pass="$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d)"
@@ -46,7 +74,7 @@ fi
 pf_pid=""
 if [[ -z "${url}" ]]; then
   url="http://localhost:13000"
-  kubectl -n monitoring port-forward svc/grafana 13000:80 >/tmp/grafana-pf-network-import.log 2>&1 &
+  kubectl -n monitoring port-forward svc/grafana 13000:80 >/tmp/grafana-pf-import.log 2>&1 &
   pf_pid=$!
   sleep 3
 fi
@@ -59,23 +87,33 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Обёртка для API: {"dashboard": {...}, "overwrite": true, "message": ...}.
-payload="$(python3 -c "
-import json
-d = json.load(open('${json}'))
-print(json.dumps({'dashboard': d, 'overwrite': True, 'message': 'import via import-dashboard.sh'}))
-")"
-
-resp="$(curl -s -u "admin:${pass}" -X POST "${url}/api/dashboards/db" \
-  -H 'Content-Type: application/json' \
-  --data "${payload}")"
-
-echo "${resp}" | python3 -c "
+rc=0
+for f in "${files[@]}"; do
+  # Обёртка для API: {"dashboard": {...}, "overwrite": true, "message": ...}.
+  payload="$(python3 -c "
 import json, sys
-d = json.load(sys.stdin)
-if d.get('status') == 'success':
-    print('OK: дашборд импортирован — uid:', d.get('uid'), ', version:', d.get('version'))
-else:
-    print('ERROR:', d.get('message'), file=sys.stderr)
+d = json.load(open(sys.argv[1]))
+print(json.dumps({'dashboard': d, 'overwrite': True, 'message': 'import via import-dashboard.sh'}))
+" "${f}")"
+
+  resp="$(curl -s -u "admin:${pass}" -X POST "${url}/api/dashboards/db" \
+    -H 'Content-Type: application/json' \
+    --data "${payload}")"
+
+  echo "${resp}" | python3 -c "
+import json, sys
+name = sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except Exception as e:
+    print(f'ERROR: {name}: некорректный ответ Grafana: {e}', file=sys.stderr)
     sys.exit(1)
-"
+if d.get('status') == 'success':
+    print(f'OK: дашборд импортирован — uid: {d.get(\"uid\")} , version: {d.get(\"version\")} ({name})')
+else:
+    print(f'ERROR: {name}: {d.get(\"message\")}', file=sys.stderr)
+    sys.exit(1)
+" "${f}" || rc=1
+done
+
+exit "${rc}"
