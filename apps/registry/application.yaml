@@ -9,6 +9,11 @@
 # Синхронизировать БЕЗ --prune: prune удалил бы PVC с образами.
 #
 # Синхронизация ручная: argocd app sync registry
+#
+# ignoreDifferences: PVC registry-data после привязки к PV получает
+# spec.volumeName (pvc-…) от контроллера PV — поле иммутабельно, в манифесте
+# его нет, без исключения Application вечно OutOfSync (VolumeName "" vs
+# pvc-…).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -27,3 +32,9 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: registry
+  ignoreDifferences:
+    - group: ""
+      kind: PersistentVolumeClaim
+      namespace: registry
+      jsonPointers:
+        - /spec/volumeName
