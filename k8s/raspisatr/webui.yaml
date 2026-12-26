@@ -4,11 +4,17 @@
 # (доверие — только pod-сети 10.42.0.0/16): без этого лимит попыток входа
 # считался бы по IP Gateway, а не клиента.
 #
+# Sidecar остаётся осознанно (change remove-raspisatr-sidecar-proxy, design
+# D-4 вариант A): у api и dialog-service прокси уже сняты, а webui без него
+# потеряет X-Real-IP (Gateway ставит только X-Forwarded-For). Снимается
+# после app-change в raspisatr (webui читает адрес клиента из доверенного
+# заголовка Gateway).
+#
 # Почему так:
 #   * Gateway raspisatr.homelab.rupreht.ru маршрутизирует /app*, /static*,
 #     /calendar/* на Service webui:8091 → прокси 18091;
 #   * данные панели webui берёт из api по внутреннему контуру
-#     (WEBUI_API_URL=http://api:8085 → sidecar api → петля api), с сервисным
+#     (WEBUI_API_URL=http://api:8085 → слушатель api на pod-IP), с сервисным
 #     токеном WEBUI_SERVICE_TOKEN (ADR-0023);
 #   * проба /healthz идёт через прокси (у юнита healthz на петлевой панели).
 apiVersion: apps/v1

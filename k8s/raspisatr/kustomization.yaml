@@ -11,7 +11,12 @@
 #
 # images: тег один на все образы (git sha релиза raspisatr); обновление
 # версии — правка newTag здесь (и коммит), сами манифесты не трогаем.
-# nginx-unprivileged — sidecar-прокси для loopback-контуров (D-6).
+# Тег v0.9.0-26-g20ee5dd (= HEAD raspisatr 20ee5dd, включает change
+# 86-cluster-runtime: петля снята, /livez, /healthz у dialog-service).
+# nginx-unprivileged остаётся только для sidecar'а webui (change
+# remove-raspisatr-sidecar-proxy, design D-4 вариант A: снимается после
+# app-change в raspisatr, когда webui начнёт читать адрес клиента из
+# X-Forwarded-For Gateway).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -22,29 +27,30 @@ resources:
   - dialog-service.yaml
   - webui.yaml
   - ops.yaml
+  - network-policy.yaml
   - disabled-units.yaml
   - migrate-jobs.yaml
   - http-routes.yaml
   - monitoring.yaml
 images:
   - name: 192.168.88.210:5000/raspisatr/api
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/ops
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/dialog-service
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/webui
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/bot-telegram
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/bot-max
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/mail-relay
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/billing-driver-yookassa
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/raspisatr/migrate
-    newTag: 1de5fdc
+    newTag: v0.9.0-26-g20ee5dd
   - name: 192.168.88.210:5000/library/nginx-unprivileged
     newTag: 1.29-alpine
     digest: sha256:8059701048a6cc7d64e8ab2812a44be70161bfa9ecfc01d69e95b8ff2a648705

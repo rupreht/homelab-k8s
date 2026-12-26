@@ -13,14 +13,15 @@ CNPG/Valkey → PVC → данные).
 
 | Файл | Назначение |
 | --- | --- |
-| `kustomization.yaml` | сборка набора; `images` — тег один на все образы raspisatr (`1de5fdc`) + sidecar nginx-unprivileged по дайджесту |
+| `kustomization.yaml` | сборка набора; `images` — тег один на все образы raspisatr (`v0.9.0-26-g20ee5dd`, HEAD `raspisatr`: change `86-cluster-runtime` — петля снята, `/livez`, `/healthz` у `dialog-service`) + sidecar nginx-unprivileged по дайджесту (только для `webui`) |
 | `db-cluster.yaml` | CNPG `Cluster raspisatr-db` (2 инстанса, nuc1/nuc2, `topolvm-thin-retain`) + `Database` CR `raspisatr` и `raspisatrcrm` (pgcrypto) |
 | `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone: true` + `replicas: 1`, hard anti-affinity по hostname + `topologySpreadConstraints` (`maxSkew: 1`, `DoNotSchedule`) — primary и реплика не на одной ноде с первого старта, nodeAffinity `nuc1`/`nuc2` — HA без шардирования и без прокси (1 primary + 1 реплика, operator-driven failover: метки `hyperspike.io/role=primary|replica`, `Service valkey:6379` селектит primary, `valkey-replicas:6379` — чтение с реплики; Sentinel/HAProxy не запускаются), `anonymousAuth`, PVC 1Gi retain на под (`valkey-data-valkey-0/-1`, `topolvm-thin-retain`), Cilium networkPolicy, ServiceMonitor `release: monitoring`; экспортёр `metrics`: requests 50m/32Mi, limits 1000m/64Mi на обоих подах (CPU-лимит 1000m — чтобы скрейп-всплеск экспортёра не троттлился: при 100m ~90% периодов CFS throttled, при 300m ~50%, change `fix-valkey-exporter-throttling-and-alert-pod`); change `valkey-ha-standalone-replicas` (пересоздание CR `delete valkey` + `apply` 24.12.2026: PVC-0 с Retain сохранён) |
-| `configmaps.yaml` | несекретный env юнитов (`api`, `ops`, `dialog`, `webui`) + конфиги sidecar-прокси (`/etc/nginx/conf.d/default.conf`) |
-| `api.yaml` | Deployment api (2 реплики: pod-IP :8080 + внутренние контуры на 127.0.0.1:8085 через sidecar 18085; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`) + Service `api` (8080 `http-metrics`, 8085 internal) |
-| `dialog-service.yaml` | Deployment dialog-service (2 реплики: петля 8086 через sidecar 18086; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`) + Service `dialog-service:8086` |
-| `webui.yaml` | Deployment webui (1 реплика: петля 8091 через sidecar 18091; sidecar ставит `X-Real-IP` клиента из XFF Gateway) + Service `webui:8091` |
-| `ops.yaml` | Deployment ops (1 реплика; /healthz на pod-IP:8090) |
+| `configmaps.yaml` | несекретный env юнитов (`api`, `ops`, `dialog`, `webui`) + конфиг sidecar-прокси `webui` (`webui.conf`: `/etc/nginx/conf.d/default.conf`) |
+| `api.yaml` | Deployment api (1 контейнер, 2 реплики: pod-IP :8080 + внутренние контуры на pod-IP :8085, без sidecar; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`, пробы `/healthz`/`/livez`) + Service `api` (8080 `http-metrics`, 8085 internal) |
+| `dialog-service.yaml` | Deployment dialog-service (1 контейнер, 2 реплики: pod-IP :8086, без sidecar; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`, пробы `/healthz`/`/livez`) + Service `dialog-service:8086` |
+| `webui.yaml` | Deployment webui (1 реплика: петля 8091 через sidecar 18091 — остаётся до app-change в `raspisatr`, design D-4 вариант A; sidecar ставит `X-Real-IP` клиента из XFF Gateway) + Service `webui:8091` |
+| `ops.yaml` | Deployment ops (1 реплика; /healthz и /livez на pod-IP:8090) |
+| `network-policy.yaml` | CiliumNetworkPolicy периметра (change `remove-raspisatr-sidecar-proxy`, D-3): `api:8085` — только периферия namespace по `raspisatr/docs/services.md`, `dialog-service:8086` — только `api`, `api:8080`/`webui:18091`/`8091` — только Gateway (`reserved:ingress`) + скрейп `monitoring` (`api:8080`), пробы kubelet — `host` |
 | `disabled-units.yaml` | Deployment'ы `replicas: 0` для Stage 2/прода: `bot-telegram`, `bot-max`, `mail-relay`, `billing-driver-yookassa` |
 | `migrate-jobs.yaml` | Job'ы `raspisatr-migrate` / `-crm` (ArgoCD hook `PreSync`, образ `raspisatr-migrate`, args goose) |
 | `http-routes.yaml` | HTTPRoute в `dev-raspisatr` на публичном Gateway `public-gateway` (ns `gateway-system`, LB-IP `192.168.88.214`, `k8s/gateway-api/public-gateway.yaml`, Application `gateway-api`): webui (`/app*, /static*, /calendar/*`) и api (`/arrival/*, /cancel/*, /media/*`) только на `raspisatr.homelab.rupreht.ru`. Бывший `gateway.yaml`: сам Gateway и wildcard-редирект переехали в `gateway-api` (change `open-external-grafana-sso`) |
@@ -186,6 +187,12 @@ curl -s http://127.0.0.1:8091/healthz
 # метрики: target up в vmselect / дашборд «raspisatr (dev)» в Grafana
 # Распределение реплик (change fix-raspisatr-replica-anti-affinity): hard anti-affinity по hostname,
 # при выводе nuc1/nuc2 вторая реплика остаётся Pending, а не садится к первой на оставшуюся ноду
+# периметр (change remove-raspisatr-sidecar-proxy, design D-3):
+kubectl -n dev-raspisatr get cnp   # 5 политик (4 raspisatr-* + valkey), все VALID=True
+kubectl -n dev-raspisatr get deploy api dialog-service webui -o jsonpath='{range .items[*]}{.metadata.name}{"="}{range .spec.template.spec.containers[*]}{.name}{","}{end}{"\n"}{end}'   # api=api, dialog-service=dialog-service, webui=webui,proxy,
+kubectl -n dev-raspisatr get svc api dialog-service -o jsonpath='{range .items[*]}{.metadata.name}{"="}{range .spec.ports[*]}{.port}{"->"}{.targetPort}{","}{end}{"\n"}{end}'   # api=8080->8080,8085->8085, dialog-service=8086->8086,
+# из пода webui (или временного пода с его метками): api:8085 -> 200, dialog:8086 -> timeout; из monitoring — api:8085/dialog:8086 timeout
+# sidecar webui (design D-4 вариант A) остаётся до app-change в raspisatr; после него — снять proxy/webui.conf и перевести Service на 8091
 kubectl -n dev-raspisatr get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase' | rg 'api-|dialog-service-|valkey-'
 kubectl -n dev-raspisatr get deploy api -o jsonpath='{.spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey}{"\n"}'
 kubectl -n dev-raspisatr get deploy api -o jsonpath='{.spec.strategy.rollingUpdate.maxUnavailable}{"\n"}'   # 1
@@ -228,6 +235,13 @@ curl -s 'localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'quer
   автопродление cert-manager, change `raspisatr-letsencrypt-tls`; с change
   `open-external-grafana-sso` Certificate/ClusterIssuer — `k8s/gateway-api/tls/letsencrypt.yaml`),
   fallback — `homelab-ca` (`tls/issue-cert.sh`).
+- Sidecar-прокси остался только у `webui` (`18091 → 8091`, `webui.conf`):
+  без него `webui` теряет `X-Real-IP` клиента — Cilium Gateway ставит только
+  `X-Forwarded-For`, а `server.TrustedClientIP` в `raspisatr` читает только
+  `X-Real-IP` (лимит попыток входа схлопнулся бы на IP ingress-прокси).
+  Снимается после отдельного change в `raspisatr` (webui читает адрес клиента
+  из доверенного заголовка Gateway); `api` и `dialog-service` уже без sidecar
+  (change `remove-raspisatr-sidecar-proxy`, design D-4 вариант A).
 
 ## Удаление / откат
 
