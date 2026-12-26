@@ -18,6 +18,11 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 репозитории» сокращена до одной версии на компонент (у чартов — версия чарта;
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
+**27.12.2026** — пин тега образов — change `raspisatr-webui-own-static-headers`:
+образы `raspisatr/*` `v0.9.0-26-g20ee5dd` → `v0.9.0-29-g9ae3535` (ветка
+`raspisatr` `feat/webui-static-delivery`, change `webui-static-delivery`:
+статика без Bulma, `auth.css` инлайном, gzip/ETag/`Cache-Control` в самом
+`webui`); ранее
 **27.12.2026** — новые пины не требуются — change `bgp-monitoring`: правила
 `bgp-monitoring.rules` (`CiliumBGPSessionDown`/`CiliumBGPNoAdvertisedRoutes`/
 `CiliumBGPReconcileSlow`/`CiliumBGPMetricsAbsent`) и дашборд «BGP (Cilium)»
@@ -2015,6 +2020,49 @@ k8s/raspisatr/network-policy.yaml` → 4 политики `VALID=True`; `kubectl
 — `200`, POST логина — `200`; повторный `kubectl apply -f /tmp/raspisatr.yaml`
 — `unchanged` (кроме hook-Job'ов `raspisatr-migrate`/`-crm`, пересозданных
 под новый тег: `kubectl delete job` + apply, оба `Complete`).
+
+### 2026-12-27 — Статика raspisatr отдаётся самим webui (`raspisatr-webui-own-static-headers`)
+
+**Пины:** образы `raspisatr/*` — тег `v0.9.0-26-g20ee5dd` →
+`v0.9.0-29-g9ae3535` (registry `192.168.88.210:5000`, = ветка `raspisatr`
+`feat/webui-static-delivery`, коммиты `bd1803a` и `9ae3535`, change
+`webui-static-delivery`: статика без Bulma — `auth.css` 3 593 B
+инлайном в `<head>`, `internal/webui/static.go` отдаёт gzip/ETag/
+`Cache-Control`; `git describe` → `v0.9.0-29-g9ae3535`, `make images-push`
+27.12.2026, теги сверены `tags/list`). `library/nginx-unprivileged:1.29-alpine`
+(`sha256:805970…`) без изменений.
+
+**Что сделано:**
+
+- `k8s/raspisatr/kustomization.yaml`: `newTag` у девяти образов
+  `raspisatr/*` → `v0.9.0-29-g9ae3535`;
+- `k8s/raspisatr/configmaps.yaml` (`raspisatr-proxy`/`webui.conf`): удалён
+  `location /static/` с `add_header Cache-Control "public, max-age=3600"`
+  (webui отдаёт `Cache-Control`/`ETag` сам; два заголовка конфликтовали);
+  `gzip` на уровне `server` остался — жмёт `text/html` документов
+  (`/app/login` 5 017 B → 1 927 B gzip).
+
+**Проверено** (27.12.2026, живой кластер): `kubectl apply -f
+/tmp/raspisatr-v2.yaml` (рендер `kubectl kustomize k8s/raspisatr`) —
+`webui`/`api`/`dialog-service`/`ops` перекатились на новый тег (поды
+`1/1`, `api` — 2 реплики `nuc1`/`nuc2`, `dialog-service` — 2, `webui`
+`webui,proxy`), hook-Job'ы `raspisatr-migrate`/`raspisatr-migrate-crm`
+пересозданы — оба `Complete 1/1`;
+`/static/ui.css?v=v0.9.0-29-g9ae3535` → `cache-control: public,
+max-age=31536000, immutable`, `content-encoding: gzip`, `vary:
+Accept-Encoding`, `etag: "126c1b37d561ee30"`, `size=13213` (несжатый
+60 814); без `?v=` → ровно один `cache-control: public, max-age=3600`;
+`If-None-Match` → `304`; `Accept-Encoding:` (identity) → без
+`content-encoding`, `size=60814`; `/static/logo-100.webp` →
+`image/webp` без `content-encoding`; `/static/bulma.min.css`,
+`/static/app.css`, `/static/LICENSE.bulma` → `404`; `/app/login` → `200`,
+`content-encoding: gzip`, в документе один `<style>` и ноль
+`rel="stylesheet"`, `POST /app/login` (неверные креды) → `200`;
+`/app/register` и `/app/forgot` → `200`; `wget` из контейнера `proxy`
+на `http://127.0.0.1:18091/healthz` → `200 {"status":"ok"}`; `get cnp`
+— 5 политик `VALID=True`; `kubectl diff -f /tmp/raspisatr-v2.yaml` пуст
+(повторный `kubectl apply` генерацию Deployment'ов не меняет), логи
+`api`/`webui` без ошибок.
 
 ## 5. Как проверить самому
 
