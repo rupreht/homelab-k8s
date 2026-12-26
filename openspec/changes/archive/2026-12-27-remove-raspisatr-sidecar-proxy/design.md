@@ -30,21 +30,27 @@
   принимается с любого адреса, `/livez` у всех бинарей, `/healthz` у
   `dialog-service`). Тег проверен `tags/list` 26.12.2026.
 - Образ `192.168.88.210:5000/library/nginx-unprivileged:1.29-alpine@sha256:805970…`
-  из `kustomization.yaml` удаляется; новых внешних образов не добавляется.
+  остаётся в `kustomization.yaml` только для sidecar'а `webui` (снимается
+  вместе с ним после app-change, design D-4 вариант A); новых внешних
+  образов не добавляется.
 - Закрытый контур не нарушается: новых загрузок из интернета нет.
 
 ## Решения
 
-### D-1. Слушатели юнитов — pod-IP (`:PORT`), без sidecar-прокси
+### D-1. Слушатели `api` и `dialog-service` — pod-IP (`:PORT`), без sidecar-прокси
 
 `TRANSPORT_ADDR: ":8085"` (api), `DIALOG_HTTP_ADDR: ":8086"`
-(dialog-service), `WEBUI_ADDR: ":8091"` (webui) — как предписывает
-контракт `deploy/k8s/README.md`. Контейнеры `proxy`, тома `proxy-conf`,
-ConfigMap `raspisatr-proxy` и порты `18085`/`18086`/`18091` удаляются;
-Service'ы `api` (internal), `dialog-service`, `webui` смотрят на порты
-юнитов (`8085`/`8086`/`8091`). `containerPort` юнита приводится к его
-порту (у `api` добавляется `internal: 8085`, у `dialog-service` —
-`8086`, у `webui` — `8091`).
+(dialog-service) — как предписывает контракт `deploy/k8s/README.md`.
+Контейнеры `proxy`, тома `proxy-conf`, порты `18085`/`18086` и конфиги
+`api.conf`/`dialog.conf` в ConfigMap `raspisatr-proxy` удаляются; Service'ы
+`api` (internal), `dialog-service` смотрят на порты юнитов (`8085`/`8086`).
+`containerPort` юнита приводится к его порту (у `api` добавляется
+`internal: 8085`).
+
+`webui` со своим sidecar (`18091 → 8091`, `webui.conf` остаётся в
+ConfigMap `raspisatr-proxy`) в этом change не трогается: без sidecar
+`webui` теряет `X-Real-IP` (см. D-4, вариант A, подтверждён оператором
+26.12.2026).
 
 *Почему не оставлять прокси:* он не даёт периметра (принимает запрос из
 любого пода кластера и переотправляет с петли, loopback-guard проходит),
@@ -58,8 +64,8 @@ loopback-guard снят в change 86 `raspisatr`.
 - `dialog-service`: readiness `httpGet /healthz:8086`, liveness
   `httpGet /livez:8086` (раньше был `tcpSocket` на прокси — юнит получил
   `/healthz` и `/livez` в change 86).
-- `webui`: readiness `httpGet /healthz:8091`, liveness `httpGet /livez:8091`.
 - `ops`: readiness `httpGet /healthz:8090`, liveness `httpGet /livez:8090`.
+- `webui`: пробы остаются на прокси `18091` до снятия sidecar (D-4 A).
 - Всем пробам `timeoutSeconds: 12`: у `api`/`ops` `/healthz` пингует пул
   PostgreSQL с внутренним дедлайном 10 с (контракт `deploy/k8s/README.md`),
   дефолтная секунда давала бы ложные провалы readiness.
@@ -72,9 +78,9 @@ Valkey и будущие выходы в интернет):
 
 | Политика (endpointSelector) | Кому и на какой порт |
 | --- | --- |
-| `raspisatr-api-internal` (`app.kubernetes.io/name=raspisatr-api`) | `8085` — подам namespace `dev-raspisatr` с меткой `app.kubernetes.io/part-of=homelab` и `app.kubernetes.io/component in [webui, ops, dialog-service, bot-max, billing-driver-yookassa]`; `8080` — `fromEntities: [ingress]` (публичные пути Gateway), namespace `monitoring` (скрейп `/metrics`), `fromEntities: [host]` (пробы kubelet) |
+| `raspisatr-api-internal` (`app.kubernetes.io/name=raspisatr-api`) | `8085` — подам namespace `dev-raspisatr` с меткой `app.kubernetes.io/name in [raspisatr-webui, raspisatr-ops, raspisatr-dialog-service, raspisatr-bot-telegram, raspisatr-bot-max, raspisatr-billing-driver-yookassa]` (периферия по `raspisatr/docs/services.md`); `8080` — `fromEntities: [ingress]` (публичные пути Gateway), namespace `monitoring` (скрейп `/metrics`), `fromEntities: [host]` (пробы kubelet) |
 | `raspisatr-dialog` (`app.kubernetes.io/name=raspisatr-dialog-service`) | `8086` — только подам `app.kubernetes.io/name=raspisatr-api` в этом namespace; `host` (пробы kubelet) |
-| `raspisatr-webui` (`app.kubernetes.io/name=raspisatr-webui`) | `8091` — `fromEntities: [ingress]`; `host` (пробы kubelet) |
+| `raspisatr-webui` (`app.kubernetes.io/name=raspisatr-webui`) | `18091` (сейчас, через sidecar) и `8091` (после снятия sidecar) — `fromEntities: [ingress]`; `host` (пробы kubelet) |
 | `raspisatr-ops` (`app.kubernetes.io/name=raspisatr-ops`) | `8090` — только `fromEntities: [host]` (пробы kubelet) |
 
 *Почему `fromEntities: [ingress]`:* Cilium Gateway (Envoy) ходит в backend с
@@ -86,14 +92,16 @@ identity `reserved:ingress` (проверено `cilium-dbg monitor` 26.12.2026)
 *Почему не `CiliumClusterwideNetworkPolicy`:* политика нужна только этому
 namespace; clusterwide-политика затронула бы чужие поды.
 
-*Что остаётся доступным (согласовать с оператором):* поды namespace
-`dev-raspisatr` (`webui`, `ops`, `dialog-service`, `bot-max`,
+*Что остаётся доступным (согласовано с оператором 26.12.2026, источники —
+`raspisatr/docs/services.md`):* поды namespace `dev-raspisatr`
+(`webui`, `ops`, `dialog-service`, `bot-telegram`, `bot-max`,
 `billing-driver-yookassa`) → `api:8085`; `api` → `dialog-service:8086`;
-Cilium Gateway → `webui:8091` и `api:8080`; VMAgent (`monitoring`) →
+Cilium Gateway → `webui:18091`/`8091` и `api:8080`; VMAgent (`monitoring`) →
 `api:8080` `/metrics`; kubelet (ноды) → пробы `api:8080`,
-`dialog-service:8086`, `webui:8091`, `ops:8090`. Всё остальное (в т.ч.
+`dialog-service:8086`, `webui:18091`, `ops:8090`. Всё остальное (в т.ч.
 поды других namespace и поды `monitoring`, кроме скрейпа `api:8080`) —
-закрыто.
+закрыто. `mail-relay` в списке нет: он не ходит в `api` (наоборот, `api`
+ходит в него, но `MAIL_RELAY_URL` в dev пуст).
 
 ### D-4. Адрес клиента для лимита входа `webui` (требует решения оператора)
 
@@ -107,21 +115,17 @@ ingress-прокси, не клиента): Gateway ставит `X-Forwarded-Fo
 входа (4 неудачных на ключ) схлопнется на 3 ключа — по IP ingress-прокси
 на ноду: чужой перебор блокирует вход всем, кто попал на ту же ноду.
 
-- **Вариант A (рекомендуемый):** снять sidecar `api` и `dialog-service`
-  этим change; sidecar `webui` оставить до отдельного change в
-  `raspisatr` (webui читает адрес клиента из доверенного заголовка
-  Gateway — последний хоп `X-Forwarded-For` или
+- **Вариант A (решение оператора 26.12.2026):** снять sidecar `api` и
+  `dialog-service` этим change; sidecar `webui` оставить до отдельного
+  change в `raspisatr` (webui читает адрес клиента из доверенного
+  заголовка Gateway — последний хоп `X-Forwarded-For` или
   `X-Envoy-External-Address`, с валидацией IP), после сборки нового тега
-  образов sidecar `webui` снимается отдельным шагом (задачи 2.5 и 4.x
-  этого change помечены «после app-change»).
+  образов sidecar `webui` снимается отдельным шагом.
 - **Вариант B:** снять все три sidecar'а сразу, приняв деградацию лимита
-  входа (ключ — IP ingress-прокси) до app-change в `raspisatr`; риск
-  фиксируется в README и снимается следующим тегом образов.
+  входа (ключ — IP ingress-прокси) до app-change в `raspisatr` — отклонён
+  оператором.
 - **Вариант C:** оставить sidecar `webui` навсегда — отклонён (цель —
   избавиться от sidecar-прокси).
-
-По умолчанию в tasks заложен **вариант A**; если оператор подтверждает B,
-задачи 2.5/4.x выполняются сразу, без ожидания app-change.
 
 ## Порядок применения и откат
 
@@ -150,8 +154,8 @@ ingress-прокси, не клиента): Gateway ставит `X-Forwarded-Fo
 
 ## Риски
 
-- **Лимит попыток входа webui (D-4)** — см. варианты; при варианте A
-  деградации нет, при B — временная (до app-change).
+- **Лимит попыток входа webui (D-4)**: при варианте A деградации нет
+  (sidecar `webui` остаётся до app-change в `raspisatr`).
 - **Периметр (D-3) строже текущего состояния**: сегодня внутренние порты
   доступны любому поду кластера через прокси; после change — только
   перечисленным источникам. Если забыть источник (например, будущий

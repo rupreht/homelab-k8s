@@ -1,21 +1,22 @@
 # Юнит api (Stage 1, design k8s-deploy): публичный control-plane API на
-# pod-IP:8080 (Gateway /arrival,/cancel,/media; /healthz; /metrics) +
-# внутренние контуры на петле 127.0.0.1:8085, снаружи — sidecar-прокси
-# nginx-unprivileged (pod-IP:18085 → 127.0.0.1:8085, D-6).
+# pod-IP:8080 (Gateway /arrival,/cancel,/media; /healthz; /livez; /metrics) +
+# внутренние контуры на pod-IP:8085 (change remove-raspisatr-sidecar-proxy).
 #
 # Почему так:
-#   * Public API 8080 loopback-guard'а не имеет — слушает pod-IP напрямую,
-#     пробы httpGet /healthz и скрейп /metrics идут туда же;
-#   * внутренние контуры (transports/dialog/ops/billing/webui-bff) требуют
-#     RemoteAddr=петля (ADR-0023): запрос с другого пода/прокси приходит на
-#     18085 и уходит юниту с 127.0.0.1:8085; периметр — на прокси (D-5/D-6);
-#   * X-Real-IP прокси api не перезаписывает — webui передаёт адрес клиента
-#     заголовком, api читает его на петлевом соединении (TrustedClientIP);
+#   * с change 86-cluster-runtime (raspisatr, образ v0.9.0-26-g20ee5dd)
+#     проверка «только с петли» снята: внутренние контуры слушают pod-IP,
+#     границу доверия держат CiliumNetworkPolicy (raspisatr-api-internal,
+#     network-policy.yaml) и сервисный bearer-токен пары (ADR-0023);
+#     sidecar-прокси 18085 больше не нужен;
+#   * X-Real-IP передаётся заголовком от webui (TrustedClientIP принимает
+#     его с любого адреса соединения);
 #   * секреты: envFrom Secret raspisatr-secrets + DSN Secret raspisatr-dsn;
 #     мастер-ключ шифрования — файлом secrets.key в /run/credentials
 #     (CREDENTIALS_DIRECTORY, ADR-0018, D-7), не в env;
 #   * CA CNPG — секрет raspisatr-db-ca в /etc/ssl/postgres (sslmode=verify-full
 #     в DSN);
+#   * пробы: readiness /healthz (пинг БД до 10 с → timeoutSeconds 12),
+#     liveness /livez (процесс жив, без внешних зависимостей);
 #   * 2 реплики: лимит входа и сессии в общем Valkey (D-1); hard
 #     anti-affinity по hostname не даёт репликам сесть на одну ноду (при
 #     выводе nuc1/nuc2 вторая реплика остаётся Pending), nodeAffinity
@@ -82,6 +83,8 @@ spec:
           ports:
             - name: http-api
               containerPort: 8080
+            - name: internal
+              containerPort: 8085
           envFrom:
             - configMapRef:
                 name: raspisatr-api-env
@@ -105,12 +108,14 @@ spec:
               port: 8080
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 12
           livenessProbe:
             httpGet:
-              path: /healthz
+              path: /livez
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 20
+            timeoutSeconds: 12
           resources:
             requests:
               cpu: 100m
@@ -118,35 +123,6 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
-        - name: proxy
-          image: 192.168.88.210:5000/library/nginx-unprivileged:1.29-alpine
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            runAsUser: 101
-            runAsGroup: 101
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          ports:
-            - name: internal-proxy
-              containerPort: 18085
-          volumeMounts:
-            - name: proxy-conf
-              mountPath: /etc/nginx/conf.d/default.conf
-              subPath: api.conf
-              readOnly: true
-          readinessProbe:
-            tcpSocket:
-              port: 18085
-            initialDelaySeconds: 2
-            periodSeconds: 10
-          resources:
-            requests:
-              cpu: 20m
-              memory: 24Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
       volumes:
         - name: credentials
           projected:
@@ -164,15 +140,10 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
-        - name: proxy-conf
-          configMap:
-            name: raspisatr-proxy
-            items:
-              - key: api.conf
-                path: api.conf
 ---
 # Service api: http-api (8080) — публичный API/Gateway/ServiceMonitor;
-# internal (8085 → прокси 18085) — внутренние контуры для webui/ops/dialog.
+# internal (8085) — внутренние контуры для webui/ops/dialog-service
+# (периметр — CiliumNetworkPolicy raspisatr-api-internal).
 apiVersion: v1
 kind: Service
 metadata:
@@ -190,4 +161,4 @@ spec:
       targetPort: 8080
     - name: internal
       port: 8085
-      targetPort: 18085
+      targetPort: 8085

@@ -1,0 +1,164 @@
+# Периметр прикладных подов raspisatr в dev-raspisatr (change
+# remove-raspisatr-sidecar-proxy, design D-3; источники — raspisatr/docs/
+# services.md). С change 86-cluster-runtime в raspisatr проверка «только с
+# петли» снята, слушатели юнитов — на pod-IP; границу доверия держат эти
+# политики и сервисные bearer-токены пар (ADR-0023).
+#
+# Только ingress: egress не ограничиваем (DNS, CNPG, Valkey, выходы api в
+# интернет за MAX/ЮKassa/Telegram не ломаются).
+#
+# Кто кому нужен (docs/services.md):
+#   * api:8085 (внутренние контуры) — периферия namespace: webui
+#     (WEBUI_API_URL), ops (TRANSPORT_API_URL), dialog-service
+#     (DIALOG_TOOLS_URL), bot-telegram/bot-max (TRANSPORT_API_URL),
+#     billing-driver-yookassa (сигнал в api). mail-relay не нужен: api ходит
+#     в него, а не наоборот (и MAIL_RELAY_URL в dev пуст);
+#   * dialog-service:8086 (POST /input, /healthz, /livez) — только api;
+#   * webui:18091 (сейчас через sidecar) и 8091 (после его снятия) — только
+#     Cilium Gateway (identity reserved:ingress, проверено cilium-dbg monitor
+#     26.12.2026: identity ingress->webui);
+#   * api:8080 — Cilium Gateway (публичные /arrival,/cancel,/media),
+#     VMAgent из monitoring (скрейп /metrics), kubelet (пробы /healthz,
+#     /livez, identity host);
+#   * ops:8090 — только kubelet (пробы).
+#
+# Пробы kubelet приходят с локальной ноды (identity host), поэтому host
+# разрешён точечно на порты проб. Всё остальное (поды других namespace,
+# включая monitoring, кроме скрейпа api:8080) закрыто.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: raspisatr-api-internal
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  description: "api: внутренние контуры 8085 — только периферия namespace; 8080 — Gateway, скрейп monitoring, пробы kubelet"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-api
+  ingress:
+    # Внутренние контуры (transports/dialog/ops/billing/webui-bff).
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - dev-raspisatr
+            - key: app.kubernetes.io/name
+              operator: In
+              values:
+                - raspisatr-webui
+                - raspisatr-ops
+                - raspisatr-dialog-service
+                - raspisatr-bot-telegram
+                - raspisatr-bot-max
+                - raspisatr-billing-driver-yookassa
+      toPorts:
+        - ports:
+            - port: "8085"
+              protocol: TCP
+    # Публичные пути Gateway (/arrival/*, /cancel/*, /media/*).
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    # Скрейп /metrics (ServiceMonitor/VMServiceScrape, VMAgent в monitoring).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    # Пробы kubelet (readiness /healthz, liveness /livez).
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: raspisatr-dialog
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  description: "dialog-service:8086 — только поды api и пробы kubelet"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-dialog-service
+  ingress:
+    # POST /input и tools-вызовы от api (DIALOG_ENGINE_URL).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: dev-raspisatr
+            app.kubernetes.io/name: raspisatr-api
+      toPorts:
+        - ports:
+            - port: "8086"
+              protocol: TCP
+    # Пробы kubelet (/healthz, /livez).
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8086"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: raspisatr-webui
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  description: "webui: 18091 (sidecar) и 8091 — только Cilium Gateway и пробы kubelet"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-webui
+  ingress:
+    # Gateway: /app*, /static*, /calendar/* (identity reserved:ingress).
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "18091"
+              protocol: TCP
+            - port: "8091"
+              protocol: TCP
+    # Пробы kubelet (/healthz, /livez на прокси-порту).
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "18091"
+              protocol: TCP
+            - port: "8091"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: raspisatr-ops
+  namespace: dev-raspisatr
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  description: "ops:8090 — только пробы kubelet (/healthz, /livez)"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: raspisatr-ops
+  ingress:
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8090"
+              protocol: TCP

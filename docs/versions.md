@@ -1965,6 +1965,57 @@ k8s/hw-monitoring/smartctl-exporter.yaml`, перекат DaemonSet
 `smartctl_device_smart_status=1` по-прежнему отдаются для `sda` (`nuc1`,
 `nuc2`) и `nvme0` (`nuc3`). Среднее потребление CPU 3–6m, память 15–29Mi.
 
+### 2026-12-26 — Снятие sidecar-прокси в `dev-raspisatr` (`remove-raspisatr-sidecar-proxy`)
+
+**Пины:** образы `raspisatr/*` — тег `v0.9.0-26-g20ee5dd` (registry
+`192.168.88.210:5000`, = HEAD `raspisatr` `20ee5dd`, включает change
+`86-cluster-runtime` / коммит `9de7511`: проверка «только с петли» снята,
+`X-Real-IP` принимается с любого адреса, `/livez` у всех бинарей,
+`/healthz` у `dialog-service`); `library/nginx-unprivileged:1.29-alpine`
+(`sha256:805970…`) остался только для sidecar'а `webui`.
+
+**Что сделано** (вариант A design D-4 — выбор оператора 26.12.2026):
+
+- `k8s/raspisatr/api.yaml`: контейнер `proxy`/том `proxy-conf`/порт `18085`
+  удалены, `TRANSPORT_ADDR: ":8085"` (pod-IP), `containerPort: 8085`,
+  Service `internal` `8085 → 8085`, пробы `httpGet /healthz:8080` (readiness)
+  и `/livez:8080` (liveness), `timeoutSeconds: 12`;
+- `k8s/raspisatr/dialog-service.yaml`: без `proxy`, `DIALOG_HTTP_ADDR:
+  ":8086"`, пробы `httpGet /healthz:8086` / `/livez:8086` вместо
+  `tcpSocket` на прокси, Service `8086 → 8086`;
+- `k8s/raspisatr/ops.yaml`: liveness `/livez:8090`, readiness
+  `/healthz:8090`, `timeoutSeconds: 12`;
+- `k8s/raspisatr/configmaps.yaml`: из `raspisatr-proxy` остался только
+  `webui.conf`; `webui` со своим sidecar (`18091 → 8091`) не тронут — без
+  него теряется `X-Real-IP` (Gateway ставит только `X-Forwarded-For`, а
+  `CiliumGatewayClassConfig` заголовки менять не умеет); снятие — после
+  app-change в `raspisatr`;
+- новый `k8s/raspisatr/network-policy.yaml`: 4 `CiliumNetworkPolicy`
+  (источники — `raspisatr/docs/services.md`): `api:8085` — только
+  периферия namespace (`webui`, `ops`, `dialog-service`, `bot-telegram`,
+  `bot-max`, `billing-driver-yookassa`), `dialog-service:8086` — только
+  `api`, `api:8080` — Gateway (`reserved:ingress`) + скрейп `monitoring` +
+  пробы `host`, `webui:18091`/`8091` — Gateway + пробы `host`, `ops:8090`
+  — только пробы `host`.
+
+**Проверено** (26.12.2026, живой кластер): `kubectl apply -f
+k8s/raspisatr/network-policy.yaml` → 4 политики `VALID=True`; `kubectl apply
+-f /tmp/raspisatr.yaml` (рендер `kubectl kustomize k8s/raspisatr`) —
+`api`/`dialog-service`/`ops` перекатились (`maxUnavailable: 1`), поды
+`1/1`, по одному контейнеру (`api=api`, `dialog-service=dialog-service`,
+`webui=webui,proxy`); `kubectl -n dev-raspisatr get cm raspisatr-proxy
+-o jsonpath='{.data}'` → только `webui.conf`; Service'ы
+`api=8080->8080,8085->8085`, `dialog-service=8086->8086`; пробы
+`/healthz`/`/livez` на портах юнитов (логи `api`/`ops`/`webui` — `200`);
+периметр (временные busybox-поды с метками периферии): webui→`api:8085`
+`200 {"status":"ok"}`, webui→`dialog:8086` и `api:8080` — timeout; api→
+`dialog:8086` — `200`; `monitoring`→`api:8085`/`dialog:8086` — timeout;
+скрейп `api:8080/metrics` из `monitoring` — `200`, `up{namespace="dev-raspisatr",service="api"}`
+= `1` для обоих подов; публичный вход `https://raspisatr.homelab.rupreht.ru/app/login`
+— `200`, POST логина — `200`; повторный `kubectl apply -f /tmp/raspisatr.yaml`
+— `unchanged` (кроме hook-Job'ов `raspisatr-migrate`/`-crm`, пересозданных
+под новый тег: `kubectl delete job` + apply, оба `Complete`).
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
