@@ -310,6 +310,28 @@ kubectl delete -f cilium-gateway-class-config.yaml --ignore-not-found
 gRPC-web через Gateway снова отвечает `404`; Argo CD, Gateway/HTTPRoute, DNS
 и сертификаты не затрагиваются (проверено 21.12.2026).
 
+## Метрики cilium-agent (:9962)
+
+Change `network-and-power-monitoring`: в `values.yaml` включён блок
+`prometheus` (`enabled: true`, `port: 9962`, `serviceMonitor.enabled: true`,
+`labels.release: monitoring`, `interval: 30s`) — чарт добавляет порт
+`prometheus` в `cilium-agent`, headless Service `kube-system/cilium-agent`
+(порт `metrics`) и ServiceMonitor `kube-system/cilium-agent`. VMAgent
+`scraper` скрейпит цель (`job="cilium-agent"`, метка `node`) в
+VictoriaMetrics; метрики нужны для алерта `CiliumDropRateHigh`
+(`k8s/monitoring/network-alerts.yaml`) и дашборда «Network Health (NUC8)».
+
+```bash
+kubectl -n kube-system get servicemonitor cilium-agent
+kubectl -n kube-system get svc cilium-agent          # headless, 9962/TCP
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=count(up{job="cilium-agent"})'   # 3 (nuc1/nuc2/nuc3)
+```
+
+Порт 9962 — `containerPort`/`hostPort` на нодах (как `:9965` у Hubble),
+снаружи не публикуется; откат — убрать блок `prometheus` из `values.yaml` и
+повторить `helm upgrade --install cilium cilium/cilium --version 1.20.5 -n kube-system -f k8s/cilium/values.yaml`.
+
 ## Hubble (потоковая видимость, метрики и UI)
 
 Change `hubble-observability`. `hubble.enabled` и mTLS (`auto.method: helm`)

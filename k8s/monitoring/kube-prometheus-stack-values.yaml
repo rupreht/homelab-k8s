@@ -351,6 +351,69 @@ prometheus-node-exporter:
       cpu: 30m
       memory: 64Mi
 
+  # RAPL (питание package/core/uncore/dram/psys): energy_uj в sysfs — 0400 root,
+  # поэтому коллектор `rapl` молчал (0 серий). Штатный permissionInitContainer
+  # чарта 6.0.1 (fixes.rapl) от root делает chown root:<runAsGroup=65534> и
+  # chmod g+r для energy_uj — node-exporter остаётся не-root (65534, drop ALL).
+  # Образ по умолчанию — quay.io/prometheus/busybox:latest (плавающий тег,
+  # запрещён и не запечён) → pinned busybox 1.38.0 из images/common/images.list.
+  permissionInitContainer:
+    image:
+      registry: docker.io
+      repository: library/busybox
+      tag: 1.38.0
+      sha: 850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+      pullPolicy: IfNotPresent
+    fixes:
+      rapl: true
+
+  # Textfile-коллектор (openspec/changes/network-and-power-monitoring, design
+  # «Решение 2»): sidecar busybox пишет node_wifi_* / node_netdev_* в общий
+  # emptyDir, node-exporter читает их штатным textfile-коллектором.
+  # hostNetwork пода даёт sidecar netns хоста → /proc/net/wireless видит Wi-Fi
+  # ноды; /host/sys (ro) — счётчики NIC и BQL-очередь. Пакеты на ноды не
+  # ставятся (iw/ethtool/tc не нужны).
+  extraArgs:
+    - --collector.textfile.directory=/run/prometheus
+  sidecarVolumeMount:
+    - name: textfile
+      mountPath: /run/prometheus
+      readOnly: false
+  sidecarHostVolumeMounts:
+    # имя volume не `sys` — оно уже занято основным контейнером (hostPath /sys)
+    - name: host-sys
+      hostPath: /sys
+      mountPath: /host/sys
+      readOnly: true
+  configmaps:
+    - name: node-exporter-textfile-scripts
+      mountPath: /scripts
+  sidecars:
+    - name: textfile-collector
+      image: docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+      command: ["/bin/sh", "/scripts/collect.sh"]
+      # root нужен только чтобы читать energy_uj (owner root) и файлы sysfs;
+      # capabilities не требуются (drop ALL), ФС только для чтения.
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        runAsNonRoot: false
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 32Mi
+      volumeMounts:
+        - name: node-exporter-textfile-scripts
+          mountPath: /scripts
+          readOnly: true
+
 # kube-state-metrics: без PVC.
 kube-state-metrics:
   resources:

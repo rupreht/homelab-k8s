@@ -1,0 +1,98 @@
+# ConfigMap со скриптом textfile-коллектора node-exporter (openspec/changes/
+# network-and-power-monitoring, design «Решение 2»).
+#
+# Назначение: собрать метрики, которых нет в стандартных коллекторах
+# node-exporter, из procfs/sysfs хоста и отдать их через штатный
+# textfile-коллектор (`--collector.textfile.directory=/run/prometheus`):
+#   * Wi-Fi (/proc/net/wireless): уровень/шум/качество, потери retry/misc,
+#     пропущенные beacon — node_wifi_*;
+#   * дополнительные счётчики NIC (/sys/class/net/<dev>/statistics):
+#     rx_crc/rx_length/rx_over/rx_missed/tx_aborted/tx_window/tx_heartbeat —
+#     node_netdev_*_total;
+#   * реальная глубина очереди передачи BQL (byte_queue_limits):
+#     inflight/limit/stall_cnt — node_netdev_tx_queue_*.
+#
+# Почему так: на нодах нет iw/ethtool/tc/conntrack-tools и ставить пакеты в
+# закрытом контуре нельзя; procfs/sysfs читаются без привилегий (скрипт
+# запускается busybox sidecar'ом в поде node-exporter с hostNetwork, поэтому
+# /proc/net/wireless — это netns хоста). Фильтр устройств eno*/enp*/eth*/wl*
+# отсекает lo/cilium_*/lxc* (иначе десятки лишних серий на ноду).
+#
+# Применение (идемпотентно, ДО helm upgrade monitoring):
+#   kubectl apply -f k8s/monitoring/node-textfile-collector.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: node-exporter-textfile-scripts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: prometheus-node-exporter
+    app.kubernetes.io/part-of: homelab
+data:
+  collect.sh: |
+    #!/bin/sh
+    # Цикл раз в 30s (совпадает с интервалом скрейпа); запись атомарная:
+    # *.prom.tmp -> mv node_extra.prom, чтобы node-exporter не читал полуфайл.
+    set -u
+
+    OUT_DIR="/run/prometheus"
+    SYS="/host/sys"
+    WIRELESS="/proc/net/wireless"
+    TMP="$OUT_DIR/.node_extra.prom.tmp"
+    OUT="$OUT_DIR/node_extra.prom"
+    INTERVAL="${INTERVAL:-30}"
+
+    collect() {
+      : > "$TMP"
+
+      # --- Wi-Fi: /proc/net/wireless -------------------------------------
+      # Колонки: face status link level noise nwid crypt frag retry misc beacon
+      # level/noise приходят с точкой ("-44.") — awk приводит к числу;
+      # noise = -256 означает «нет данных» и пропускается.
+      if [ -r "$WIRELESS" ]; then
+        awk -v out="$TMP" '
+          NR > 2 && NF >= 11 {
+            dev = $1; sub(/:$/, "", dev)
+            link = $3 + 0; level = $4 + 0; noise = $5 + 0
+            retry = $9 + 0; misc = $10 + 0; beacon = $11 + 0
+            printf "node_wifi_link_quality_ratio{device=\"%s\"} %s\n", dev, link >> out
+            if (level < 0 && level > -200) printf "node_wifi_level_dbm{device=\"%s\"} %s\n", dev, level >> out
+            if (noise < 0 && noise > -200) printf "node_wifi_noise_dbm{device=\"%s\"} %s\n", dev, noise >> out
+            printf "node_wifi_discards_retry_total{device=\"%s\"} %s\n", dev, retry >> out
+            printf "node_wifi_discards_misc_total{device=\"%s\"} %s\n", dev, misc >> out
+            printf "node_wifi_missed_beacons_total{device=\"%s\"} %s\n", dev, beacon >> out
+          }' "$WIRELESS"
+      fi
+
+      # --- NIC: доп. счётчики и BQL-очередь ------------------------------
+      for dev in $(ls "$SYS/class/net" 2>/dev/null); do
+        case "$dev" in eno*|enp*|eth*|wl*) ;; *) continue ;; esac
+        sdir="$SYS/class/net/$dev/statistics"
+        for m in rx_crc_errors rx_length_errors rx_over_errors rx_missed_errors \
+                 tx_aborted_errors tx_window_errors tx_heartbeat_errors; do
+          [ -r "$sdir/$m" ] || continue
+          v=$(cat "$sdir/$m" 2>/dev/null) || continue
+          printf 'node_netdev_%s_total{device="%s"} %s\n' "$m" "$dev" "$v" >> "$TMP"
+        done
+        bql="$SYS/class/net/$dev/queues/tx-0/byte_queue_limits"
+        if [ -d "$bql" ]; then
+          for pair in \
+            inflight:node_netdev_tx_queue_inflight_bytes \
+            limit:node_netdev_tx_queue_limit_bytes \
+            stall_cnt:node_netdev_tx_queue_stall_total; do
+            f="${pair%%:*}"; name="${pair#*:}"
+            [ -r "$bql/$f" ] || continue
+            v=$(cat "$bql/$f" 2>/dev/null) || continue
+            printf '%s{device="%s"} %s\n' "$name" "$dev" "$v" >> "$TMP"
+          done
+        fi
+      done
+
+      chmod 0644 "$TMP" 2>/dev/null || true
+      mv -f "$TMP" "$OUT"
+    }
+
+    while true; do
+      collect || true
+      sleep "$INTERVAL"
+    done

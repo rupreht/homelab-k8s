@@ -31,7 +31,7 @@ change `openspec/changes/hubble-observability/`.
 | Файл | Назначение |
 |---|---|
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
-| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, вход в Grafana через Keycloak OIDC (`grafana.ini.auth.generic_oauth`: issuer `https://sso.homelab.rupreht.ru`, роли `k8s-admins` → Admin, `grafana-users` → Viewer, `role_attribute_strict`, `allow_sign_up`; `server.root_url: https://grafana.homelab.rupreht.ru/`; `envFromSecret: grafana-oauth`; CA `ISRG Root X1` через `extraConfigmapMounts` → `/etc/grafana/certs`; change `open-external-grafana-sso`), Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`) |
+| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, вход в Grafana через Keycloak OIDC (`grafana.ini.auth.generic_oauth`: issuer `https://sso.homelab.rupreht.ru`, роли `k8s-admins` → Admin, `grafana-users` → Viewer, `role_attribute_strict`, `allow_sign_up`; `server.root_url: https://grafana.homelab.rupreht.ru/`; `envFromSecret: grafana-oauth`; CA `ISRG Root X1` через `extraConfigmapMounts` → `/etc/grafana/certs`; change `open-external-grafana-sso`), Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`); RAPL (`permissionInitContainer.fixes.rapl: true` + pinned `busybox:1.38.0`), textfile-sidecar `textfile-collector` (Wi-Fi/NIC/BQL), `extraArgs --collector.textfile.directory=/run/prometheus` (change `network-and-power-monitoring`) |
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
 | `victoriametrics.yaml` | CR `VMCluster` `metrics` (2× vmstorage по 10Gi на `nuc1`/`nuc2`, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane |
 | `patch-kubeadm-config-metrics.py` | Идемпотентный патч `kube-system/kubeadm-config` (`ClusterConfiguration`): `scheduler.extraArgs`/`controllerManager.extraArgs` `bind-address=0.0.0.0`, `etcd.local.extraArgs` `listen-metrics-urls=http://0.0.0.0:2381` (сохраняется при `kubeadm upgrade`); бэкап в `/tmp/kubeadm-config-<timestamp>.yaml` |
@@ -44,6 +44,10 @@ change `openspec/changes/hubble-observability/`.
 | `hubble-ui-route.yaml` | LAN-вход Hubble UI: HTTPRoute `hubble-http-redirect` (301 → https) и `hubble` (`https-hubble` → Service `kube-system/hubble-ui:80`) + `ReferenceGrant` `kube-system/hubble-ui-monitoring` (разрешает HTTPRoute из `monitoring` ссылаться на Service `hubble-ui`) |
 | `hubble-alerts.yaml` | `PrometheusRule` `monitoring/hubble-alerts` (`release: monitoring`, группа `hubble.rules`): `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh` (severity `warning`); метрики Hubble — ServiceMonitor'ы Cilium `kube-system/hubble` (9965) и `kube-system/hubble-relay` (9966) с `release=monitoring` |
 | `node-memory-alerts.yaml` | `PrometheusRule` `monitoring/node-memory-alerts` (`release: monitoring`, группа `node-memory.rules`): `NodeMemoryAvailableLow` (`MemAvailable < 500MiB` 5m, с меткой `node` через `kube_node_info`), `NodePodFailed` (Failed-поды на ноде 2m), `MonitoringDaemonSetDegraded` (`node-exporter`/`otel-agent` не готовы 5m); все `warning` |
+| `node-textfile-collector.yaml` | ConfigMap `monitoring/node-exporter-textfile-scripts` со скриптом `collect.sh` (busybox `sh`+`awk`) для sidecar `textfile-collector` в поде node-exporter: `/proc/net/wireless` → `node_wifi_*` (level/noise/quality, retry/misc, missed beacons), `/host/sys/class/net/*/statistics` → `node_netdev_{rx_crc,rx_length,rx_over,rx_missed,tx_aborted,tx_window,tx_heartbeat}_errors_total`, `byte_queue_limits` → `node_netdev_tx_queue_{inflight,limit}_bytes`/`stall_total`; фильтр устройств `eno*|enp*|eth*|wl*` (change `network-and-power-monitoring`) |
+| `network-alerts.yaml` | `PrometheusRule` `monitoring/network-monitoring.rules` (`release: monitoring`): группы `network-interface.rules` (ошибки/дропы внешних интерфейсов, NIC-счётчики, BQL stall), `network-stack.rules` (softnet dropped/squeezed/backlog, conntrack > 80%, TCP retrans > 5%), `network-wifi.rules` (сигнал < -75 dBm, ретраи, missed beacons, `WifiMetricsAbsent`), `network-cilium.rules` (`CiliumDropRateHigh`, `CiliumAgentMetricsTargetDown`); все `warning` (change `network-and-power-monitoring`) |
+| `network-dashboard.json` | Grafana-дашборд «Network Health (NUC8)» (uid `nuc8-network-health`) — чистый JSON, единственный источник истины: внешние интерфейсы (трафик, ошибки/дропы, NIC-счётчики, BQL-очередь), Wi-Fi (сигнал, качество, ретраи/beacon), softnet/conntrack/TCP, дропы Cilium (change `network-and-power-monitoring`) |
+| `import-dashboard.sh` | Идемпотентный импорт дашборда «Network Health (NUC8)» в Grafana через HTTP API (`POST /api/dashboards/db`, `overwrite: true`), пароль из Secret `grafana-admin` |
 | `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
 | `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`, `hubble.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
 | `README.md` | этот файл |
@@ -185,6 +189,10 @@ helm repo add grafana https://grafana.github.io/helm-charts
 helm repo add grafana-community https://grafana-community.github.io/helm-charts
 helm repo add vm https://victoriametrics.github.io/helm-charts
 helm repo update
+
+# 4.0) ConfigMap со скриптом textfile-коллектора — ОБЯЗАТЕЛЬНО ДО helm upgrade
+#      monitoring: values монтируют его в sidecar node-exporter
+kubectl apply -f k8s/monitoring/node-textfile-collector.yaml
 
 # 4) kube-prometheus-stack (в закрытом контуре: /opt/offline/charts/kube-prometheus-stack-96.8.1.tgz)
 helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
@@ -798,6 +806,62 @@ https://grafana.homelab.lan/logout` → `302` на
 `DELETE /api/admin/users/<userId>` (id — из `/api/org/users`), для Keycloak —
 `DELETE /admin/realms/homelab/users/{id}`.
 
+### Сеть, питание (RAPL), Wi-Fi/NIC-телеметрия и метрики Cilium
+
+Change `network-and-power-monitoring` (после `helm upgrade` monitoring и cilium):
+
+```bash
+# 1) node-exporter: 2 контейнера (node-exporter + textfile-collector) на каждой ноде
+kubectl -n monitoring get ds monitoring-prometheus-node-exporter   # DESIRED 3 READY 3
+kubectl -n monitoring get pods -l app.kubernetes.io/name=prometheus-node-exporter \
+  -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{range .spec.containers[*]}{.name}{","}{end}{"\n"}{end}'
+# nuc1 node-exporter,textfile-collector
+
+# 2) RAPL: пакет/psys по 3 ноды, core — 3, dram/uncore — 2 (только nuc1/nuc2)
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=count by (__name__)({__name__=~"node_rapl_.*_joules_total"})'
+# package=3, psys=3, core=3, dram=2, uncore=2
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=sum by (instance)(rate(node_rapl_package_joules_total[5m]))'
+# 3 серии, ватты > 0 (27.12.2026: 11.2 / 5.5 / 2.3 Вт)
+
+# 3) textfile-метрики (Wi-Fi, NIC, BQL)
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=node_wifi_level_dbm'
+# 3 серии: wlp0s20f3 (nuc1/nuc2), wlo1 (nuc3), значения -42..-48
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=node_netdev_rx_crc_errors_total{device="eno1"}'
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=node_netdev_tx_queue_limit_bytes{device="eno1"}'
+# по 3 серии; limit > 0, inflight >= 0, stall_total = 0
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=time() - timestamp(node_wifi_level_dbm)'
+# возраст серий < 60 секунд
+
+# 4) метрики cilium-agent (:9962)
+kubectl -n kube-system get servicemonitor cilium-agent   # AGE > 0
+kubectl -n kube-system get svc cilium-agent             # headless, 9962/TCP
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=count(up{job="cilium-agent"})'
+# 3
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/series' \
+  --data-urlencode 'match[]=cilium_drop_count_total' --data-urlencode 'start=-15m'
+# непустой список (reason=..., direction=..., node=nuc1/nuc2/nuc3)
+
+# 5) правила алертов
+kubectl -n monitoring get vmrule network-monitoring.rules   # STATUS operational
+kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
+curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+  select(.name | startswith("network-")) | .rules[] | [.name,.health] | @tsv'
+# 18 правил, все health=ok, в штате state=inactive
+
+# 6) дашборды
+k8s/monitoring/import-dashboard.sh     # OK: uid: nuc8-network-health
+k8s/hw-monitoring/import-dashboard.sh  # OK: uid: nuc8-hardware-health (version 2 — + панели RAPL)
+```
+
+**Ожидаемо (проверено 27.12.2026):** `node_rapl_*` — 5 имён метрик;
+`node_wifi_level_dbm` — 3 серии (`-46`/`-45`/`-42`);
+`node_netdev_tx_queue_limit_bytes{device="eno1"}` — 3 серии
+(`15140`/`30634`/`21953`); `count(up{job="cilium-agent"})` = `3`;
+`network-monitoring.rules` — `operational`, все 18 правил `health=ok`.
+
 ## Как приложению отправлять телеметрию (OTLP)
 
 Внутрикластерный контракт приёма (ClusterIP, наружу не публикуется):
@@ -946,6 +1010,10 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Вход через Keycloak: после ошибки Envoy 502/503 | после `helm upgrade` Gateway/monitoring ещё не заметили новые эндпоинты или Grafana не готова (`kubectl -n monitoring get sts grafana`); повторить через 5–10 с |
 | Пользователь удалён из Keycloak, а в Grafana остался | осознанный trade-off автосоздания (`allow_sign_up: true`, `skip_org_role_sync: false`): удалить руками `DELETE /api/admin/users/<userId>` |
 | `nuc3` под memory pressure / OOM | на `nuc3` только `vmstorage` (limit 768Mi), Tempo (limit 512Mi) и DaemonSet'ы; stateless-компоненты VM/Alertmanager закреплены на `nuc1`/`nuc2`; при давлении — снизить limits Tempo/`vmstorage` |
+| `helm upgrade monitoring` → `volumes: duplicate entries for key [name="sys"]` | `sidecarHostVolumeMounts[].name` не должен совпадать с volume основного контейнера (`sys`/`proc`/`root`): в values используется `host-sys` |
+| `node_rapl_*` = 0 серий, в логах node-exporter `Can't access energy_uj` | не отработал init-контейнер `permission-fix`: проверить `permissionInitContainer.fixes.rapl: true` и образ busybox в values; после `helm upgrade` — `kubectl -n monitoring logs ds/monitoring-prometheus-node-exporter -c node-exporter \| rg -i rapl`; права: `ls -l /sys/devices/virtual/powercap/intel-rapl/intel-rapl:0/energy_uj` → `root:nogroup 0440` (gid 65534) |
+| `node_wifi_*`/`node_netdev_*` нет, `WifiMetricsAbsent` | проверить sidecar: `kubectl -n monitoring get pods -l app.kubernetes.io/name=prometheus-node-exporter` (2 контейнера), `kubectl -n monitoring logs <pod> -c textfile-collector`; ConfigMap `node-exporter-textfile-scripts` должен существовать до `helm upgrade`; `--collector.textfile.directory=/run/prometheus` в args node-exporter |
+| `cilium_drop_count_total` пуст, `up{job="cilium-agent"}` = 0 | в `k8s/cilium/values.yaml` нет `prometheus.enabled: true` / `serviceMonitor.enabled: true` с `release: monitoring`; применить `helm upgrade --install cilium cilium/cilium --version 1.20.5 -n kube-system -f k8s/cilium/values.yaml` и проверить `kubectl -n kube-system get servicemonitor cilium-agent` |
 
 ## Удаление
 
@@ -1070,6 +1138,24 @@ kubectl -n monitoring delete secret grafana-oauth configmap grafana-oauth-ca --i
 всегда); клиент `grafana`/группа `grafana-users` в `realm-homelab.json` (чтобы
 применить повторно) и в живом realm, если не удалены (бездействуют); записи в
 журнале `docs/versions.md`.
+
+### Откат network-and-power-monitoring (сеть, RAPL, Wi-Fi/NIC, метрики Cilium)
+
+```bash
+kubectl delete -f k8s/monitoring/network-alerts.yaml --ignore-not-found
+# убрать из k8s/monitoring/kube-prometheus-stack-values.yaml блоки
+# prometheus-node-exporter.{permissionInitContainer,extraArgs,sidecarVolumeMount,
+#   sidecarHostVolumeMounts,configmaps,sidecars} и повторить helm upgrade monitoring
+# убрать из k8s/cilium/values.yaml блок prometheus и повторить helm upgrade cilium
+kubectl delete configmap -n monitoring node-exporter-textfile-scripts --ignore-not-found
+# дашборд — через API Grafana:
+PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+curl -s -u "admin:$PASS" -X DELETE 'https://grafana.homelab.lan/api/dashboards/uid/nuc8-network-health'
+```
+
+Остаётся после отката: метрики в VictoriaMetrics (исчезнут по retention 15d),
+права `energy_uj` `root:65534 0440` (безвредно, сбрасываются при перезагрузке
+ноды), Service `cilium-agent`/ServiceMonitor удаляются `helm upgrade`.
 
 ### Полное удаление стека
 

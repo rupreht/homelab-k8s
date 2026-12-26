@@ -1,0 +1,283 @@
+# Правила алертов по сети нод NUC8 (openspec/changes/network-and-power-monitoring,
+# design «Решение 4»).
+#
+# Назначение: VMAlert `ruler` загружает PrometheusRule с меткой release=monitoring
+# (оператор VictoriaMetrics конвертирует его в VMRule) и доставляет алерты в
+# Alertmanager → Telegram (receiver `alerts`).
+#
+# Источники метрик (сверено с живым кластером 27.12.2026):
+#   * node-exporter netdev/netclass: node_network_{receive,transmit}_{errs,drop}_total,
+#     node_network_up/carrier_changes_total — метки device/instance (без node,
+#     имя ноды подтягивается из node_uname_info по instance);
+#   * textfile-коллектор node-exporter (k8s/monitoring/node-textfile-collector.yaml):
+#     node_wifi_level_dbm, node_wifi_discards_retry_total,
+#     node_wifi_missed_beacons_total, node_netdev_*_total (CRC/missed/aborted),
+#     node_netdev_tx_queue_stall_total (BQL);
+#   * node-exporter netstat/softnet/conntrack: node_softnet_{dropped,squeezed,backlog_len},
+#     node_nf_conntrack_entries{,_limit}, node_netstat_Tcp_{Retrans,Out}Segs;
+#   * cilium-agent :9962 (ServiceMonitor kube-system/cilium-agent, release=monitoring):
+#     cilium_drop_count_total{reason,direction,node} — метка `node` уже есть.
+#
+# Внешние интерфейсы: eno1 (приватная сеть 10.10.200.0/24), wlp0s20f3/wlo1
+# (дефолт-роут, LAN/VIP). Пороги стартовые для лаборатории (низкий трафик):
+# любой рост счётчиков ошибок/дропов — сигнал, `for` 5–15m отсекает одиночные
+# всплески.
+#
+# Исключения: `Policy denied.*` и `Unsupported L3 protocol` в
+# cilium_drop_count_total — штатные дропы (network policy и не-IP L3, например
+# ARP), не сбой (см. hubble-alerts.yaml про POLICY_DENIED).
+#
+# Применение (идемпотентно):
+#   kubectl apply -f k8s/monitoring/network-alerts.yaml
+#
+# Проверка:
+#   kubectl -n monitoring get vmrule network-monitoring.rules
+#   kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080
+#   curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+#     select(.name | startswith("network-")) | .rules[] | [.name,.health] | @tsv'
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: network-monitoring.rules
+  namespace: monitoring
+  labels:
+    release: monitoring
+    app.kubernetes.io/part-of: homelab
+spec:
+  groups:
+    # --- Внешние интерфейсы: ошибки/дропы, NIC-счётчики, очередь tx ---------
+    - name: network-interface.rules
+      rules:
+        - alert: NetworkInterfaceReceiveErrors
+          expr: >-
+            (increase(node_network_receive_errs_total{job="node-exporter",device=~"eno1|wl.*"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Ошибки приёма на {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "Рост node_network_receive_errs_total на {{ $value }} за 5 минут."
+
+        - alert: NetworkInterfaceTransmitErrors
+          expr: >-
+            (increase(node_network_transmit_errs_total{job="node-exporter",device=~"eno1|wl.*"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Ошибки передачи на {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "Рост node_network_transmit_errs_total на {{ $value }} за 5 минут."
+
+        - alert: NetworkInterfaceReceiveDrops
+          expr: >-
+            (increase(node_network_receive_drop_total{job="node-exporter",device=~"eno1|wl.*"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Потери приёма на {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "Рост node_network_receive_drop_total на {{ $value }} за 5 минут."
+
+        - alert: NetworkInterfaceTransmitDrops
+          expr: >-
+            (increase(node_network_transmit_drop_total{job="node-exporter",device=~"eno1|wl.*"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Потери передачи на {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "Рост node_network_transmit_drop_total на {{ $value }} за 5 минут."
+
+        - alert: NetworkNicRxErrors
+          expr: >-
+            (sum by(instance, device) (
+              increase({__name__=~"node_netdev_rx_(crc|length|over|missed)_errors_total",job="node-exporter"}[5m])
+            ) * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Аппаратные ошибки приёма NIC {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "CRC/length/over/missed ошибки выросли на {{ $value }} за 5 минут (textfile-коллектор)."
+
+        - alert: NetworkNicTxErrors
+          expr: >-
+            (sum by(instance, device) (
+              increase({__name__=~"node_netdev_tx_(aborted|window|heartbeat)_errors_total",job="node-exporter"}[5m])
+            ) * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Аппаратные ошибки передачи NIC {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "aborted/window/heartbeat ошибки выросли на {{ $value }} за 5 минут."
+
+        - alert: NetworkTxQueueStalled
+          expr: >-
+            (increase(node_netdev_tx_queue_stall_total{job="node-exporter"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Затор tx-очереди (BQL stall) на {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "Драйвер NIC фиксирует остановки очереди передачи (byte_queue_limits stall_cnt, +{{ $value }} за 5м)."
+
+    # --- Сетевой стек: softnet, conntrack, TCP-ретрансмиссии ----------------
+    - name: network-stack.rules
+      rules:
+        - alert: NetworkSoftnetDropped
+          expr: >-
+            (increase(node_softnet_dropped_total{job="node-exporter"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 0
+          for: 5m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Дропы softnet на CPU {{ $labels.cpu }} ({{ $labels.nodename }})"
+            description: "Ядро отбросило пакеты на входе (backlog переполнен): +{{ $value }} за 5 минут."
+
+        - alert: NetworkSoftnetSqueezed
+          # Порог 30 за 5м (>6/мин): на nuc1 cpu3 в фоне ~53 squeeze/час
+          # (Wi-Fi softirq) — rate > 0 шумел бы постоянно.
+          expr: >-
+            (increase(node_softnet_times_squeezed_total{job="node-exporter"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 30
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "softnet squeeze на CPU {{ $labels.cpu }} ({{ $labels.nodename }})"
+            description: "Обработчик не успевает за потоком пакетов (+{{ $value }} squeeze за 5 минут, порог 30)."
+
+        - alert: NetworkSoftnetBacklogHigh
+          expr: >-
+            (max by(instance) (node_softnet_backlog_len{job="node-exporter"})
+            * on(instance) group_left(nodename) node_uname_info) > 100
+          for: 5m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Высокая очередь приёма (softnet backlog) на {{ $labels.nodename }}"
+            description: "Максимальная длина backlog по CPU: {{ $value }} пакетов (порог 100)."
+
+        - alert: NetworkConntrackHigh
+          expr: >-
+            ((node_nf_conntrack_entries{job="node-exporter"}
+            / node_nf_conntrack_entries_limit{job="node-exporter"})
+            * on(instance) group_left(nodename) node_uname_info) > 0.8
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Таблица conntrack заполнена на {{ $labels.nodename }}"
+            description: "Занято более 80% лимита conntrack ({{ $value | humanizePercentage }})."
+
+        - alert: NetworkTCPRetransmitRateHigh
+          expr: >-
+            ((sum by(instance) (rate(node_netstat_Tcp_RetransSegs{job="node-exporter"}[5m]))
+            / clamp_min(sum by(instance) (rate(node_netstat_Tcp_OutSegs{job="node-exporter"}[5m])), 1))
+            * on(instance) group_left(nodename) node_uname_info) > 0.05
+          for: 15m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Высокая доля TCP-ретрансмиссий на {{ $labels.nodename }}"
+            description: "Доля ретрансмиссий к отправленным сегментам {{ $value | humanizePercentage }} за 5м (порог 5%)."
+
+    # --- Wi-Fi (textfile-коллектор: /proc/net/wireless) ---------------------
+    - name: network-wifi.rules
+      rules:
+        - alert: WifiSignalWeak
+          expr: >-
+            (min by(instance) (node_wifi_level_dbm{job="node-exporter"})
+            * on(instance) group_left(nodename) node_uname_info) < -75
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Слабый сигнал Wi-Fi на {{ $labels.nodename }}"
+            description: "Уровень сигнала {{ $value }} dBm ниже порога -75 dBm дольше 10 минут."
+
+        - alert: WifiRetriesIncreasing
+          expr: >-
+            (increase(node_wifi_discards_retry_total{job="node-exporter"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 10
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Рост Wi-Fi ретраев на {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "Отброшено при повторе передач: +{{ $value }} за 5 минут (порог 10)."
+
+        - alert: WifiMissedBeaconsIncreasing
+          expr: >-
+            (increase(node_wifi_missed_beacons_total{job="node-exporter"}[5m])
+            * on(instance) group_left(nodename) node_uname_info) > 5
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Пропущенные beacon Wi-Fi на {{ $labels.device }} ({{ $labels.nodename }})"
+            description: "Пропущено beacon: +{{ $value }} за 5 минут (порог 5)."
+
+        - alert: WifiMetricsAbsent
+          expr: absent(node_wifi_level_dbm{job="node-exporter"})
+          for: 30m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Метрики Wi-Fi отсутствуют в VictoriaMetrics"
+            description: >-
+              Нет ни одной серии `node_wifi_level_dbm{job="node-exporter"}`:
+              проверьте sidecar `textfile-collector` в поде node-exporter,
+              ConfigMap `node-exporter-textfile-scripts` и textfile-коллектор
+              (`--collector.textfile.directory=/run/prometheus`).
+
+    # --- Cilium (cilium-agent :9962) ----------------------------------------
+    - name: network-cilium.rules
+      rules:
+        - alert: CiliumDropRateHigh
+          expr: >-
+            sum by(node) (
+              rate(cilium_drop_count_total{reason!~"Policy denied.*|Unsupported L3 protocol"}[5m])
+            ) > 1
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Рост дропов Cilium на {{ $labels.node }}"
+            description: "Cilium отбрасывает более 1 пакета/с ({{ $value }}/с) по причинам, отличным от policy denied и не-IP L3."
+
+        - alert: CiliumAgentMetricsTargetDown
+          expr: up{job="cilium-agent"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Цель метрик cilium-agent недоступна ({{ $labels.node }})"
+            description: >-
+              VMAgent не может скрейпить `cilium-agent` :9962 на {{ $labels.node }}
+              дольше 10 минут; проверьте под cilium на ноде и порт 9962.

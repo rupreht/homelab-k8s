@@ -130,6 +130,23 @@ envoy:
       cpu: 500m
       memory: 256Mi
 
+# --- Метрики cilium-agent (:9962) -------------------------------------------
+# openspec/changes/network-and-power-monitoring, design «Решение 3».
+# enable-metrics=true в cilium-config уже есть, но порт 9962 и ServiceMonitor
+# чарт создаёт только при prometheus.enabled. Метрики нужны для алертов на
+# дропы Cilium (cilium_drop_count_total{reason,direction}) и дашборда
+# «Network Health (NUC8)». ServiceMonitor с меткой release=monitoring
+# подхватывает VMAgent scraper; Service cilium-agent — headless, снаружи не
+# публикуется (порт 9962 — containerPort/hostPort на нодах, как 9965).
+prometheus:
+  enabled: true
+  port: 9962
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: monitoring
+    interval: 30s
+
 # --- Hubble: потоковая видимость L3–L7 + метрики для алертов ---------------
 # openspec/changes/hubble-observability, design D1–D2/D5.
 # Сервер Hubble в cilium-agent уже включён (enable-hubble=true); здесь
