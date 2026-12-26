@@ -1,11 +1,12 @@
 # Юнит ops (Stage 1): фоновые циклы — пуринг журналов, retention тенантов,
 # перешифрование секретов, сверка каналов, guard приостановки. Своей
-# публичной поверхности не имеет: только /healthz на pod-IP:8090 (loopback-
-# guard'а нет — sidecar не нужен).
+# публичной поверхности не имеет: только /healthz и /livez на pod-IP:8090
+# (периметр — CiliumNetworkPolicy raspisatr-ops: только пробы kubelet).
 #
 # Почему так:
 #   * ops ходит в api только через внутренний контур (ADR-0023):
-#     TRANSPORT_API_URL=http://api:8085 (sidecar api → петля), bearer OPS_TOKEN;
+#     TRANSPORT_API_URL=http://api:8085 (слушатель api на pod-IP, периметр —
+#     CiliumNetworkPolicy raspisatr-api-internal), bearer OPS_TOKEN;
 #   * БД — та же (DATABASE_URL из raspisatr-dsn), мастер-ключ — файлом
 #     secrets.key в /run/credentials (D-7); CA CNPG — /etc/ssl/postgres;
 #   * один экземпляр: циклы не требуют лидерства (повторный запуск
@@ -73,12 +74,14 @@ spec:
               port: 8090
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 12
           livenessProbe:
             httpGet:
-              path: /healthz
+              path: /livez
               port: 8090
             initialDelaySeconds: 10
             periodSeconds: 20
+            timeoutSeconds: 12
           resources:
             requests:
               cpu: 50m
