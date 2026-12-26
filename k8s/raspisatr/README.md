@@ -15,10 +15,10 @@ CNPG/Valkey → PVC → данные).
 | --- | --- |
 | `kustomization.yaml` | сборка набора; `images` — тег один на все образы raspisatr (`1de5fdc`) + sidecar nginx-unprivileged по дайджесту |
 | `db-cluster.yaml` | CNPG `Cluster raspisatr-db` (2 инстанса, nuc1/nuc2, `topolvm-thin-retain`) + `Database` CR `raspisatr` и `raspisatrcrm` (pgcrypto) |
-| `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone: true` + `replicas: 1` — HA без шардирования и без прокси (1 primary + 1 реплика, operator-driven failover: метки `hyperspike.io/role=primary|replica`, `Service valkey:6379` селектит primary, `valkey-replicas:6379` — чтение с реплики; Sentinel/HAProxy не запускаются), `anonymousAuth`, PVC 1Gi retain на под (`valkey-data-valkey-0/-1`, `topolvm-thin-retain`), Cilium networkPolicy, ServiceMonitor `release: monitoring`; экспортёр `metrics`: requests 50m/32Mi, limits 1000m/64Mi на обоих подах (CPU-лимит 1000m — чтобы скрейп-всплеск экспортёра не троттлился: при 100m ~90% периодов CFS throttled, при 300m ~50%, change `fix-valkey-exporter-throttling-and-alert-pod`); change `valkey-ha-standalone-replicas` (пересоздание CR `delete valkey` + `apply` 24.12.2026: PVC-0 с Retain сохранён) |
+| `valkey.yaml` | Valkey (hyperspike.io/v1): `standalone: true` + `replicas: 1`, hard anti-affinity по hostname + `topologySpreadConstraints` (`maxSkew: 1`, `DoNotSchedule`) — primary и реплика не на одной ноде с первого старта, nodeAffinity `nuc1`/`nuc2` — HA без шардирования и без прокси (1 primary + 1 реплика, operator-driven failover: метки `hyperspike.io/role=primary|replica`, `Service valkey:6379` селектит primary, `valkey-replicas:6379` — чтение с реплики; Sentinel/HAProxy не запускаются), `anonymousAuth`, PVC 1Gi retain на под (`valkey-data-valkey-0/-1`, `topolvm-thin-retain`), Cilium networkPolicy, ServiceMonitor `release: monitoring`; экспортёр `metrics`: requests 50m/32Mi, limits 1000m/64Mi на обоих подах (CPU-лимит 1000m — чтобы скрейп-всплеск экспортёра не троттлился: при 100m ~90% периодов CFS throttled, при 300m ~50%, change `fix-valkey-exporter-throttling-and-alert-pod`); change `valkey-ha-standalone-replicas` (пересоздание CR `delete valkey` + `apply` 24.12.2026: PVC-0 с Retain сохранён) |
 | `configmaps.yaml` | несекретный env юнитов (`api`, `ops`, `dialog`, `webui`) + конфиги sidecar-прокси (`/etc/nginx/conf.d/default.conf`) |
-| `api.yaml` | Deployment api (2 реплики: pod-IP :8080 + внутренние контуры на 127.0.0.1:8085 через sidecar 18085) + Service `api` (8080 `http-metrics`, 8085 internal) |
-| `dialog-service.yaml` | Deployment dialog-service (2 реплики: петля 8086 через sidecar 18086) + Service `dialog-service:8086` |
+| `api.yaml` | Deployment api (2 реплики: pod-IP :8080 + внутренние контуры на 127.0.0.1:8085 через sidecar 18085; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`) + Service `api` (8080 `http-metrics`, 8085 internal) |
+| `dialog-service.yaml` | Deployment dialog-service (2 реплики: петля 8086 через sidecar 18086; hard anti-affinity по hostname + nodeAffinity `nuc1`/`nuc2`, `maxUnavailable: 1`) + Service `dialog-service:8086` |
 | `webui.yaml` | Deployment webui (1 реплика: петля 8091 через sidecar 18091; sidecar ставит `X-Real-IP` клиента из XFF Gateway) + Service `webui:8091` |
 | `ops.yaml` | Deployment ops (1 реплика; /healthz на pod-IP:8090) |
 | `disabled-units.yaml` | Deployment'ы `replicas: 0` для Stage 2/прода: `bot-telegram`, `bot-max`, `mail-relay`, `billing-driver-yookassa` |
@@ -184,6 +184,13 @@ curl -m 5 -o /dev/null -w '%{http_code}\n' https://raspisatr.homelab.rupreht.ru:
 kubectl -n dev-raspisatr port-forward svc/webui 8091:8091 &                                  # локальная проверка
 curl -s http://127.0.0.1:8091/healthz
 # метрики: target up в vmselect / дашборд «raspisatr (dev)» в Grafana
+# Распределение реплик (change fix-raspisatr-replica-anti-affinity): hard anti-affinity по hostname,
+# при выводе nuc1/nuc2 вторая реплика остаётся Pending, а не садится к первой на оставшуюся ноду
+kubectl -n dev-raspisatr get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,STATUS:.status.phase' | rg 'api-|dialog-service-|valkey-'
+kubectl -n dev-raspisatr get deploy api -o jsonpath='{.spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey}{"\n"}'
+kubectl -n dev-raspisatr get deploy api -o jsonpath='{.spec.strategy.rollingUpdate.maxUnavailable}{"\n"}'   # 1
+kubectl -n dev-raspisatr get valkey valkey -o jsonpath='{.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey}{"\n"}'
+kubectl -n dev-raspisatr get valkey valkey -o jsonpath='{.spec.topologySpreadConstraints[0]}{"\n"}'   # maxSkew 1, hostname, DoNotSchedule
 # Valkey HA (change valkey-ha-standalone-replicas): 2 пода primary/replica, метки ролей, PVC -0/-1, метрики
 kubectl -n dev-raspisatr get pod -l app.kubernetes.io/name=valkey -o custom-columns='N:.metadata.name,NODE:.spec.nodeName,READY:.status.containerStatuses[*].ready,ROLE:.metadata.labels.hyperspike\.io/role'   # valkey-0 primary (nuc1), valkey-1 replica (nuc2)
 kubectl -n dev-raspisatr get pvc | rg valkey   # valkey-data-valkey-0 (UID сохранён с 23.12.2026) и valkey-data-valkey-1 Bound 1Gi

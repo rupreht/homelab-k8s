@@ -20,8 +20,13 @@
 #     rdb+aof — данные переживают пересоздание пода; тома локальные (TopoLVM
 #     без репликации); при аварийном failover теряются записи, не доехавшие
 #     до реплики (асинхронная репликация), — сессии/счётчики восстанавливаются;
-#   * affinity только nuc1/nuc2 (nuc3 отгорожена taint); оператор разводит
-#     primary и реплику по разным нодам;
+#   * affinity: nodeAffinity только nuc1/nuc2 (nuc3 отгорожена taint) +
+#     hard podAntiAffinity по hostname; topologySpreadConstraints (maxSkew 1,
+#     DoNotSchedule, без labelSelector — оператор сам селектит поды этого
+#     кластера) — правило на первый старт: primary и реплика не могут
+#     случайно сесть на одну ноду (spec.affinity заменяет дефолтный
+#     preferred anti-affinity оператора; при выводе ноды под с локальным PVC
+#     остаётся Pending, а не делит ноду с напарником);
 #   * prometheus/serviceMonitor + метка release: monitoring — метрики обоих
 #     серверов собирает VMAgent `scraper`, алерты оператора работают.
 #
@@ -41,6 +46,12 @@ spec:
   image: 192.168.88.210:5000/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
   exporterImage: 192.168.88.210:5000/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
   affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: valkey
+          topologyKey: kubernetes.io/hostname
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
@@ -50,6 +61,14 @@ spec:
                 values:
                   - nuc1
                   - nuc2
+  # Явное правило распределения на первый старт (и при пересоздании пода):
+  # без labelSelector оператор сам селектит поды этого кластера; maxSkew 1
+  # и DoNotSchedule не дают второму поду встать на ноду, где уже есть первый
+  # (при выводе ноды — Pending, а не co-location).
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
   resources:
     requests:
       cpu: 100m
