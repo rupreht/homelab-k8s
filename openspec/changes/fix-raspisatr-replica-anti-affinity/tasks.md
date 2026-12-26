@@ -56,17 +56,27 @@
   k8s/valkey/examples/valkey-ha.yaml` → `configured (server dry run)`.
   **Выполнено**: пример и README обновлены, server dry-run — `configured
   (server dry run)`.
-- [ ] 3.2 Согласовать с оператором и перенести PVC реплики на `nuc1` (оба PVC
-  сейчас на `nuc2`): `kubectl -n dev-raspisatr delete pod valkey-1` →
-  `kubectl -n dev-raspisatr delete pvc valkey-data-valkey-1` → `kubectl apply
-  -f k8s/raspisatr/valkey.yaml`; проверка:
+- [x] 3.2 Согласовать с оператором и перенести PVC реплики на `nuc1`:
+  `kubectl apply` CR (рендер kustomize) → `valkey-1` Pending
+  (`topologySpreadConstraints`/`PodAntiAffinity` не пускают на `nuc2`, PVC на
+  `nuc2`) → `kubectl -n dev-raspisatr delete pod valkey-1` →
+  `kubectl -n dev-raspisatr delete pvc valkey-data-valkey-1`; проверка:
   `kubectl -n dev-raspisatr get pod -l app.kubernetes.io/name=valkey -o custom-columns='N:.metadata.name,NODE:.spec.nodeName,ROLE:.metadata.labels.hyperspike\.io/role'`
-  → `valkey-0` primary на `nuc2`, `valkey-1` replica на `nuc1`;
-  `kubectl -n dev-raspisatr get pvc | rg valkey` → оба `Bound`.
-- [ ] 3.3 Проверить HA Valkey после переноса:
+  → разные ноды, `kubectl -n dev-raspisatr get pvc | rg valkey` → оба `Bound`.
+  **Выполнено** (24.12.2026, по подтверждению оператора): после удаления
+  `valkey-1`/PVC оператор пересоздал PVC
+  `valkey-data-valkey-1` (`pvc-b2da1d9a…`) на `nuc1`, роли переехали:
+  `valkey-1` primary на `nuc1`, `valkey-0` replica на `nuc2`, `status.ready=true`,
+  оба PVC `Bound`; `topologySpreadConstraints` в поде — `maxSkew 1 /
+  kubernetes.io/hostname / DoNotSchedule` с селектором оператора
+  (`component/instance/name=valkey`).
+- [x] 3.3 Проверить HA Valkey после переноса:
   `kubectl -n dev-raspisatr exec valkey-0 -c valkey -- sh -c 'valkey-cli -h valkey.dev-raspisatr.svc.cluster.local -p 6379 SET ha:probe 1 && valkey-cli -h valkey.dev-raspisatr.svc.cluster.local -p 6379 GET ha:probe'`
   → `OK` / `1`; `valkey_cluster_ready{namespace="dev-raspisatr",name="valkey"}`
-  → `1`.
+  → `1`. **Выполнено** (24.12.2026): `SET/GET` через сервис primary →
+  `OK`/`1`; на primary `INFO replication`: `role:master`,
+  `connected_slaves:1`, `slave0` `valkey-0…` `state=online`, `lag=1`; CR
+  `status.ready=true`.
 
 ## 4. Документация и доводка
 
@@ -79,7 +89,8 @@
   компонентов обновлены.
 - [x] 4.2 Проверить `docs/plan.md` (топология/адреса не меняются) и
   `docs/versions.md` (образы/версии не меняются); зафиксировать факты
-  проверок в задачах.
+  проверок в задачах. **Выполнено**: топология, адреса и пины не менялись;
+  факты — в 2.4, 3.1–3.3.
 - [ ] 4.3 `openspec validate --all --strict` чистый; коммит в ветке
   `fix/raspisatr-replica-anti-affinity`.
 - [ ] 4.4 Архивировать change (`openspec archive
