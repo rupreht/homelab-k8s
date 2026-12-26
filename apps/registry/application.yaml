@@ -14,6 +14,10 @@
 # spec.volumeName (pvc-…) от контроллера PV — поле иммутабельно, в манифесте
 # его нет, без исключения Application вечно OutOfSync (VolumeName "" vs
 # pvc-…).
+#
+# RespectIgnoreDifferences=true — без него sync патчит PVC из манифеста
+# (volumeName: "") и падает: "spec is immutable after creation… for bound
+# claims" (syncPolicy.automated не задаётся, синк всё равно ручной).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -38,3 +42,6 @@ spec:
       namespace: registry
       jsonPointers:
         - /spec/volumeName
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true

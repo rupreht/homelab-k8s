@@ -130,7 +130,7 @@ spec:
 | `docker push` → `http: server gave HTTP response to HTTPS client` | не добавлен `insecure-registries` на рабочей машине |
 | На ноде `crictl pull 192.168.88.210:5000/...` → `https` ошибка | нет `hosts.toml` в `/etc/containerd/certs.d` — проверьте [`../../images/cloud/scripts/02-containerd.sh`](../../images/cloud/scripts/02-containerd.sh) |
 | `no space left on device` | thin-pool заполнен — удалите старые образы или расширьте пул (`lvextend`) |
-| ArgoCD `Application/registry` — `OutOfSync` по `PersistentVolumeClaim/registry-data` (`VolumeName ""` vs `pvc-…`) | после привязки PVC к PV контроллер проставляет иммутабельный `spec.volumeName`, которого нет в манифесте — в `apps/registry/application.yaml` добавлен `ignoreDifferences` по `/spec/volumeName` (после применения — `Synced`) |
+| ArgoCD `Application/registry` — `OutOfSync` по `PersistentVolumeClaim/registry-data` (`VolumeName ""` vs `pvc-…`) | после привязки PVC к PV контроллер проставляет иммутабельный `spec.volumeName`, которого нет в манифесте — в `apps/registry/application.yaml` добавлены `ignoreDifferences` по `/spec/volumeName` и `syncPolicy.syncOptions: RespectIgnoreDifferences=true`; если sync падает на `spec is immutable… for bound claims` (в аннотации PVC `kubectl.kubernetes.io/last-applied-configuration` остался `volumeName` от ручного `kubectl apply`) — удалить аннотацию: `kubectl -n registry annotate pvc registry-data kubectl.kubernetes.io/last-applied-configuration-`, затем sync → `Synced` |
 
 ## Удаление
 
