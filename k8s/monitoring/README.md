@@ -47,7 +47,9 @@ change `openspec/changes/hubble-observability/`.
 | `node-textfile-collector.yaml` | ConfigMap `monitoring/node-exporter-textfile-scripts` со скриптом `collect.sh` (busybox `sh`+`awk`) для sidecar `textfile-collector` в поде node-exporter: `/proc/net/wireless` → `node_wifi_*` (level/noise/quality, retry/misc, missed beacons), `/host/sys/class/net/*/statistics` → `node_netdev_{rx_crc,rx_length,rx_over,rx_missed,tx_aborted,tx_window,tx_heartbeat}_errors_total`, `byte_queue_limits` → `node_netdev_tx_queue_{inflight,limit}_bytes`/`stall_total`; фильтр устройств `eno*|enp*|eth*|wl*` (change `network-and-power-monitoring`) |
 | `network-alerts.yaml` | `PrometheusRule` `monitoring/network-monitoring.rules` (`release: monitoring`): группы `network-interface.rules` (ошибки/дропы внешних интерфейсов, NIC-счётчики, BQL stall), `network-stack.rules` (softnet dropped/squeezed/backlog, conntrack > 80%, TCP retrans > 5%), `network-wifi.rules` (сигнал < -75 dBm, ретраи, missed beacons, `WifiMetricsAbsent`), `network-cilium.rules` (`CiliumDropRateHigh`, `CiliumAgentMetricsTargetDown`); все `warning` (change `network-and-power-monitoring`) |
 | `network-dashboard.json` | Grafana-дашборд «Network Health (NUC8)» (uid `nuc8-network-health`) — чистый JSON, единственный источник истины: внешние интерфейсы (трафик, ошибки/дропы, NIC-счётчики, BQL-очередь), Wi-Fi (сигнал, качество, ретраи/beacon), softnet/conntrack/TCP, дропы Cilium (change `network-and-power-monitoring`) |
-| `import-dashboard.sh` | Идемпотентный импорт дашборда «Network Health (NUC8)» в Grafana через HTTP API (`POST /api/dashboards/db`, `overwrite: true`), пароль из Secret `grafana-admin` |
+| `import-dashboard.sh` | Идемпотентный импорт всех дашбордов каталога (`*-dashboard.json`: `nuc8-network-health`, `nuc8-bgp`) в Grafana через HTTP API (`POST /api/dashboards/db`, `overwrite: true`), пароль из Secret `grafana-admin`; можно передать конкретные файлы |
+| `bgp-alerts.yaml` | `PrometheusRule` `monitoring/bgp-monitoring.rules` (`release: monitoring`, группа `bgp.rules`): `CiliumBGPSessionDown` (`session_state == 0`, 2m, critical), `CiliumBGPNoAdvertisedRoutes` (0 анонсов при up-сессии, 10m), `CiliumBGPReconcileSlow` (p99 реконсиляции > 1s, 15m), `CiliumBGPMetricsAbsent` (30m); остальные — `warning` (change `bgp-monitoring`) |
+| `bgp-dashboard.json` | Grafana-дашборд «BGP (Cilium)» (uid `nuc8-bgp`): состояние BGP-сессий по нодам (Up/Down), сводка Up/всего, анонсированные и полученные маршруты, длительность и частота реконсиляции; источник — `cilium_bgp_control_plane_*` с `cilium-agent :9962` (change `bgp-monitoring`) |
 | `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
 | `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`, `hubble.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
 | `README.md` | этот файл |
@@ -852,9 +854,42 @@ curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
 # 18 правил, все health=ok, в штате state=inactive
 
 # 6) дашборды
-k8s/monitoring/import-dashboard.sh     # OK: uid: nuc8-network-health
+k8s/monitoring/import-dashboard.sh     # OK: uid: nuc8-bgp и uid: nuc8-network-health
 k8s/hw-monitoring/import-dashboard.sh  # OK: uid: nuc8-hardware-health (version 2 — + панели RAPL)
 ```
+
+### BGP (Cilium BGP Control Plane)
+
+Change `bgp-monitoring` (метрики `cilium_bgp_control_plane_*` с `:9962`
+скрейпятся с change `network-and-power-monitoring`):
+
+```bash
+# 1) Правила (4 алерта в группе bgp.rules)
+kubectl -n monitoring get vmrule bgp-monitoring.rules   # STATUS operational
+kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
+curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
+  select(.name=="bgp.rules") | .rules[] | [.name,.health,.state] | @tsv'
+# CiliumBGPSessionDown ok inactive
+# CiliumBGPNoAdvertisedRoutes ok inactive
+# CiliumBGPReconcileSlow ok inactive
+# CiliumBGPMetricsAbsent ok inactive
+
+# 2) Метрики: 3 сессии = 1 (Up), анонсы 5 маршрутов на ноду
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=cilium_bgp_control_plane_session_state'
+# 3 серии: node=nuc1/nuc2/nuc3, neighbor=192.168.88.1:179, neighbor_asn=64512, local_asn=64513, value=1
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=cilium_bgp_control_plane_advertised_routes'
+# 3 серии по 5 (afi=ipv4, safi=unicast)
+
+# 3) Дашборд
+k8s/monitoring/import-dashboard.sh   # OK: uid: nuc8-bgp
+```
+
+**Ожидаемо (проверено 27.12.2026):** `bgp-monitoring.rules` — `operational`,
+4 правила `health=ok`, `state=inactive`; сессии Up на всех трёх нодах,
+advertised_routes = 5; дашборд `nuc8-bgp` импортирован.
 
 **Ожидаемо (проверено 27.12.2026):** `node_rapl_*` — 5 имён метрик;
 `node_wifi_level_dbm` — 3 серии (`-46`/`-45`/`-42`);
@@ -1014,6 +1049,8 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | `node_rapl_*` = 0 серий, в логах node-exporter `Can't access energy_uj` | не отработал init-контейнер `permission-fix`: проверить `permissionInitContainer.fixes.rapl: true` и образ busybox в values; после `helm upgrade` — `kubectl -n monitoring logs ds/monitoring-prometheus-node-exporter -c node-exporter \| rg -i rapl`; права: `ls -l /sys/devices/virtual/powercap/intel-rapl/intel-rapl:0/energy_uj` → `root:nogroup 0440` (gid 65534) |
 | `node_wifi_*`/`node_netdev_*` нет, `WifiMetricsAbsent` | проверить sidecar: `kubectl -n monitoring get pods -l app.kubernetes.io/name=prometheus-node-exporter` (2 контейнера), `kubectl -n monitoring logs <pod> -c textfile-collector`; ConfigMap `node-exporter-textfile-scripts` должен существовать до `helm upgrade`; `--collector.textfile.directory=/run/prometheus` в args node-exporter |
 | `cilium_drop_count_total` пуст, `up{job="cilium-agent"}` = 0 | в `k8s/cilium/values.yaml` нет `prometheus.enabled: true` / `serviceMonitor.enabled: true` с `release: monitoring`; применить `helm upgrade --install cilium cilium/cilium --version 1.20.5 -n kube-system -f k8s/cilium/values.yaml` и проверить `kubectl -n kube-system get servicemonitor cilium-agent` |
+| `CiliumBGPSessionDown` / `CiliumBGPMetricsAbsent` | сессия Down: `kubectl -n kube-system exec ds/cilium -- cilium bgp peers` (должно быть `Established`) и `cilium bgp routes advertised ipv4 unicast`; на MikroTik — `/routing bgp session print` (ASN 64513/64512, `192.168.88.1`); метрик нет — см. строку про `up{job="cilium-agent"}` |
+| `CiliumBGPNoAdvertisedRoutes` | сессия Up, но `advertised_routes = 0`: проверить сервисы с меткой `bgp: advertise` (`kubectl get svc -A -l bgp=advertise`), `CiliumBGPAdvertisement`/`CiliumBGPPeerConfig` (`k8s/cilium/bgp-*.yaml`) и что LB-IP из пула `192.168.88.200–240` |
 
 ## Удаление
 
@@ -1156,6 +1193,17 @@ curl -s -u "admin:$PASS" -X DELETE 'https://grafana.homelab.lan/api/dashboards/u
 Остаётся после отката: метрики в VictoriaMetrics (исчезнут по retention 15d),
 права `energy_uj` `root:65534 0440` (безвредно, сбрасываются при перезагрузке
 ноды), Service `cilium-agent`/ServiceMonitor удаляются `helm upgrade`.
+
+### Откат bgp-monitoring (BGP-алерты и дашборд)
+
+```bash
+kubectl delete -f k8s/monitoring/bgp-alerts.yaml --ignore-not-found
+PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+curl -s -u "admin:$PASS" -X DELETE 'https://grafana.homelab.lan/api/dashboards/uid/nuc8-bgp'
+```
+
+Метрики `cilium_bgp_*` остаются в VictoriaMetrics (их собирает
+`network-health-alerts`, retention 15d).
 
 ### Полное удаление стека
 

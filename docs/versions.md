@@ -18,6 +18,11 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 репозитории» сокращена до одной версии на компонент (у чартов — версия чарта;
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
+**27.12.2026** — новые пины не требуются — change `bgp-monitoring`: правила
+`bgp-monitoring.rules` (`CiliumBGPSessionDown`/`CiliumBGPNoAdvertisedRoutes`/
+`CiliumBGPReconcileSlow`/`CiliumBGPMetricsAbsent`) и дашборд «BGP (Cilium)»
+(uid `nuc8-bgp`) по метрикам `cilium_bgp_control_plane_*` с `cilium-agent`
+:9962 (Cilium 1.20.5); ранее
 **27.12.2026** — новые пины не требуются — change `network-and-power-monitoring`:
 RAPL (`permissionInitContainer.fixes.rapl` в `prometheus-node-exporter` 6.0.1),
 sidecar `textfile-collector` и init-контейнер на уже запечённом
