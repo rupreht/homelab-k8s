@@ -18,6 +18,12 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 репозитории» сокращена до одной версии на компонент (у чартов — версия чарта;
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
+**27.12.2026** — новые пины не требуются — change `network-and-power-monitoring`:
+RAPL (`permissionInitContainer.fixes.rapl` в `prometheus-node-exporter` 6.0.1),
+sidecar `textfile-collector` и init-контейнер на уже запечённом
+`docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5`,
+скрейп `cilium-agent` :9962 (Cilium 1.20.5, `prometheus.enabled`), правила
+`network-monitoring.rules` и дашборд «Network Health (NUC8)»;
 ранее **21.12.2026** (GitOps — чарт `argo-cd` 10.20.12
 (appVersion v3.6.6), образ `argoproj/argocd:v3.6.7` (security-патч, тег
 переопределён явно), `docker/library/redis:8.6.4-alpine` (дайджесты manifest
