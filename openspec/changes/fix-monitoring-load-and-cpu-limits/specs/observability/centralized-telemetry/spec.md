@@ -1,40 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: Интервалы сбора и оценки метрик снижены до 60 секунд
-
-VMAgent SHALL собирать метрики с `scrapeInterval: 60s`, VMAlert SHALL оценивать
-правила с `evaluationInterval: 60s`, окно `dedup.minScrapeInterval` у
-`vmstorage`/`vmselect` SHALL быть `60s`, Grafana datasource Prometheus SHALL
-использовать `defaultDatasourceScrapeInterval: 60s`, а скрипт
-`textfile-collector` SHALL обновлять метрики раз в 60 секунд.
-
-#### Scenario: Интервалы VictoriaMetrics в манифесте и кластере
-
-- **WHEN** выполняют
-  `kubectl -n monitoring get vmagent scraper -o jsonpath='{.spec.scrapeInterval}'`
-  и
-  `kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.evaluationInterval}'`
-- **THEN** каждый вывод — `60s`, а
-  `kubectl -n monitoring get vmcluster metrics -o jsonpath='{.spec.vmstorage.extraArgs.dedup\.minScrapeInterval}{"\n"}{.spec.vmselect.extraArgs.dedup\.minScrapeInterval}{"\n"}'`
-  печатает две строки `60s` (для `vmstorage` и `vmselect`)
-
-#### Scenario: Интервалы Grafana и textfile-коллектора
-
-- **WHEN** выполняют
-  `rg -n 'defaultDatasourceScrapeInterval: 60s' k8s/monitoring/kube-prometheus-stack-values.yaml`
-  и
-  `kubectl -n monitoring get cm node-exporter-textfile-scripts -o jsonpath='{.data.collect\.sh}' | rg -o 'INTERVAL="\$\{INTERVAL:-60\}"'`
-- **THEN** вывод содержит найденную строку `defaultDatasourceScrapeInterval: 60s`
-  и `INTERVAL="${INTERVAL:-60}"`, а
-  `kubectl -n monitoring get cm monitoring-kube-prometheus-grafana-datasource -o jsonpath='{.data.datasource\.yaml}' | rg -c 'timeInterval: 60s'`
-  печатает `1` (в datasource Prometheus нет `timeInterval: 30s`)
-
-### Requirement: CPU-лимиты vmselect и vmalert исключают очередь запросов и деградацию правил
+### Requirement: CPU-лимиты vmselect и vmalert исключают очередь запросов при интервалах 30s
 
 `vmselect` SHALL иметь CPU `requests 200m`/`limits 2000m` (2 CPU →
 `GOMAXPROCS=2`, дефолтный `-search.maxConcurrentRequests=4`), а `vmalert` —
-CPU `requests 100m`/`limits 1000m`, чтобы после снижения частоты опросов в
-логах `vmalert` не было ошибок `429` от `vmselect` при штатной оценке правил.
+CPU `requests 100m`/`limits 1000m`, чтобы при штатных интервалах сбора и
+оценки 30s в логах `vmalert` не было ошибок `429` от `vmselect`.
 
 #### Scenario: Ресурсы vmselect и vmalert применены
 
@@ -44,18 +15,33 @@ CPU `requests 100m`/`limits 1000m`, чтобы после снижения ча�
 - **THEN** для обоих подов `vmselect-metrics-*` выводится `=200m/2`, для
   обоих подов `vmalert-ruler-*` — `=100m/1`, все поды `Running`
 
+#### Scenario: Конкурентность vmselect выросла
+
+- **WHEN** выполняют порт-форвард `svc/vmselect-metrics 8481:8481` и
+  запрос `curl -s localhost:8481/metrics | rg 'vm_concurrent_select_capacity|process_cpu_cores_available'`
+- **THEN** вывод содержит `vm_concurrent_select_capacity 4` и
+  `process_cpu_cores_available 2` (до change — 2 и 1)
+
 #### Scenario: В логах vmalert нет 429 от vmselect
 
-- **WHEN** через 15 минут после применения выполняют
+- **WHEN** через 10–15 минут после применения выполняют
   `kubectl -n monitoring logs -l app.kubernetes.io/name=vmalert --since=15m | rg -c 'unexpected response code 429'`
 - **THEN** вывод `0` (или пустой, если `rg` не нашёл совпадений; код возврата
   не является ошибкой проверки)
 
-### Requirement: CPU-лимит textfile-collector исключает постоянный throttling
+#### Scenario: Интервалы остаются штатными 30 секундами
+
+- **WHEN** выполняют
+  `kubectl -n monitoring get vmagent scraper -o jsonpath='{.spec.scrapeInterval}'`,
+  `kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.evaluationInterval}'`
+  и `kubectl -n monitoring get vmcluster metrics -o jsonpath='{.spec.vmstorage.extraArgs.dedup\.minScrapeInterval} {.spec.vmselect.extraArgs.dedup\.minScrapeInterval}'`
+- **THEN** выводы — `30s`, `30s` и `30s 30s`
+
+### Requirement: CPU-лимит textfile-collector исключает постоянный throttling при цикле 30s
 
 Сайдкар `textfile-collector` пода node-exporter SHALL иметь
-`limits.cpu: 1000m` (при `requests.cpu: 10m`), чтобы однопоточный всплеск
-busybox-скрипта раз в 60 с укладывался в CFS-квоту и алерт
+`limits.cpu: 1000m` (при `requests.cpu: 10m` и цикле обновления 30 с), чтобы
+однопоточный всплеск busybox-скрипта укладывался в CFS-квоту и алерт
 `CPUThrottlingHigh` по контейнеру `textfile-collector` не находился в
 состоянии firing.
 
@@ -69,9 +55,11 @@ busybox-скрипта раз в 60 с укладывался в CFS-квоту 
   `ALERTS{alertname="CPUThrottlingHigh",namespace="monitoring",container="textfile-collector",alertstate="firing"}`
   возвращает пустой результат
 
-#### Scenario: Лимит CPU textfile-collector в кластере
+#### Scenario: Лимит CPU textfile-collector и интервал в кластере
 
 - **WHEN** выполняют
   `kubectl -n monitoring get pod -l app.kubernetes.io/name=prometheus-node-exporter -o jsonpath='{range .items[*]}{.metadata.name}={.spec.containers[?(@.name=="textfile-collector")].resources.limits.cpu}{"\n"}{end}'`
+  и
+  `kubectl -n monitoring get cm node-exporter-textfile-scripts -o jsonpath='{.data.collect\.sh}' | rg -o 'INTERVAL="\$\{INTERVAL:-30\}"'`
 - **THEN** вывод содержит три строки (`nuc1`/`nuc2`/`nuc3`) со значением `1`
-  в лимите CPU
+  в лимите CPU и строку `INTERVAL="${INTERVAL:-30}"`

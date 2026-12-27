@@ -31,7 +31,7 @@ metadata:
 data:
   collect.sh: |
     #!/bin/sh
-    # Цикл раз в 60s (совпадает с интервалом скрейпа); запись атомарная:
+    # Цикл раз в 30s (совпадает с интервалом скрейпа); запись атомарная:
     # *.prom.tmp -> mv node_extra.prom, чтобы node-exporter не читал полуфайл.
     set -u
 
@@ -40,7 +40,7 @@ data:
     WIRELESS="/proc/net/wireless"
     TMP="$OUT_DIR/.node_extra.prom.tmp"
     OUT="$OUT_DIR/node_extra.prom"
-    INTERVAL="${INTERVAL:-60}"
+    INTERVAL="${INTERVAL:-30}"
 
     collect() {
       : > "$TMP"

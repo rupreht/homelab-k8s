@@ -25,7 +25,7 @@
 #     prometheus-operator с CRD ServiceMonitor/PrometheusRule, node-exporter,
 #     kube-state-metrics, штатные правила и дашборды;
 #   * Grafana datasource Prometheus смотрит на VMSelect
-#     (grafana.sidecar.datasources.url ниже) с interval 60s; PVC 1Gi на nuc2,
+#     (grafana.sidecar.datasources.url ниже) с interval 30s; PVC 1Gi на nuc2,
 #     существующий Secret grafana-admin (вручную, в git только placeholder),
 #     datasources Loki/Tempo — declarative; ingress выключен — LAN-вход через
 #     Cilium Gateway (monitoring-gateway.yaml, hostname grafana.homelab.lan);
@@ -151,7 +151,7 @@ grafana:
   sidecar:
     datasources:
       url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus
-      defaultDatasourceScrapeInterval: 60s
+      defaultDatasourceScrapeInterval: 30s
   additionalDataSources:
     - name: Loki
       type: loki
@@ -403,7 +403,7 @@ prometheus-node-exporter:
         capabilities:
           drop: ["ALL"]
       # CPU: busybox sh+awk однопоточный, при 100m (10 мс/100 мс) всплеск
-      # скрипта раз в 60s почти всегда попадал в CFS-throttling (66–86% на
+      # скрипта раз в 30s почти всегда попадал в CFS-throttling (66–86% на
       # всех нодах); 1000m укладывает всплеск в квоту (как у smartctl-exporter
       # и экспортёра Valkey), requests 10m не меняются.
       resources:
