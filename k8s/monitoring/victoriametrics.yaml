@@ -18,7 +18,7 @@
 #     убрана с неё (change nuc3-node-memory-resilience);
 #     2× vminsert и 2× vmselect на nuc1/nuc2, кэш vmselect — emptyDir (без PVC);
 #     retention 15d;
-#   * VMAgent `scraper`: 2 реплики на nuc1/nuc2, scrapeInterval 30s, селекторы
+#   * VMAgent `scraper`: 2 реплики на nuc1/nuc2, scrapeInterval 60s, селекторы
 #     по метке release=monitoring во всех namespace (как было у Prometheus);
 #   * VMAlert `ruler`: 2 реплики на nuc1/nuc2, правила из PrometheusRule
 #     (конвертируются в VMRule), оценка по vmselect, отправка в Alertmanager
@@ -45,11 +45,11 @@ spec:
     # по одному поду на ноду за счёт podAntiAffinity.
     replicaCount: 2
     storageDataPath: /vm-data
-    # Дедупликация дублей от 2 реплик VMAgent: окно равно scrapeInterval (30s).
+    # Дедупликация дублей от 2 реплик VMAgent: окно равно scrapeInterval (60s).
     # (оператор при replicationFactor>1 сам ставит 1ms — для репликации, но не
     # для двух независимых VMAgent; явное значение перекрывает дефолт)
     extraArgs:
-      dedup.minScrapeInterval: 30s
+      dedup.minScrapeInterval: 60s
     storage:
       volumeClaimTemplate:
         spec:
@@ -137,7 +137,7 @@ spec:
     replicaCount: 2
     # То же окно дедупликации на чтении (дубли VMAgent + репликация).
     extraArgs:
-      dedup.minScrapeInterval: 30s
+      dedup.minScrapeInterval: 60s
     # Кэш запросов — emptyDir (PVC не нужен): storage не задаём, cacheMountPath
     # по умолчанию /cache монтируется оператором как emptyDir.
     affinity:
@@ -163,12 +163,16 @@ spec:
                   values:
                     - nuc1
                     - nuc2
+    # CPU: при limits 500m cgroup.AvailableCPUs()=1 → GOMAXPROCS=1 и дефолтный
+    # -search.maxConcurrentRequests=2, из-за чего vmalert получал 429 на
+    # тяжёлых запросах правил; 2000m (2 CPU) даёт GOMAXPROCS=2 и лимит 4
+    # (частота оценки правил снижена вдвое — суммарный запас ~4×).
     resources:
       requests:
-        cpu: 100m
+        cpu: 200m
         memory: 128Mi
       limits:
-        cpu: 500m
+        cpu: 2000m
         memory: 512Mi
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -180,7 +184,7 @@ metadata:
     app.kubernetes.io/part-of: homelab
 spec:
   replicaCount: 2
-  scrapeInterval: 30s
+  scrapeInterval: 60s
   # Контракт селекторов сохраняем как у Prometheus-чарта: метка release=monitoring
   # во всех namespace (ServiceMonitor metrics-server в kube-system).
   selectAllByDefault: false
@@ -250,7 +254,7 @@ metadata:
     app.kubernetes.io/part-of: homelab
 spec:
   replicaCount: 2
-  evaluationInterval: 30s
+  evaluationInterval: 60s
   # Ссылка «Source» (generatorURL) алертов в Alertmanager ведёт в Grafana
   # Explore, а не на локальный адрес vmalert
   # (http://vmalert-ruler-...:8080/vmalert/alert, недоступен из LAN): выражение
@@ -315,12 +319,14 @@ spec:
                 values:
                   - nuc1
                   - nuc2
+  # CPU: при оценке всех групп правил раз в 60s обе реплики дают всплеск;
+  # 1000m даёт запас, requests 100m отражает среднее потребление.
   resources:
     requests:
-      cpu: 50m
+      cpu: 100m
       memory: 128Mi
     limits:
-      cpu: 500m
+      cpu: 1000m
       memory: 256Mi
 ---
 # Самоконтроль компонентов VictoriaMetrics (метрики :8482/:8481/:8480/:8429/:8080).
