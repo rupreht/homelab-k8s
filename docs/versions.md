@@ -28,6 +28,10 @@ app-версии, теги образов и дайджесты — в `images/c
 `CiliumBGPReconcileSlow`/`CiliumBGPMetricsAbsent`) и дашборд «BGP (Cilium)»
 (uid `nuc8-bgp`) по метрикам `cilium_bgp_control_plane_*` с `cilium-agent`
 :9962 (Cilium 1.20.5); ранее
+**27.12.2026** — новые пины не требуются — change `alert-link-speed-degradation`:
+правило `NetworkLinkSpeedLow` (`network-interface.rules`, `node_network_speed_bytes`
+≤ 100 Мбит/с — деградация проводного линка `eno1|enp.*|eth.*`, `for: 5m`,
+`warning`), новые образы/чарты не нужны; ранее
 **27.12.2026** — новые пины не требуются — change `network-and-power-monitoring`:
 RAPL (`permissionInitContainer.fixes.rapl` в `prometheus-node-exporter` 6.0.1),
 sidecar `textfile-collector` и init-контейнер на уже запечённом
