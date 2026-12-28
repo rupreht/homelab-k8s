@@ -1,0 +1,14 @@
+# Namespace контроллера Argo Rollouts (openspec/changes/argo-rollouts).
+#
+# Отдельный namespace инфраструктурного слоя (как gateway-system, registry,
+# monitoring): контроллер и CRD живут вне приложения raspisatr и управляются
+# собственной Argo CD-аппликацией argo-rollouts (apps/argo-rollouts).
+#
+# Применение:
+#   kubectl apply -f k8s/argo-rollouts/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argo-rollouts
+  labels:
+    app.kubernetes.io/part-of: homelab

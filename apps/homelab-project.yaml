@@ -7,10 +7,12 @@
 #     с namespace: '*');
 #   * clusterResourceWhitelist — ровно те кластерные виды, что создают
 #     манифесты Applications (Namespace, ClusterRole/ClusterRoleBinding,
-#     CiliumClusterwideNetworkPolicy, AppProject для app-of-apps; ClusterIssuer
-#     cert-manager оставлен в whitelist — cert-manager установлен, хотя
-#     Application'ов с ClusterIssuer сейчас нет — public-gateway удалён
-#     23.12.2026). Всё остальное кластерное Argo CD отклонит.
+#     CiliumClusterwideNetworkPolicy, AppProject для app-of-apps, а также CRD —
+#     их ставит инфраструктурная аппликация argo-rollouts, change
+#     argo-rollouts; ClusterIssuer cert-manager оставлен в whitelist —
+#     cert-manager установлен, хотя Application'ов с ClusterIssuer сейчас нет
+#     — public-gateway удалён 23.12.2026). Всё остальное кластерное Argo CD
+#     отклонит.
 #
 # Почему так:
 #   * Argo CD — control plane кластера: AppProject ограничивает ущерб от
@@ -61,9 +63,17 @@ spec:
     # LoadBalancer-Service с nodePort'ами.
     - server: https://kubernetes.default.svc
       namespace: gateway-system
+    # argo-rollouts — контроллер прогрессивного выката и его CRD
+    # (Application argo-rollouts, k8s/argo-rollouts, change argo-rollouts);
+    # приложение raspisatr сюда не ходит — его Rollout/AnalysisTemplate живут
+    # в dev-raspisatr как namespaced-ресурсы.
+    - server: https://kubernetes.default.svc
+      namespace: argo-rollouts
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
     - group: rbac.authorization.k8s.io
       kind: ClusterRole
     - group: rbac.authorization.k8s.io
