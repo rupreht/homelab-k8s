@@ -402,12 +402,16 @@ prometheus-node-exporter:
         allowPrivilegeEscalation: false
         capabilities:
           drop: ["ALL"]
+      # CPU: busybox sh+awk однопоточный, при 100m (10 мс/100 мс) всплеск
+      # скрипта раз в 30s почти всегда попадал в CFS-throttling (66–86% на
+      # всех нодах); 1000m укладывает всплеск в квоту (как у smartctl-exporter
+      # и экспортёра Valkey), requests 10m не меняются.
       resources:
         requests:
           cpu: 10m
           memory: 16Mi
         limits:
-          cpu: 100m
+          cpu: 1000m
           memory: 32Mi
       volumeMounts:
         - name: node-exporter-textfile-scripts

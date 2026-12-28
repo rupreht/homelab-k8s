@@ -2064,6 +2064,53 @@ Accept-Encoding`, `etag: "126c1b37d561ee30"`, `size=13213` (несжатый
 (повторный `kubectl apply` генерацию Deployment'ов не меняет), логи
 `api`/`webui` без ошибок.
 
+### 2026-12-27 — Запас CPU мониторингу при штатных интервалах 30s (`fix-monitoring-load-and-cpu-limits`)
+
+**Пины:** без изменений (VictoriaMetrics v1.158.0, kube-prometheus-stack
+96.8.1, busybox 1.38.0 — см. выше).
+
+**Что сделано:**
+
+- `k8s/monitoring/victoriametrics.yaml`: `vmselect` CPU `requests 100m → 200m`,
+  `limits 500m → 2000m` (2 CPU → `GOMAXPROCS=2`, дефолтный
+  `-search.maxConcurrentRequests=4`); `VMAlert ruler` CPU `requests 50m → 100m`,
+  `limits 500m → 1000m`; интервалы оставлены штатными: `scrapeInterval: 30s`,
+  `evaluationInterval: 30s`, `dedup.minScrapeInterval: 30s` у
+  `vmstorage`/`vmselect`;
+- `k8s/monitoring/kube-prometheus-stack-values.yaml`: sidecar
+  `textfile-collector` `limits.cpu: 100m → 1000m` (`requests 10m` без
+  изменений); Grafana `defaultDatasourceScrapeInterval: 30s` без изменений.
+
+**Проверено** (27.12.2026, живой кластер): в 22:52 UTC сначала применили
+экспериментальные интервалы 60s и CPU-лимиты; по решению оператора в
+23:16 UTC интервалы возвращены на 30s (`kubectl apply -f
+k8s/monitoring/node-textfile-collector.yaml`, `kubectl apply -f
+k8s/monitoring/victoriametrics.yaml`, `helm upgrade --install monitoring
+prometheus-community/kube-prometheus-stack --version 96.8.1 -n monitoring -f
+k8s/monitoring/kube-prometheus-stack-values.yaml` → revision `31`
+`deployed`, `kubectl -n monitoring rollout restart
+daemonset/monitoring-prometheus-node-exporter` для подхвата `INTERVAL=30`).
+CPU-лимиты сохранены: поды `vmselect-metrics-{0,1}` → `200m/2`,
+`vmalert-ruler-*` → `100m/1`, `monitoring-prometheus-node-exporter-*`
+(`textfile-collector`) → `limits.cpu: 1`, все `Running`. Интервалы:
+`vmagent scraper` `scrapeInterval` → `30s`, `vmalert ruler`
+`evaluationInterval` → `30s` (логи групп `interval=30s`),
+`dedup.minScrapeInterval` → `30s 30s`, Grafana datasource ConfigMap
+`monitoring-kube-prometheus-grafana-datasource` → `timeInterval: 30s`,
+`vmagent` (secret `vmagent-scraper`) `global.scrape_interval: 30s`,
+`node-exporter-textfile-scripts` `INTERVAL="${INTERVAL:-30}"`. Метрики
+`vmselect`: `process_cpu_cores_available=2`,
+`vm_concurrent_select_capacity=4` (было 1 и 2); в логах
+`vmalert`/`vmselect` за 15 минут после переката ошибок
+`429`/`maxConcurrentRequests` нет (slow query за 10 минут — 0). Throttling
+`textfile-collector` (5m): `9.1%` на `nuc1` (стартовый всплеск), `0%` на
+остальных подах (все < 25%); `ALERTS{alertname="CPUThrottlingHigh",
+namespace="monitoring",container="textfile-collector",alertstate="firing"}`
+пуст, старые info-алерты по удалённым подам погасли. Повторный
+`helm upgrade` поды не перекатил (`kubectl diff` пуст);
+`openspec validate fix-monitoring-load-and-cpu-limits --strict` →
+`Change ... is valid`.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
