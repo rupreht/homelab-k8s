@@ -30,7 +30,7 @@ VMAlert `ruler` ×2, Alertmanager → Telegram (`alerts`).
 «скорость неизвестна», поэтому селектор ограничен проводными физическими
 интерфейсами и проверкой `> 0`.
 
-Порог «сотка и ниже»:
+Порог «ниже 1 Гбит/с»:
 
 | Скорость линка | `node_network_speed_bytes`, Б/с |
 | --- | --- |
@@ -41,7 +41,8 @@ VMAlert `ruler` ×2, Alertmanager → Telegram (`alerts`).
 ## Решение 1: порог по текущей скорости, без «истории гигабита»
 
 Правило срабатывает на **текущую** согласованную скорость
-`<= 12500000` Б/с (100 Мбит/с и ниже) в течение `for: 5m`.
+`< 125000000` Б/с (строго ниже 1 Гбит/с — 100 Мбит/с и ниже, а также любое
+промежуточное значение) в течение `for: 5m`.
 
 Альтернатива «требовать, чтобы в последний час наблюдался 1 Гбит/с»
 (`max_over_time(...[1h]) >= 125000000`) отклонена: нода, загрузившаяся сразу
@@ -53,7 +54,7 @@ VMAlert `ruler` ×2, Alertmanager → Telegram (`alerts`).
 ## Решение 2: селектор и порог
 
 ```promql
-(node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} <= 12500000
+(node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} < 125000000
  and node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} > 0)
  * on(instance) group_left(nodename) node_uname_info
 ```
@@ -70,7 +71,7 @@ VMAlert `ruler` ×2, Alertmanager → Telegram (`alerts`).
 ## Проверка
 
 1. PromQL на VMSelect возвращает пустой вектор в штатном состоянии (все
-   `eno1` = 125 000 000 Б/с).
+   `eno1` = 125 000 000 Б/с — ровно гигабит, не ниже).
 2. Проверка, что селектор/порог валиден: тот же запрос с порогом
    `<= 125000000` возвращает 3 серии (`eno1` на всех нодах).
 3. После `kubectl apply` — `PrometheusRule`/`VMRule` обновились, правило

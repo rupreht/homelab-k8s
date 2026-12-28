@@ -30,7 +30,7 @@ app-версии, теги образов и дайджесты — в `images/c
 :9962 (Cilium 1.20.5); ранее
 **27.12.2026** — новые пины не требуются — change `alert-link-speed-degradation`:
 правило `NetworkLinkSpeedLow` (`network-interface.rules`, `node_network_speed_bytes`
-≤ 100 Мбит/с — деградация проводного линка `eno1|enp.*|eth.*`, `for: 5m`,
+< 125000000 Б/с — деградация проводного линка `eno1|enp.*|eth.*` ниже 1 Гбит/с, `for: 5m`,
 `warning`), новые образы/чарты не нужны; ранее
 **27.12.2026** — новые пины не требуются — change `network-and-power-monitoring`:
 RAPL (`permissionInitContainer.fixes.rapl` в `prometheus-node-exporter` 6.0.1),

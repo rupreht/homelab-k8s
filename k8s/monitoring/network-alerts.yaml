@@ -98,14 +98,14 @@ spec:
             description: "Рост node_network_transmit_drop_total на {{ $value }} за 5 минут."
 
         - alert: NetworkLinkSpeedLow
-          # Деградация проводного линка: 100 Мбит/с и ниже (1 Гбит/с = 125000000
-          # Б/с, 100 Мбит/с = 12500000 Б/с). «История гигабита» не требуется —
-          # нода, загрузившаяся сразу на сотке, тоже должна алертить; `> 0`
-          # отсекает «скорость неизвестна» (виртуальные интерфейсы дают
-          # отрицательные значения). Wi-Fi (wl.*) исключён: у него нет
-          # осмысленной скорости линка.
+          # Деградация проводного линка: любая скорость ниже 1 Гбит/с
+          # (1 Гбит/с = 125000000 Б/с, 100 Мбит/с = 12500000 Б/с).
+          # «История гигабита» не требуется — нода, загрузившаяся сразу на
+          # сотке, тоже должна алертить; `> 0` отсекает «скорость неизвестна»
+          # (виртуальные интерфейсы дают отрицательные значения).
+          # Wi-Fi (wl.*) исключён: у него нет осмысленной скорости линка.
           expr: >-
-            (node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} <= 12500000
+            (node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} < 125000000
             and node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} > 0)
             * on(instance) group_left(nodename) node_uname_info
           for: 5m
@@ -114,7 +114,7 @@ spec:
             component: network
           annotations:
             summary: "Скорость линка {{ $labels.device }} снижена ({{ $labels.nodename }})"
-            description: "Согласованная скорость {{ $labels.device }} = {{ $value }} Б/с (≤ 100 Мбит/с вместо 1 Гбит/с) дольше 5 минут. Проверьте кабель/порт/свитч: ip -br link show {{ $labels.device }}, ethtool {{ $labels.device }}."
+            description: "Согласованная скорость {{ $labels.device }} = {{ $value }} Б/с (ниже 1 Гбит/с) дольше 5 минут. Проверьте кабель/порт/свитч: ip -br link show {{ $labels.device }}, ethtool {{ $labels.device }}."
 
         - alert: NetworkNicRxErrors
           expr: >-
