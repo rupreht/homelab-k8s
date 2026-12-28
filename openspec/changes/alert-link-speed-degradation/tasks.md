@@ -53,3 +53,5 @@
 - [x] 3.2 Закрыть чек-лист, `openspec validate alert-link-speed-degradation
   --strict` → valid, закоммитить в ветку
   `feat/alert-link-speed-degradation`, запушить и открыть PR в `main`.
+  **Выполнено**: коммит `6542cc8`, PR
+  [#72](https://github.com/rupreht/homelab-k8s/pull/72).
