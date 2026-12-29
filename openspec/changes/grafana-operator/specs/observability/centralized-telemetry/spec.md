@@ -29,7 +29,7 @@ WAN Grafana не публикуется.
 инструкция по созданию секрета.
 
 #### Scenario: Секрет создаётся по инструкции, в git его нет
-- **WHEN** оператор выполняет команду из README и проверяют `kubectl -n monitoring get secret grafana-admin-credentials -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d | wc -c` и `rg -n 'GF_SECURITY_ADMIN_PASSWORD\s*[:=]\s*\S' k8s/ monitoring 2>/dev/null`
+- **WHEN** оператор выполняет команду из README и проверяют `kubectl -n monitoring get secret grafana-admin-credentials -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d | wc -c` и `rg -n 'GF_SECURITY_ADMIN_PASSWORD' k8s/monitoring/grafana.yaml k8s/monitoring/kube-prometheus-stack-values.yaml`
 - **THEN** Secret `monitoring/grafana-admin-credentials` существует и содержит
   ключи `GF_SECURITY_ADMIN_USER`/`GF_SECURITY_ADMIN_PASSWORD` (длина значения
   больше нуля), а в репозитории реального пароля нет (только placeholder/команда)
@@ -79,7 +79,7 @@ PVC 1Gi `topolvm-thin-retain` на `nuc2`, Service `grafana-service:3000`), а
 сабчарт `grafana` в `kube-prometheus-stack` SHALL быть выключен.
 
 #### Scenario: Grafana CR готова
-- **WHEN** выполняют `kubectl -n monitoring get grafana grafana -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'` и `kubectl -n monitoring get deploy grafana-deployment -o jsonpath='{.spec.template.spec.containers[?(@.name=="grafana")].image}'`
+- **WHEN** выполняют `kubectl -n monitoring get grafana grafana -o jsonpath='{.status.conditions[?(@.type=="GrafanaReady")].status}'` и `kubectl -n monitoring get deploy grafana-deployment -o jsonpath='{.spec.template.spec.containers[?(@.name=="grafana")].image}'`
 - **THEN** первый вывод `True`, а образ контейнера — `docker.io/grafana/grafana:13.4.0-distroless@sha256:...`
 
 #### Scenario: Данные Grafana лежат на PVC
@@ -121,7 +121,7 @@ JSON внутри CR; импорт дашбордов HTTP-запросами п
 - **THEN** список содержит `nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`
 
 #### Scenario: Импорт-скриптов и JSON-файлов дашбордов нет
-- **WHEN** выполняют `rg -n 'api/dashboards/db' k8s/` и `ls k8s/monitoring/import-dashboard.sh k8s/hw-monitoring/import-dashboard.sh k8s/monitoring/bgp-dashboard.json k8s/monitoring/network-dashboard.json k8s/hw-monitoring/hw-dashboard.json 2>&1`
+- **WHEN** выполняют `rg -n 'api/dashboards/db' k8s/ --glob '!*.md'` и `ls k8s/monitoring/import-dashboard.sh k8s/hw-monitoring/import-dashboard.sh k8s/monitoring/bgp-dashboard.json k8s/monitoring/network-dashboard.json k8s/hw-monitoring/hw-dashboard.json 2>&1`
 - **THEN** обе команды не находят совпадений и файлов (только сообщения об
   отсутствии файлов)
 

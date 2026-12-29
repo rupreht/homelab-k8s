@@ -128,4 +128,10 @@ quay.io/argoproj/argo-rollouts:v1.11.0@sha256:33929dffd2f74bb328e16b0575c821a5af
 # Пины — docs/versions.md.
 ghcr.io/hyperspike/valkey-operator:v0.7.0@sha256:9112049da88337ec61d45dc4aca4a4076e10e903af21017ce5d3c69085546817
 ghcr.io/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a599abbe69cdbcf0143cf4b6
+
+# --- Grafana Operator (openspec/changes/grafana-operator) ----------------
+# Чарт grafana-operator 5.26.0 (app v5.26.0 — совместим с Grafana 13+).
+# Дайджест образа оператора — manifest list (GHCR registry API 29.12.2026).
+# Пины — docs/versions.md.
+ghcr.io/grafana/grafana-operator:v5.26.0@sha256:f7051c56e3e0d3581455c2755d3493d0c308e555e1b8604ce77bf6db7ed6c5df
 ghcr.io/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba

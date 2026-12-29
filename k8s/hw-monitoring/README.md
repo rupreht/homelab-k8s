@@ -13,8 +13,7 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 | --- | --- |
 | `smartctl-exporter.yaml` | ServiceAccount + DaemonSet + Service + ServiceMonitor `smartctl-exporter` (образ `prometheuscommunity/smartctl-exporter:v0.15.0`, privileged + `runAsUser: 0`, хост-пути `/dev`, `/sys`, `/run/udev`, толерация на taint `dedicated=blocked`, CPU `requests 50m` / `limits 1000m` — чтобы всплеск `smartctl` не троттлился, change `fix-smartctl-exporter-throttling`) |
 | `hw-alerts.yaml` | `PrometheusRule` `hw-monitoring.rules` (группы `hw-cpu.rules`, `hw-fan.rules`, `hw-smart.rules`) — перегрев CPU/дисков, остановка вентилятора, деградация S.M.A.R.T., доступность экспортера |
-| `hw-dashboard.json` | Grafana-дашборд «Hardware Health (NUC8)» — чистый JSON, единственный источник истины |
-| `import-dashboard.sh` | Импорт дашборда в Grafana через HTTP API (`POST /api/dashboards/db`), идемпотентный |
+| (дашборд) | Grafana-дашборд «Hardware Health (NUC8)» (uid `nuc8-hardware-health`) — `GrafanaDashboard` CR `nuc8-hardware-health` с инлайн JSON в [`../monitoring/grafana-dashboards/custom.yaml`](../monitoring/grafana-dashboards/custom.yaml) (change `grafana-operator`; локальные `hw-dashboard.json` и `import-dashboard.sh` удалены — доставлялся импортом через HTTP API под admin-паролем) |
 
 ## Предварительные требования
 
@@ -38,12 +37,13 @@ errors) через `smartctl-exporter` (DaemonSet) и правила алерт�
 ```bash
 kubectl apply -f k8s/hw-monitoring/smartctl-exporter.yaml
 kubectl apply -f k8s/hw-monitoring/hw-alerts.yaml
-# Дашборд Grafana импортируется через API (не ConfigMap):
-k8s/hw-monitoring/import-dashboard.sh
+# Дашборд Grafana — GrafanaDashboard CR (change grafana-operator; оператор
+# Grafana в кластере обязателен, см. k8s/monitoring/README.md)
+kubectl apply -f k8s/monitoring/grafana-dashboards/custom.yaml
 ```
 
-`kubectl apply` идемпотентны; `import-dashboard.sh` тоже идемпотентен
-(повторный запуск перезаписывает дашборд через `overwrite: true`).
+`kubectl apply` идемпотентны; дашборд применяется тем же CR-файлом (оператор
+Grafana периодически сверяет его с экземпляром, `resyncPeriod: 10m`).
 
 ## Проверка
 
@@ -117,24 +117,19 @@ curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
 ### Дашборд Grafana
 
 ```bash
-k8s/hw-monitoring/import-dashboard.sh
+kubectl -n monitoring get grafanadashboard nuc8-hardware-health \
+  -o jsonpath='{.status.conditions[?(@.type=="DashboardSynchronized")].status}{"\n"}'   # True
+kubectl -n monitoring get grafanadashboard nuc8-hardware-health \
+  -o jsonpath='{.spec.folder}{"\n"}'                                                   # General
+# в Grafana (port-forward svc/grafana-service 3000:3000, admin:<пароль>):
+curl -s -u admin:<пароль> 'http://localhost:3000/api/search?type=dash-db&limit=200' \
+  | jq -r '.[] | select(.uid=="nuc8-hardware-health") | .title'   # Hardware Health (NUC8)
 ```
 
-**Ожидаемо:** `OK: дашборд импортирован — uid: nuc8-hardware-health, version: N`.
-
-Ручной вариант (если скрипт не подходит) — прямой curl в Grafana:
-
-```bash
-PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
-curl -s -u "admin:$PASS" -X POST 'https://grafana.homelab.lan/api/dashboards/db' \
-  -H 'Content-Type: application/json' \
-  -d "{\"dashboard\": $(cat k8s/hw-monitoring/hw-dashboard.json), \"overwrite\": true}"
-```
-
-**Ожидаемо:** `{"status":"success","uid":"nuc8-hardware-health",...}`.
-
-В UI Grafana (`https://grafana.homelab.lan`) дашборд «Hardware Health (NUC8)»
-появляется сразу после импорта.
+**Ожидаемо:** `DashboardSynchronized=True`, папка `General`, в списке дашбордов
+Grafana есть «Hardware Health (NUC8)» (uid `nuc8-hardware-health`); сам JSON
+лежит в `spec.json` CR (`kubectl -n monitoring get grafanadashboard
+nuc8-hardware-health -o jsonpath='{.spec.json}' | jq .title`).
 
 ## Полезные параметры
 
@@ -173,9 +168,10 @@ curl -s -u "admin:$PASS" -X POST 'https://grafana.homelab.lan/api/dashboards/db'
 ```bash
 kubectl delete -f k8s/hw-monitoring/hw-alerts.yaml
 kubectl delete -f k8s/hw-monitoring/smartctl-exporter.yaml
-# Дашборд удаляется из Grafana через API:
-PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
-curl -s -u "admin:$PASS" -X DELETE 'https://grafana.homelab.lan/api/dashboards/uid/nuc8-hardware-health'
+# Дашборд — GrafanaDashboard CR (удаляется вместе с остальными кастомными:
+# kubectl delete grafanadashboard nuc8-hardware-health -n monitoring; оператор
+# удалит дашборд из Grafana по ownerReference/resync)
+kubectl delete grafanadashboard nuc8-hardware-health -n monitoring --ignore-not-found
 ```
 
 **Ожидаемо:** PVC/Secret не создаются; остаётся только образ в приватном

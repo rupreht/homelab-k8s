@@ -1,0 +1,49 @@
+# Application grafana — экземпляр Grafana и его дашборды под Grafana Operator
+# (openspec/changes/grafana-operator, design.md D9).
+#
+# Что управляется (k8s/monitoring, directory.include):
+#   * grafana.yaml — Grafana CR `monitoring/grafana`: образ 13.4.0-distroless по
+#     дайджесту, PVC 1Gi `topolvm-thin-retain` на nuc2, OIDC Keycloak
+#     (config → ConfigMap grafana-ini), break-glass admin (Secret
+#     grafana-admin-credentials создаётся вручную до синка), Service
+#     grafana-service:3000;
+#   * grafana-dashboards/hubble.yaml — 4 GrafanaDashboard CR с configMapRef на
+#     ConfigMap'ы дашбордов Hubble (их рендерит чарт Cilium);
+#   * grafana-dashboards/custom.yaml — 3 GrafanaDashboard CR с инлайн JSON
+#     (nuc8-bgp, nuc8-network-health, nuc8-hardware-health).
+#
+# Почему отдельная аппликация: Grafana CR и кастомные дашборды — новые
+# декларативные объекты (CRD grafana.integreatly.org), их удобно диффить и
+# синхронизировать отдельно от Helm-релизов. GrafanaDatasource CR и 28
+# GrafanaDashboard штатных дашбордов рендерит Helm-релиз `monitoring`
+# (kube-prometheus-stack с grafana.operator.*), дашборды dev-raspisatr — релиз
+# из репозитория raspisatr; здесь их нет.
+#
+# Синхронизация ручная: argocd app sync grafana (syncPolicy.automated не
+# задаётся). PRUNE ЗАПРЕЩЁН (--prune нельзя): prune удалил бы Grafana CR →
+# Deployment/PVC grafana-pvc (TopoLVM без репликации, данные Grafana).
+#
+# Проверка:
+#   kubectl -n argocd get application grafana \
+#     -o jsonpath='{.status.health.status}{" "}{.status.sync.status}{"\n"}'
+#   kubectl -n monitoring get grafana grafana \
+#     -o jsonpath='{.status.conditions[?(@.type=="GrafanaReady")].status}{"\n"}'
+#   kubectl -n monitoring get grafanadashboard -o name | wc -l
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grafana
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: k8s/monitoring
+    directory:
+      include: '{grafana.yaml,grafana-dashboards/*.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring

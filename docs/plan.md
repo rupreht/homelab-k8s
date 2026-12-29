@@ -113,7 +113,8 @@
 > `monitoring-gateway` (пул `.200–240`, `bgp: advertise`) с маршрутизацией по
 > hostname/SNI (`grafana.homelab.lan` и `alertmanager.homelab.lan`), раздельные
 > TLS-сертификаты от `homelab-ca` (Secret'ы `grafana-tls`, `alertmanager-tls`),
-> редирект HTTP 80 → HTTPS 301; backend'ы — `grafana:80` и
+> редирект HTTP 80 → HTTPS 301; backend'ы — `grafana-service:3000` (Service
+> Grafana Operator, с 29.12.2026; раньше `grafana:80`) и
 > `monitoring-kube-prometheus-alertmanager:9093`. В WAN не публикуется (dst-nat
 > для `.212` нет), отдельные LB-IP не выделяются (`.213` свободен); DNS —
 > A-записи на MikroTik (`mikrotik/dns-static-grafana.rsc`,
@@ -229,6 +230,31 @@
 > break-glass; выход завершает сессию Keycloak. Change `grafana-sso-keycloak`,
 > runbook — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md),
 > [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
+
+> **Grafana под Grafana Operator (29.12.2026, change `grafana-operator`):**
+> экземпляр Grafana, datasource'ы и дашборды — декларативные CRD
+> `grafana.integreatly.org/v1beta1` (чарт `grafana/grafana-operator` 5.26.0,
+> ns `monitoring`, `watchNamespaces: monitoring,dev-raspisatr`; образ оператора
+> по дайджесту). `Grafana` CR `monitoring/grafana`: образ
+> `grafana/grafana:13.4.0-distroless` по дайджесту, PVC `grafana-pvc` 1Gi
+> `topolvm-thin-retain` на `nuc2` (том `grafana-data` переопределён на PVC —
+> дефолт оператора `emptyDir`), `securityContext` 472:472, `config` с OIDC
+> Keycloak (`grafana.ini` → ConfigMap `grafana-ini`), break-glass admin —
+> Secret `grafana-admin-credentials` (ключи `GF_SECURITY_ADMIN_*`, значения
+> перенесены из `grafana-admin`); оператор создаёт Deployment
+> `grafana-deployment` и Service `grafana-service:3000`. Сабчарт `grafana`
+> чарта `kube-prometheus-stack` 96.8.1 выключен (`grafana.enabled: false`), но
+> рендерит 3 `GrafanaDatasource` (`prometheus` → `vmselect-metrics:8481`,
+> `loki`, `tempo`; Alertmanager-datasource отключён — плагина нет в Grafana 13)
+> и 28 `GrafanaDashboard` (`configMapRef` на ConfigMap'ы чарта). Дашборды
+> Hubble — 4 `GrafanaDashboard` CR (`configMapRef` на CM чарта Cilium),
+> кастомные (`nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`) — 3 CR
+> с инлайн JSON в `k8s/monitoring/grafana-dashboards/custom.yaml` (скрипты
+> `import-dashboard.sh` и `*-dashboard.json` удалены); дашборды `dev-raspisatr`
+> остаются в репозитории raspisatr и переводятся на `GrafanaDashboard` CR там.
+> Маршруты `grafana`/`grafana-external` смотрят на `grafana-service:3000`;
+> Argo CD Application `grafana` (`apps/grafana/application.yaml`); старый PVC
+> `storage-grafana-0` оставлен как точка отката.
 
 ### Что развёрнуто в кластере (проверено 02.12.2026, доступы — 15.12.2026, Kubernetes — 19.12.2026, приватная сеть — 20.12.2026, Valkey — 23.12.2026, Alertmanager LAN — 20.12.2026, Hubble — 21.12.2026, GitOps (Argo CD) — 21.12.2026, Grafana SSO — 24.12.2026)
 

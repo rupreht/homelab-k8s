@@ -126,6 +126,10 @@ CHART_ARGOCD="https://github.com/argoproj/argo-helm/releases/download/argo-cd-10
 # 0.7.0 / app v0.7.0 (standalone replicas + operator failover, без Sentinel).
 # Версия — из docs/versions.md, не latest.
 CHART_VALKEY_OPERATOR="https://github.com/hyperspike/valkey-operator/releases/download/v0.7.0/valkey-operator-0.7.0.tgz"
+# Grafana Operator (openspec/changes/grafana-operator): Grafana, datasource'ы и
+# дашборды через CRD Grafana/GrafanaDatasource/GrafanaDashboard. Чарт 5.26.0 /
+# app v5.26.0 (совместим с Grafana 13+). Версия — из docs/versions.md.
+CHART_GRAFANA_OPERATOR="https://github.com/grafana/helm-charts/releases/download/grafana-operator-5.26.0/grafana-operator-5.26.0.tgz"
 
 # Gateway API CRD для Cilium Gateway API (k8s/gateway-api, k8s/cilium).
 # Cilium 1.20.5 поддерживает Gateway API v1.6.3 — версию не поднимать без
@@ -263,7 +267,7 @@ else
   [ -f "${ASSETS}/helm/${HELM_TGZ}" ] || \
     curl -fL -o "${ASSETS}/helm/${HELM_TGZ}" "https://get.helm.sh/${HELM_TGZ}"
 
-  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager/observability/argo-cd/valkey-operator"
+  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager/observability/argo-cd/valkey-operator/grafana-operator"
   [ -f "${ASSETS}/charts/cilium-1.20.5.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/cilium-1.20.5.tgz" "${CHART_CILIUM}"
   [ -f "${ASSETS}/charts/topolvm-17.4.0.tgz" ] || \
@@ -288,6 +292,8 @@ else
     curl -fL -o "${ASSETS}/charts/argo-cd-10.20.12.tgz" "${CHART_ARGOCD}"
   [ -f "${ASSETS}/charts/valkey-operator-0.7.0.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/valkey-operator-0.7.0.tgz" "${CHART_VALKEY_OPERATOR}"
+  [ -f "${ASSETS}/charts/grafana-operator-5.26.0.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/grafana-operator-5.26.0.tgz" "${CHART_GRAFANA_OPERATOR}"
 
   say "Gateway API CRD v${GATEWAY_API_VERSION} (${GWAPI_FILE})"
   [ -f "${ASSETS}/gateway-api/${GWAPI_FILE}" ] || \

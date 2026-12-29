@@ -18,6 +18,15 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 репозитории» сокращена до одной версии на компонент (у чартов — версия чарта;
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
+**29.12.2026** — новый пин — change `grafana-operator`: Grafana Operator
+**5.26.0** (чарт `grafana/grafana-operator` 5.26.0 / app v5.26.0, образ
+`ghcr.io/grafana/grafana-operator:v5.26.0@sha256:f7051c56…`, manifest list по
+GHCR registry API; чарт в офлайн-наборе и `05-assets.sh`, образ — в
+`images/common/images.list`); образ Grafana без изменений
+(`docker.io/grafana/grafana:13.4.0-distroless@sha256:c8375d4b…`), сабчарт
+`grafana` чарта `kube-prometheus-stack` 96.8.1 выключен (`grafana.enabled:
+false`) — Grafana, её datasource'ы и дашборды теперь CRD оператора;
+ранее
 **28.12.2026** — новый пин — change `argo-rollouts`: контроллер Argo
 Rollouts **v1.11.0** (официальный `install.yaml` релиза, образ
 `quay.io/argoproj/argo-rollouts:v1.11.0` скопирован в приватный registry
@@ -92,6 +101,7 @@ tempo 1.24.4).
 | TopoLVM | **17.4.0** | [`k8s/storage/topolvm/values.yaml`](../k8s/storage/topolvm/values.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/build.sh`](../images/cloud/build.sh) | [`topolvm/topolvm`](https://github.com/topolvm/topolvm/releases/tag/v0.43.0) |
 | metrics-server | **3.14.0** | [`k8s/metrics-server/values.yaml`](../k8s/metrics-server/values.yaml) | [`kubernetes-sigs/metrics-server`](https://github.com/kubernetes-sigs/metrics-server) |
 | kube-prometheus-stack (Grafana, Alertmanager, CRD, экспортёры; Prometheus отключён с 19.12.2026) | **96.8.1** | [`k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`prometheus-community/helm-charts`](https://github.com/prometheus-community/helm-charts) |
+| Grafana Operator (экземпляр Grafana, datasource'ы и дашборды через CRD `Grafana`/`GrafanaDatasource`/`GrafanaDashboard`) | **5.26.0** | [`k8s/monitoring/grafana-operator-values.yaml`](../k8s/monitoring/grafana-operator-values.yaml), [`k8s/monitoring/grafana.yaml`](../k8s/monitoring/grafana.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_GRAFANA_OPERATOR`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`grafana/helm-charts`](https://github.com/grafana/helm-charts) (`grafana-operator-5.26.0.tgz`), [`grafana-operator v5.26.0`](https://github.com/grafana/grafana-operator/releases/tag/v5.26.0) (релиз 16.11.2026, Grafana 13+), образ `ghcr.io/grafana/grafana-operator@sha256:f7051c56…` |
 | smartctl-exporter (S.M.A.R.T. накопителей, DaemonSet) | **v0.15.0** | [`k8s/hw-monitoring/smartctl-exporter.yaml`](../k8s/hw-monitoring/smartctl-exporter.yaml), [`images/common/images.list`](../images/common/images.list) | [`prometheus-community/smartctl_exporter`](https://github.com/prometheus-community/smartctl_exporter/releases/tag/v0.15.0) |
 | VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | **0.69.0** | [`k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`VictoriaMetrics/helm-charts`](https://github.com/VictoriaMetrics/helm-charts), [`operator`](https://github.com/VictoriaMetrics/operator/releases/tag/v0.76.0), [`VictoriaMetrics`](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0) |
 | Argo Rollouts (прогрессивный выкат raspisatr: контроллер + CRD `Rollout`/`AnalysisTemplate`/`AnalysisRun`/`Experiment`) | **v1.11.0** | [`k8s/argo-rollouts/install.yaml`](../k8s/argo-rollouts/install.yaml), [`apps/argo-rollouts/application.yaml`](../apps/argo-rollouts/application.yaml), [`images/common/images.list`](../images/common/images.list) | [`argoproj/argo-rollouts`](https://github.com/argoproj/argo-rollouts/releases/tag/v1.11.0) (`install.yaml` релиза), [`quay.io/argoproj/argo-rollouts`](https://quay.io/repository/argoproj/argo-rollouts) |
@@ -2122,6 +2132,93 @@ namespace="monitoring",container="textfile-collector",alertstate="firing"}`
 `helm upgrade` поды не перекатил (`kubectl diff` пуст);
 `openspec validate fix-monitoring-load-and-cpu-limits --strict` →
 `Change ... is valid`.
+
+### 2026-12-29 — Grafana под Grafana Operator (`grafana-operator`)
+
+**Пины:** новый — Grafana Operator **5.26.0** (чарт `grafana/grafana-operator`
+5.26.0 / app v5.26.0, `helm search repo grafana/grafana-operator --versions` —
+верхняя строка; релиз 16.11.2026 «improved compatibility with Grafana 13+»);
+образ `ghcr.io/grafana/grafana-operator:v5.26.0` manifest list
+`sha256:f7051c56e3e0d3581455c2755d3493d0c308e555e1b8604ce77bf6db7ed6c5df`
+(GHCR registry API, 29.12.2026) — `images/common/images.list`, `crane pull
+--platform linux/amd64` + `ctr -n k8s.io images import` на `nuc1`/`nuc2`/`nuc3`
+с алиасами дайджеста. Чарт — `images/onprem/build.sh`
+(`CHART_GRAFANA_OPERATOR`), `images/cloud/scripts/05-assets.sh`. Grafana без
+изменений: `docker.io/grafana/grafana:13.4.0-distroless` по прежнему дайджесту
+`sha256:c8375d4b…`; `kube-prometheus-stack` 96.8.1 без изменений
+(`grafana.enabled: false` + `grafana.operator.*` — есть в values чарта).
+
+**Что сделано:**
+
+- `k8s/monitoring/grafana-operator-values.yaml`: оператор в `monitoring`,
+  `namespaceScope: false`, `watchNamespaces: "monitoring,dev-raspisatr"`
+  (в `dev-raspisatr` — `GrafanaDashboard` CR дашбордов raspisatr с
+  `allowCrossNamespaceImport: true`, манифесты живут в репозитории raspisatr
+  `deploy/k8s`), CRD из `crds/` (immutable), ServiceMonitor `release:
+  monitoring`, requests 50m/96Mi, limits 200m/256Mi;
+- `k8s/monitoring/grafana.yaml`: `Grafana` CR `monitoring/grafana` — образ по
+  дайджесту, `config` (`server.root_url`, `auth.generic_oauth` — перенос 1:1
+  OIDC Keycloak: клиент `grafana`, `role_attribute_strict`, `tls_client_ca`
+  `ISRG Root X1`, `signout_redirect_url`), PVC 1Gi `topolvm-thin-retain`,
+  том `grafana-data` переопределён на PVC `grafana-pvc` (дефолт оператора —
+  `emptyDir`; strategic merge `$retainKeys` убирает `emptyDir`), `securityContext`
+  472:472 (`disableDefaultSecurityContext: All` — дефолт оператора 10001 не
+  подходит distroless-образу и PVC), `nodeSelector` `nuc2`, `envFrom` Secret
+  `grafana-oauth`, CA в `/etc/grafana/certs`, requests 100m/256Mi;
+- `k8s/monitoring/kube-prometheus-stack-values.yaml`: `grafana.enabled: false`,
+  `forceDeployDashboards`/`forceDeployDatasources: true`,
+  `grafana.operator.{dashboardsConfigMapRefEnabled,datasourcesEnabled}: true`,
+  `matchLabels: {dashboards: grafana}`, `folder: General`,
+  `sidecar.datasources.alertmanager.enabled: false` (плагина alertmanager в
+  Grafana 13 нет); блоки `admin/envFromSecret/extraConfigmapMounts/grafana.ini/
+  persistence/nodeSelector/resources/ingress` убраны (переехали в `Grafana` CR);
+- `k8s/monitoring/grafana-dashboards/{hubble,custom}.yaml`: 4 `GrafanaDashboard`
+  CR Hubble (`configMapRef` на ConfigMap'ы чарта Cilium) и 3 кастомных CR с
+  инлайн JSON (`nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`);
+- удалены `k8s/monitoring/import-dashboard.sh`, `k8s/hw-monitoring/
+  import-dashboard.sh`, `k8s/monitoring/{bgp,network}-dashboard.json`,
+  `k8s/hw-monitoring/hw-dashboard.json` (импорт через HTTP API под
+  admin-паролем больше не используется);
+- маршруты: `k8s/monitoring/monitoring-gateway.yaml` (HTTPRoute `grafana`) и
+  `k8s/monitoring/grafana-external-route.yaml` → `grafana-service:3000`
+  (было `grafana:80`); DNS/LB-IP/TLS не менялись;
+- `apps/grafana/application.yaml` — Argo CD Application `grafana`
+  (`k8s/monitoring`, include `grafana.yaml,grafana-dashboards/*.yaml`,
+  синхронизация ручная).
+
+**Проверено** (29.12.2026, живой кластер): `helm upgrade --install
+grafana-operator … 5.26.0` → revision 1 `deployed`, под
+`grafana-operator-…` `1/1 Running`, образ с дайджестом, 14 CRD
+`grafana.integreatly.org/v1beta1`; Secret `grafana-admin-credentials` создан из
+`grafana-admin` (хеши пароля совпадают); `kubectl apply -f
+k8s/monitoring/grafana.yaml` → PVC `grafana-pvc` `1Gi topolvm-thin-retain
+Bound`, Deployment `grafana-deployment` `1/1` на `nuc2` (том `grafana-data` →
+`grafana-pvc`, без `emptyDir`), Service `grafana-service:3000`, ConfigMap
+`grafana-ini` с `[auth.generic_oauth]` (`enabled = true`, `client_id =
+grafana`, `role_attribute_strict = true`, `tls_client_ca =
+/etc/grafana/certs/letsencrypt-root-x1.crt`), `Grafana` CR
+`GrafanaReady=True`, `status.version 13.4.0` (первый reconcile упал на
+`connection refused` до готовности пода, следующий — успешен); break-glass
+вход `admin:<пароль>` через port-forward `svc/grafana-service 3000` → `/api/user`
+`200`, `login=admin`, `isGrafanaAdmin=true`. `helm upgrade monitoring` (revision
+33) → StatefulSet `grafana` и Service `grafana` удалены, 3 `GrafanaDatasource`
+(`loki`, `prometheus`, `tempo`; `alertmanager` отсутствует) и 28
+`GrafanaDashboard` созданы; health datasource'ов `prometheus`/`loki`/`tempo` —
+`{"status":"OK"}`; после `kubectl apply -f k8s/monitoring/grafana-dashboards/`
+— 35 CR дашбордов, все `DashboardSynchronized=True`, в Grafana 35 дашбордов
+(4 Hubble, `nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`).
+Маршруты: `grafana.homelab.lan/login` → `200` (сертификат `homelab-ca`),
+`/login/generic_oauth` → `302` на Keycloak с `client_id=grafana` и
+`redirect_uri=https://grafana.homelab.rupreht.ru/login/generic_oauth`,
+публичный `grafana.homelab.rupreht.ru/login` → `200`, `/api/user` без сессии →
+`401`, `/admin/users` из LAN → `302` (политика `keycloak-admin-private-only`
+не менялась), `/explore?orgId=1` → `302` (не 404). VMAlert: 48 групп, 314
+правил, все `health=ok`; `vmrule` 40 `operational`; ServiceMonitor
+`grafana-operator` (`release: monitoring`) → `VMServiceScrape`. Старый PVC
+`storage-grafana-0` остаётся `Bound` (точка отката). Дашборды `dev-raspisatr`
+(`raspisatr-overview`, `raspisatr-webui`) до их перевода на `GrafanaDashboard`
+CR в репозитории raspisatr в Grafana отсутствуют (sidecar'а больше нет);
+`openspec validate grafana-operator --strict` → `Change ... is valid`.
 
 ## 5. Как проверить самому
 

@@ -1,0 +1,86 @@
+# Дашборды Hubble — GrafanaDashboard CR с configMapRef (change grafana-operator,
+# design.md D6).
+#
+# Почему так: JSON дашбордов рендерит чарт Cilium (k8s/cilium/values.yaml,
+# hubble.metrics.dashboards.enabled: true) в ConfigMap'ы monitoring/<имя> с
+# ключом <имя>.json. Раньше их забирал sidecar Grafana по метке
+# grafana_dashboard=1; после перевода Grafana на Grafana Operator sidecar'а
+# нет, и доставку делает GrafanaDashboard CR с configMapRef на тот же
+# ConfigMap — JSON в git не дублируется, источник истины по-прежнему чарт.
+#
+# instanceSelector — метка `dashboards: grafana` Grafana CR (k8s/monitoring/grafana.yaml).
+#
+# Применение: kubectl apply -f k8s/monitoring/grafana-dashboards/hubble.yaml
+# (Argo CD Application grafana — apps/grafana/application.yaml).
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-dashboard
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  allowCrossNamespaceImport: true
+  resyncPeriod: 10m
+  folder: General
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: hubble-dashboard
+    key: hubble-dashboard.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-dns-namespace
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  allowCrossNamespaceImport: true
+  resyncPeriod: 10m
+  folder: General
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: hubble-dns-namespace
+    key: hubble-dns-namespace.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-l7-http-metrics-by-workload
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  allowCrossNamespaceImport: true
+  resyncPeriod: 10m
+  folder: General
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: hubble-l7-http-metrics-by-workload
+    key: hubble-l7-http-metrics-by-workload.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-network-overview-namespace
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  allowCrossNamespaceImport: true
+  resyncPeriod: 10m
+  folder: General
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: hubble-network-overview-namespace
+    key: hubble-network-overview-namespace.json

@@ -50,108 +50,54 @@
 #     release=monitoring (контракт сохранён) — ServiceMonitor'ы из
 #     k8s/monitoring/, PrometheusRule и metrics-server должны иметь эту метку.
 
-# Grafana обязателен; полное имя релиза оставляем дефолтным (headless-сервис
-# alertmanager-operated создаёт оператор).
+# Grafana переехала под Grafana Operator (openspec/changes/grafana-operator):
+# экземпляр (образ, PVC, OIDC, break-glass, PVC на nuc2) — Grafana CR
+# `monitoring/grafana` (k8s/monitoring/grafana.yaml, релиз grafana-operator).
+#
+# Почему так:
+#   * `enabled: false` — сабчарт grafana выключен: StatefulSet, sidecar'ы
+#     (k8s-sidecar) и ConfigMap'ы datasource'ов больше не рендерятся;
+#   * `forceDeployDashboards: true` — ConfigMap'ы 28 штатных дашбордов остаются
+#     (это источник истины для GrafanaDashboard.configMapRef, см. ниже);
+#   * `operator.dashboardsConfigMapRefEnabled: true` — вместо sidecar'ов чарт
+#     рендерит по GrafanaDashboard CR на каждый дашборд (configMapRef на свой
+#     ConfigMap, instanceSelector по метке `dashboards: grafana` Grafana CR);
+#   * `operator.datasourcesEnabled: true` + `forceDeployDatasources: true` —
+#     datasource'ы (Prometheus → VMSelect, Loki, Tempo) рендерятся как
+#     GrafanaDatasource CR вместо provisioning-ConfigMap'ов; uid/имена/URL
+#     прежние (дашборды и ссылка VMAlert external.alert.source не ломаются);
+#   * `sidecar.datasources.alertmanager.enabled: false` — плагина alertmanager в
+#     Grafana 13 нет, datasource был в состоянии `Plugin unavailable`;
+#   * ingress не нужен (в Grafana-чарте его и не рендерим): LAN-вход —
+#     Cilium Gateway monitoring-gateway (grafana.homelab.lan), публичный —
+#     grafana-external (grafana.homelab.rupreht.ru); оба HTTPRoute смотрят на
+#     Service оператора `grafana-service:3000`.
 grafana:
-  enabled: true
-  fullnameOverride: grafana
+  enabled: false
+  forceDeployDatasources: true
+  forceDeployDashboards: true
+  defaultDashboardsEnabled: true
 
-  # Учётные данные администратора — из Secret, созданного вручную
-  # (kubectl -n monitoring create secret generic grafana-admin ...).
-  # Локальный admin остаётся break-glass (вход по паролю/basic auth работает
-  # независимо от Keycloak); штатный вход — через Keycloak OIDC.
-  admin:
-    existingSecret: grafana-admin
-    userKey: admin-user
-    passwordKey: admin-password
+  operator:
+    # GrafanaDashboard CR с configMapRef (JSON не дублируется в git).
+    dashboardsConfigMapRefEnabled: true
+    # GrafanaDatasource CR вместо ConfigMap с datasources.
+    datasourcesEnabled: true
+    # Метка Grafana CR monitoring/grafana (instanceSelector всех CR).
+    matchLabels:
+      dashboards: grafana
+    folder: General
+    resyncPeriod: 10m
 
-  # Вход через Keycloak OIDC (change grafana-sso-keycloak, design D2–D6).
-  # Почему так:
-  #   * issuer — realm `homelab` (https://sso.homelab.rupreht.ru, change
-  #     open-external-grafana-sso), клиент `grafana`
-  #     (confidential, Authorization Code); секрет клиента НЕ здесь — Secret
-  #     `grafana-oauth` (ключ GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET, env
-  #     перекрывает grafana.ini), в git только команда создания;
-  #   * роли по группам Keycloak (claim `groups` из scope `groups`):
-  #     k8s-admins → Admin, grafana-users → Viewer, порядок Admin раньше
-  #     Viewer (обе группы → Admin); role_attribute_strict = true — без групп
-  #     вход отклоняется; allow_assign_grafana_admin = false — группа не даёт
-  #     server-admin; skip_org_role_sync = false — роль синхронизируется из
-  #     групп при каждом входе;
-  #   * allow_sign_up = true — учётка Grafana создаётся при первом входе
-  #     пользователя, прошедшего маппинг ролей; пользователям Keycloak нужен
-  #     подтверждённый email (emailVerified: true);
-  #   * TLS к IdP — по корневому сертификату Let's Encrypt ISRG Root X1: в
-  #     Grafana 13 нет rootCA для generic_oauth, поэтому tls_client_ca
-  #     указывает на смонтированный ConfigMap `grafana-oauth-ca` (ключ
-  #     letsencrypt-root-x1.crt из k8s/keycloak/tls/letsencrypt-root-x1.crt);
-  #     tls_skip_verify_insecure НЕ включаем;
-  #   * выход завершает сессию Keycloak (signout_redirect_url +
-  #     post.logout.redirect.uris в клиенте `grafana`).
-  envFromSecret: grafana-oauth
-  extraConfigmapMounts:
-    - name: grafana-oauth-ca
-      mountPath: /etc/grafana/certs
-      configMap: grafana-oauth-ca
-      readOnly: true
-  grafana.ini:
-    # Внешний адрес Grafana: из него Grafana строит redirect_uri OIDC
-    # (иначе дефолт http://localhost:3000/login/generic_oauth и Keycloak
-    # отклонит вход). Ingress выключен, поэтому задаём явно.
-    server:
-      # Публичный адрес Grafana (change open-external-grafana-sso): из него
-      # строятся ссылки и redirect_uri OIDC; LAN-алиас grafana.homelab.lan
-      # (.212) остаётся рабочим.
-      root_url: https://grafana.homelab.rupreht.ru/
-    auth.generic_oauth:
-      enabled: true
-      name: Keycloak
-      client_id: grafana
-      scopes: openid profile email groups
-      auth_url: https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/auth
-      token_url: https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/token
-      api_url: https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/userinfo
-      login_attribute_path: preferred_username
-      email_attribute_path: email
-      name_attribute_path: name
-      role_attribute_path: "contains(groups[*], 'k8s-admins') && 'Admin' || contains(groups[*], 'grafana-users') && 'Viewer' || ''"
-      role_attribute_strict: true
-      allow_sign_up: true
-      allow_assign_grafana_admin: false
-      skip_org_role_sync: false
-      use_pkce: false
-      signout_redirect_url: "https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/logout?post_logout_redirect_uri=https%3A%2F%2Fgrafana.homelab.rupreht.ru%2Flogin"
-      tls_client_ca: /etc/grafana/certs/letsencrypt-root-x1.crt
-
-  # Персистентность Grafana (БД, дашборды): 1Gi на nuc2.
-  persistence:
-    enabled: true
-    type: sts
-    storageClassName: topolvm-thin-retain
-    accessModes:
-      - ReadWriteOnce
-    size: 1Gi
-
-  nodeSelector:
-    kubernetes.io/hostname: nuc2
-
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-
-  # Ingress не используем: вход из LAN — Cilium Gateway monitoring-gateway
-  # (k8s/monitoring/monitoring-gateway.yaml, LB-IP 192.168.88.212, hostname grafana.homelab.lan).
-  ingress:
-    enabled: false
-
-  # Datasources Loki и Tempo (Prometheus и Alertmanager создаёт чарт сам).
-  # Сам datasource Prometheus (имя/uid/тип прежние) переводится на VMSelect
-  # VictoriaMetrics: штатные дашборды и health-check сохраняются.
+  # Datasource Prometheus (uid/имя прежние) смотрит на VMSelect VictoriaMetrics
+  # (interval 30s); Loki/Tempo — additionalDataSources ниже (CR).
   sidecar:
     datasources:
       url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus
       defaultDatasourceScrapeInterval: 30s
+      alertmanager:
+        # В Grafana 13 нет плагина alertmanager — datasource не нужен.
+        enabled: false
   additionalDataSources:
     - name: Loki
       type: loki
@@ -165,10 +111,6 @@ grafana:
       access: proxy
       url: http://tempo.monitoring.svc.cluster.local:3200
       editable: false
-
-  # Штатные дашборды kube-prometheus-stack и sidecar'ы остаются включены
-  # (дефолт чарта); плавающих тегов в values нет — образы фиксирует
-  # images/common/images.list дайджестами.
 
 # Prometheus выведен из эксплуатации (alerting-fault-tolerance): метрики
 # хранит и обрабатывает VictoriaMetrics (k8s/monitoring/victoriametrics.yaml).

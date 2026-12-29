@@ -13,7 +13,7 @@ Secret кластера (`grafana-oauth`), а CA для TLS монтироват
 
 - **WHEN** выполняют
   `rg -n 'client_secret\s*=\s*\S' k8s/monitoring/grafana.yaml k8s/monitoring/kube-prometheus-stack-values.yaml`
-  и `rg -n 'GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET\s*=\s*\S' k8s/`
+  и `rg -n 'GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET' k8s/monitoring/grafana.yaml k8s/monitoring/kube-prometheus-stack-values.yaml`
 - **THEN** обе команды не находят совпадений (в манифестах только ссылка на
   Secret, без значения)
 
