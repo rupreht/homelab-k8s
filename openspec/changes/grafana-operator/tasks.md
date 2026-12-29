@@ -24,13 +24,16 @@ US4 — LAN/публичный доступ; US5 — пины и офлайн-п
   на `nuc1` → файл и образ с тегом `v5.26.0` присутствуют (после прогона
   офлайн-сборки).
 - [ ] 1.4 Подготовить values оператора `k8s/monitoring/grafana-operator-values.yaml`
-  по design D1 (`namespaceScope: true`, `leaderElect: true`, `crds.immutable: true`,
+  по design D1 (`namespaceScope: false`, `watchNamespaces:
+  "monitoring,dev-raspisatr"`, `leaderElect: true`, `crds.immutable: true`,
   `serviceMonitor.enabled: true` + `additionalLabels.release: monitoring`,
   `resources.requests 50m/96Mi`, `limits 200m/256Mi`, шапка с командами установки
-  online/offline). Проверка:
+  online/offline и пояснением, почему в `watchNamespaces` есть `dev-raspisatr`).
+  Проверка:
   `helm template grafana-operator grafana/grafana-operator --version 5.26.0 -n monitoring -f k8s/monitoring/grafana-operator-values.yaml | rg -n 'WATCH_NAMESPACE|grafana-operator:v5.26.0|release: monitoring'`
-  → `WATCH_NAMESPACE` = `monitoring`, образ `ghcr.io/grafana/grafana-operator:v5.26.0`,
-  метка `release: monitoring`.
+  → в `WATCH_NAMESPACE` есть и `monitoring`, и `dev-raspisatr`, образ
+  `ghcr.io/grafana/grafana-operator:v5.26.0`, метка `release: monitoring`;
+  `… | rg -c '^kind: ClusterRole$'` → не меньше `1` (RBAC на оба namespace).
 
 ## 2. Основа: оператор и экземпляр Grafana
 
@@ -129,36 +132,53 @@ US4 — LAN/публичный доступ; US5 — пины и офлайн-п
   `kubectl apply --dry-run=client -f k8s/monitoring/grafana-dashboards/hubble.yaml`
   → 4 объекта `created (dry run)`.
 - [ ] 4.3 Создать `k8s/monitoring/grafana-dashboards/custom.yaml` (US3, design
-  D7): 5 CR с инлайн `json` — `nuc8-bgp` (из `k8s/monitoring/bgp-dashboard.json`),
+  D7): 3 CR с инлайн `json` — `nuc8-bgp` (из `k8s/monitoring/bgp-dashboard.json`),
   `nuc8-network-health` (из `k8s/monitoring/network-dashboard.json`),
-  `nuc8-hardware-health` (из `k8s/hw-monitoring/hw-dashboard.json`),
-  `raspisatr-overview` (JSON из CM `k8s/raspisatr/monitoring.yaml`),
-  `raspisatr-webui` (JSON из живого CM
-  `kubectl -n dev-raspisatr get cm raspisatr-webui-dashboard -o jsonpath='{.data.raspisatr-webui\.json}'`).
-  Проверка: `python3 - <<'PY'` вытаскивает каждый `spec.json` и
-  `json.loads` → без ошибок; `kubectl apply --dry-run=client -f k8s/monitoring/grafana-dashboards/custom.yaml`
-  → 5 объектов `created (dry run)`; uid в JSON совпадают с ожидаемыми.
+  `nuc8-hardware-health` (из `k8s/hw-monitoring/hw-dashboard.json`);
+  `instanceSelector.matchLabels: {dashboards: grafana}`, `folder: General`.
+  Дашборды `dev-raspisatr` сюда НЕ входят — они в чужом репозитории (4.7).
+  Проверка: `python3`-скрипт вытаскивает каждый `spec.json` и прогоняет
+  `json.loads` → без ошибок;
+  `kubectl apply --dry-run=client -f k8s/monitoring/grafana-dashboards/custom.yaml`
+  → 3 объекта `created (dry run)`; uid в JSON совпадают с ожидаемыми.
 - [ ] 4.4 Применить дашборды (US3): `kubectl apply -f k8s/monitoring/grafana-dashboards/`
   (или через Argo CD — задача 5.2). Проверка (сценарий «ConfigMap'ы дашбордов
   созданы»): `kubectl -n monitoring get grafanadashboard -o name | rg -c 'hubble'` → `4`;
-  `kubectl -n monitoring get grafanadashboard --no-headers | wc -l` → не меньше `37`.
+  `kubectl -n monitoring get grafanadashboard --no-headers | wc -l` → не меньше
+  `35` (28 штатных + 4 Hubble + 3 кастомных; дашборды raspisatr — в
+  `dev-raspisatr`, задача 4.7).
 - [ ] 4.5 Проверить дашборды в Grafana (сценарии «Дашборды Hubble видны в
   Grafana», «Кастомные дашборды видны в Grafana»):
   `curl -s -u admin:<пароль> 'http://localhost:3000/api/search?type=dash-db&limit=200' | jq -r '.[].uid'`
-  → содержит `nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`,
-  `raspisatr-overview`, `raspisatr-webui`; `curl -s -u admin:<пароль> 'http://localhost:3000/api/search?query=Hubble' | jq -r '.[].title'`
-  → не менее 4 дашбордов Hubble. Зафиксировать фактическое число дашбордов.
+  → содержит `nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`;
+  `curl -s -u admin:<пароль> 'http://localhost:3000/api/search?query=Hubble' | jq -r '.[].title'`
+  → не менее 4 дашбордов Hubble. Зафиксировать фактическое число дашбордов
+  (ожидаемо 35, без двух из `dev-raspisatr` до задачи 4.7).
 - [ ] 4.6 Удалить отработавшие источники дашбордов (US3, сценарий
   «Импорт-скриптов и JSON-файлов дашбордов нет»): убрать
   `k8s/monitoring/import-dashboard.sh`, `k8s/hw-monitoring/import-dashboard.sh`,
   `k8s/monitoring/bgp-dashboard.json`, `k8s/monitoring/network-dashboard.json`,
-  `k8s/hw-monitoring/hw-dashboard.json`; из `k8s/raspisatr/monitoring.yaml`
-  удалить ConfigMap `raspisatr-dashboard`; удалить живой CM
-  `dev-raspisatr/raspisatr-webui-dashboard`. Проверка:
+  `k8s/hw-monitoring/hw-dashboard.json`. Проверка:
   `rg -n 'api/dashboards/db' k8s/` → совпадений нет;
   `ls k8s/monitoring/import-dashboard.sh k8s/hw-monitoring/import-dashboard.sh 2>&1`
-  → оба файла отсутствуют; `kubectl -n dev-raspisatr get cm -l grafana_dashboard=1`
-  → `No resources found`.
+  → оба файла отсутствуют. Устаревший слепок `k8s/raspisatr/` (в том числе его
+  CM `raspisatr-dashboard`) не трогать — живым стендом raspisatr управляет
+  репозиторий raspisatr (`deploy/k8s`), см. design «Context» и «Вне области».
+- [ ] 4.7 Кросс-репозиторный шаг (US3, design D7.1, сценарии «Оператор наблюдает
+  оба namespace», «Дашборды raspisatr видны в Grafana»): отдельным PR в
+  репозитории raspisatr (`git@lab.zaar.be:thefish/raspisatr.git`, `deploy/k8s`)
+  добавить по `GrafanaDashboard` CR в `dev-raspisatr` на каждый CM-дашборд
+  (`raspisatr-dashboard` → `raspisatr-overview`, `raspisatr-webui-dashboard` →
+  `raspisatr-webui`): `spec.allowCrossNamespaceImport: true`,
+  `spec.instanceSelector.matchLabels: {dashboards: grafana}`, `spec.configMapRef`
+  на свой CM и его ключ, `spec.folder: General`; JSON не дублировать. Окно
+  согласовать с владельцем репозитория (до шага два дашборда в Grafana
+  отсутствуют — CM и старый PVC сохраняются). Проверка:
+  `kubectl -n dev-raspisatr get grafanadashboard -o name | rg -c raspisatr` → `2`;
+  `curl -s -u admin:<пароль> 'http://localhost:3000/api/search?query=raspisatr' | jq -r '.[].uid'`
+  → `raspisatr-overview`, `raspisatr-webui`;
+  `kubectl -n monitoring get deploy grafana-operator -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WATCH_NAMESPACE")].value}'`
+  → `monitoring,dev-raspisatr`.
 
 ## 5. Сценарии P3: доступ и GitOps (US4)
 
@@ -208,11 +228,12 @@ US4 — LAN/публичный доступ; US5 — пины и офлайн-п
   `Ready`, дашборд `status` с ошибкой, `emptyDir` вместо PVC). Проверка:
   `rg -n 'Grafana Operator|GrafanaDashboard|grafana-service' k8s/monitoring/README.md`
   → есть в разделе установки и проверки.
-- [ ] 6.2 Обновить `k8s/hw-monitoring/README.md` и `k8s/raspisatr/README.md`
-  (дашборды — `GrafanaDashboard` CR в `k8s/monitoring/grafana-dashboards/`,
-  скриптов импорта больше нет), `docs/plan.md` (состав Grafana-объектов) и
-  `docs/versions.md` (пины оператора 5.26.0 + образ по дайджесту, журнал
-  проверки с фактическими выводами). Проверка:
+- [ ] 6.2 Обновить `k8s/hw-monitoring/README.md` (дашборд — `GrafanaDashboard`
+  CR в `k8s/monitoring/grafana-dashboards/custom.yaml`, скрипта импорта больше
+  нет), `docs/plan.md` (состав Grafana-объектов; дашборды `dev-raspisatr` — в
+  репозитории raspisatr) и `docs/versions.md` (пины оператора 5.26.0 + образ по
+  дайджесту, журнал проверки с фактическими выводами). `k8s/raspisatr/README.md`
+  не трогать — слепок чужого репозитория. Проверка:
   `rg -n 'grafana-operator' docs/versions.md docs/plan.md` → есть.
 - [ ] 6.3 Проверить идемпотентность: повторный
   `helm upgrade --install grafana-operator …`, `helm upgrade --install monitoring …`,

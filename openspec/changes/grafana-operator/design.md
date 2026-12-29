@@ -21,14 +21,19 @@
   `kube-prometheus-stack` + 4 Hubble (`hubble-dashboard`,
   `hubble-dns-namespace`, `hubble-l7-http-metrics-by-workload`,
   `hubble-network-overview-namespace`, рендерит чарт `cilium`) — все с меткой
-  `grafana_dashboard=1` в `monitoring`; `dev-raspisatr/raspisatr-dashboard`
-  (`k8s/raspisatr/monitoring.yaml`, метка `grafana_dashboard=1`) и не описанный
-  в git `dev-raspisatr/raspisatr-webui-dashboard` (создан Argo CD, в текущем
-  репозитории манифеста нет — живой «сирота»); 3 кастомных JSON
+  `grafana_dashboard=1` в `monitoring`; 3 кастомных JSON
   (`k8s/monitoring/bgp-dashboard.json` → `nuc8-bgp`,
   `k8s/monitoring/network-dashboard.json` → `nuc8-network-health`,
   `k8s/hw-monitoring/hw-dashboard.json` → `nuc8-hardware-health`) —
-  импортируются `import-dashboard.sh` через `POST /api/dashboards/db`.
+  импортируются `import-dashboard.sh` через `POST /api/dashboards/db`;
+  ещё 2 — из `dev-raspisatr` (`raspisatr-dashboard`,
+  `raspisatr-webui-dashboard`, метка `grafana_dashboard=1`).
+- `dev-raspisatr` этим репозиторием НЕ управляется: Argo CD Application
+  `raspisatr` смотрит в `git@lab.zaar.be:thefish/raspisatr.git`, путь
+  `deploy/k8s` (проверено `kubectl -n argocd get application raspisatr`).
+  Каталог `k8s/raspisatr/` здесь — устаревший слепок (последнее изменение
+  `22f0c43`, 24.12.2026), трогать его в этом change не будем; его JSON
+  `raspisatr-dashboard` совпадает с живым CM и пригодится только для справки.
 - Маршруты: HTTPRoute `monitoring/grafana` (Gateway `monitoring-gateway`,
   `grafana.homelab.lan`) и `monitoring/grafana-external` (Gateway
   `public-gateway`, `grafana.homelab.rupreht.ru`) — оба на `Service grafana:80`.
@@ -68,10 +73,12 @@
   (релиз в `kube-system`), VMCluster/VMAgent/VMAlert, Loki, Tempo — не меняются.
 - Раскладка: Grafana остаётся на `nuc2` (`nodeSelector
   kubernetes.io/hostname: nuc2`), PVC 1Gi — там же.
-- Область оператора: `namespaceScope: true` + `WATCH_NAMESPACE=monitoring` —
-  оператор управляет только объектами своего namespace (все CR и ConfigMap'ы
-  дашбордов — в `monitoring`; `dev-raspisatr`-дашборды переезжают в CR в
-  `monitoring`).
+- Область оператора: `namespaceScope: false` + `watchNamespaces:
+  "monitoring,dev-raspisatr"` — `monitoring` (все CR этого change) и
+  `dev-raspisatr` (там будут жить `GrafanaDashboard` CR дашбордов raspisatr
+  с `allowCrossNamespaceImport: true`); смотреть в чужие namespace оператору
+  разрешено, потому что sidecar'а Grafana больше нет и метка
+  `grafana_dashboard=1` из `dev-raspisatr` перестаёт доставлять дашборды.
 
 ## Пины и поставка (закрытый контур)
 
@@ -121,27 +128,33 @@ CRD: чарт ставит их из `crds/` (immutable, `crds.immutable: true` 
 
 ## Decisions
 
-### D1. Оператор: `grafana-operator` 5.26.0, namespace-scope
+### D1. Оператор: `grafana-operator` 5.26.0, watch двух namespace
 
 `k8s/monitoring/grafana-operator-values.yaml` (новый файл):
 
-- `namespaceScope: true` (без `watchNamespaces` → `WATCH_NAMESPACE` = namespace
-  релиза), `leaderElect: true`, `replicas: 1`, `crds.immutable: true`,
-  `enforceCacheLabels: safe`;
-- образ — `global.imageRegistry` не задаём, `image.registry: ghcr.io`,
-  `image.repository: grafana/grafana-operator`, `image.tag` + дайджест через
-  `imagePullSecrets`/пин в values (дайджест фиксируем комментарием и в
-  `images.list`, в values — тег `v5.26.0`);
+- `namespaceScope: false`, `watchNamespaces: "monitoring,dev-raspisatr"`
+  (передаётся в `WATCH_NAMESPACE` — «Comma separated Namespaces to watch»,
+  `main.go` оператора), `leaderElect: true`, `replicas: 1`,
+  `crds.immutable: true`, `enforceCacheLabels: safe`;
+- образ — `image.registry: ghcr.io`, `image.repository:
+  grafana/grafana-operator`, `image.tag: v5.26.0` (+ дайджест фиксируем в
+  `images.list` и комментарии values);
 - `serviceMonitor.enabled: true` + `additionalLabels.release: monitoring` —
   метрики оператора собирает VMAgent `scraper` (как у
   `victoria-metrics-operator`);
 - `resources.requests 50m/96Mi`, `limits 200m/256Mi`;
 - без `nodeSelector` (маленький Deployment).
 
-Почему `namespaceScope: true`: все CR (Grafana, datasource'ы, дашборды) живут в
-`monitoring`; оператору не нужны права на чужие namespace. `Grafana` CR умеет
-создавать `HTTPRoute`/`Ingress` — их не задаём (маршруты остаются своими
-манифестами в репозитории), поэтому расширенные права не требуются.
+Почему не `namespaceScope: true`: живой стенд raspisatr раскатывает свои
+манифесты из своего репозитория в `dev-raspisatr`, и его дашборды сейчас
+доставляются sidecar'ом по метке `grafana_dashboard=1`. После отключения
+сабчарта Grafana sidecar'а нет — единственный способ оставить эти дашборды
+живыми — `GrafanaDashboard` CR в самом `dev-raspisatr` с
+`allowCrossNamespaceImport: true` (оператор листает `GrafanaList` по всем
+наблюдаемым namespace — `controllers/controller_shared.go`, `GetMatchingInstances`),
+поэтому `dev-raspisatr` добавлен в `watchNamespaces`. Шире двух namespace
+права не выдаём: при появлении третьего namespace с дашбордами ему нужна
+строка в `watchNamespaces`.
 
 ### D2. Экземпляр Grafana — `Grafana` CR `grafana` (`k8s/monitoring/grafana.yaml`)
 
@@ -289,30 +302,50 @@ URL = `sidecar.datasources.url`), `…-loki` и `…-tempo` (из
 датасорсов в Grafana переменная резолвится в единственный `prometheus`;
 проверяется сценарием «Дашборды видны в Grafana».
 
-### D7. Кастомные дашборды — `GrafanaDashboard` CR с инлайн `json`
+### D7. Кастомные дашборды `monitoring` — `GrafanaDashboard` CR с инлайн `json`
 
 `k8s/monitoring/grafana-dashboards/custom.yaml`: `nuc8-bgp`,
-`nuc8-network-health`, `nuc8-hardware-health`, `raspisatr-overview`,
-`raspisatr-webui` — `spec.json` = текущий JSON (переносится без изменений
-панелей), `spec.instanceSelector.matchLabels: {dashboards: grafana}`,
-`allowCrossNamespaceImport: true`, `resyncPeriod: 10m`.
+`nuc8-network-health`, `nuc8-hardware-health` — `spec.json` = текущий JSON
+(переносится без изменений панелей), `spec.instanceSelector.matchLabels:
+{dashboards: grafana}`, `resyncPeriod: 10m`.
 
 - `k8s/monitoring/{bgp,network}-dashboard.json`,
   `k8s/hw-monitoring/hw-dashboard.json` и оба `import-dashboard.sh` удаляются —
   источник истины теперь CR (иначе два источника и дрейф);
-- `raspisatr-overview`: JSON из `k8s/raspisatr/monitoring.yaml` (ConfigMap
-  `raspisatr-dashboard`) переносится в CR, сам ConfigMap из
-  `k8s/raspisatr/monitoring.yaml` удаляется (метка `grafana_dashboard=1` больше
-  не работает);
-- `raspisatr-webui`: JSON берётся из живого CM
-  `dev-raspisatr/raspisatr-webui-dashboard` (в git манифеста нет; после
-  перевода CM удаляется) — дашборд сохраняется;
 - папка — `General` (как сейчас), чтобы не менять привычные ссылки.
 
 Почему инлайн, а не `configMapRef`: JSON этих дашбордов пишется в этом
 репозитории (а не рендерится чартом), инлайн-вариант убирает лишний объект и
 делает `kubectl diff` по дашборду очевидным; для JSON объёмом несколько КБ это
 приемлемо.
+
+### D7.1. Дашборды `dev-raspisatr` — вне этого репозитория (кросс-репозиторная зависимость)
+
+Живой стенд raspisatr (и его дашборды `raspisatr-overview`,
+`raspisatr-webui`) раскатывает Argo CD Application `raspisatr` из репозитория
+`git@lab.zaar.be:thefish/raspisatr.git` (`deploy/k8s`) — этот репозиторий его
+манифесты не содержит (каталог `k8s/raspisatr/` здесь — устаревший слепок от
+24.12.2026, в change не трогается). Сейчас дашборды доставляет sidecar Grafana
+по метке `grafana_dashboard=1`; после `grafana.enabled: false` sidecar'а нет,
+поэтому:
+
+- оператор смотрит и `dev-raspisatr` (D1), Grafana CR `grafana` в `monitoring`
+  имеет метку `dashboards: grafana`;
+- в репозитории raspisatr (отдельный PR там) два ConfigMap-дашборда
+  дополняются парой `GrafanaDashboard` CR в `dev-raspisatr`:
+  `spec.allowCrossNamespaceImport: true`, `spec.instanceSelector.matchLabels:
+  {dashboards: grafana}`, `spec.configMapRef.{name,key}` на собственный
+  ConfigMap, `spec.folder: General`; JSON не дублируется, ConfigMap остаётся
+  единственным источником (метка `grafana_dashboard=1` становится лишней, но
+  безвредной);
+- до этого PR'а дашборды raspisatr в Grafana отсутствуют (данные не теряются:
+  JSON остаётся в CM, а старый PVC `storage-grafana-0` со старой Grafana не
+  удаляется) — приемлемый разрыв для dev-стенда; окно согласуется с
+  владельцем репозитория raspisatr.
+
+Альтернатива — перенести JSON raspisatr в CR в этом репозитории (в `monitoring`)
+— отклонена: это был бы второй источник истины для чужого приложения и
+ручной синхрон при каждом изменении его дашборда.
 
 ### D8. Маршруты переводятся на `grafana-service:3000`
 
@@ -352,12 +385,21 @@ grafana`), без `automated`/`prune` — как у остальных прил�
    (`kubectl apply -f k8s/monitoring/monitoring-gateway.yaml -f
    k8s/monitoring/grafana-external-route.yaml`); проверить LAN/публичный вход,
    OIDC, `/admin*` → `403` снаружи.
-7. Удалить отработавшие объекты: `dev-raspisatr/raspisatr-webui-dashboard`
-   (после переноса JSON в CR), `k8s/monitoring/import-dashboard.sh`,
-   `k8s/hw-monitoring/import-dashboard.sh`, JSON-файлы, ConfigMap
-   `raspisatr-dashboard`; Secret `grafana-admin` — оставить до подтверждения
-   входа, затем удалить (или оставить как есть — решает оператор).
-8. Доводка: README (`k8s/monitoring`, `k8s/hw-monitoring`, `k8s/raspisatr`),
+7. Удалить отработавшие объекты: `k8s/monitoring/import-dashboard.sh`,
+   `k8s/hw-monitoring/import-dashboard.sh` и JSON-файлы `bgp`/`network`/`hw`;
+   Secret `grafana-admin` — оставить до подтверждения входа, затем удалить (или
+   оставить как есть — решает оператор). Старый PVC `storage-grafana-0` не
+   удалять (откат).
+8. Кросс-репозиторный шаг (отдельный PR в репозитории raspisatr,
+   `deploy/k8s`): два CM-дашборда (`raspisatr-dashboard`,
+   `raspisatr-webui-dashboard`) дополнить `GrafanaDashboard` CR в
+   `dev-raspisatr` (`allowCrossNamespaceImport: true`, `configMapRef` на свой
+   CM, `instanceSelector.matchLabels: {dashboards: grafana}` — D7.1); до этого
+   шага дашборды raspisatr в Grafana отсутствуют — согласовать окно с
+   владельцем репозитория. Проверка:
+   `kubectl -n dev-raspisatr get grafanadashboard` → 2 CR,
+   `curl … /api/search?query=raspisatr` → 2 дашборда.
+9. Доводка: README (`k8s/monitoring`, `k8s/hw-monitoring`, `k8s/raspisatr`),
    `docs/plan.md`, `docs/versions.md`, идемпотентность (повторный
    `helm upgrade --install` + `kubectl apply`, `argocd app diff`), откат.
 
@@ -409,11 +451,12 @@ Grafana, `k8s/monitoring/grafana.yaml`/`grafana-dashboards/` в git до рев�
 | Grafana 13 + провижининг дашбордов/плагинов | дашборды не применяются, `GF_PLUGINS_PREINSTALL_SYNC` | оператор 5.26.0 заявляет Grafana 13+; проверка `api/search` в сценариях, откат на чарт-сабчарт |
 | Окно недоступности Grafana при смене StatefulSet → Deployment | 30–60 с без UI | работы в спокойное окно; алерты идут в Alertmanager, не в Grafana |
 | Потеря данных старого PVC (если решим не переносить) | нет истории версий дашбордов, звёздочек, API-ключей, ручных правок | старый PVC `storage-grafana-0` не удаляется (откат), пользователи пересоздаются при входе через Keycloak, дашборды/датасорсы — из CR |
-| 28 + 4 + 5 CR дашбордов в `monitoring` | ~37 новых объектов, шум в `kubectl get all` | `kubectl get grafanadashboard` — один ресурс; resync 10m, оператор один и лёгкий |
+| 28 + 4 + 3 CR дашбордов в `monitoring` (+ 2 в `dev-raspisatr`) | ~37 новых объектов, шум в `kubectl get all` | `kubectl get grafanadashboard` — один ресурс; resync 10m, оператор один и лёгкий |
 | Ёмкость `nuc3` (4 CPU / ~3.9 GiB) | не затрагивается: Grafana и оператор — не на `nuc3` | оператор без `nodeSelector` (может встать на любую ноду, requests 50m/96Mi), Grafana закреплена на `nuc2` |
 | Кворум etcd (2/3) | не затрагивается: ноды и control-plane не перезапускаются | только `kubectl apply`/`helm upgrade` в `monitoring` |
 | TopoLVM без репликации | PVC `grafana-pvc` живёт на `nuc2`; потеря ноды = потеря данных Grafana | данные Grafana восстановимы из CR (дашборды/датасорсы) и Keycloak (пользователи); старый PVC остаётся на `nuc2` до подтверждения |
-| `raspisatr-webui` живёт только в кластере | дашборд может пропасть при удалении CM | JSON переносится в CR (D7) до удаления CM |
+| Границы репозитория: дашборды `dev-raspisatr` в чужом репозитории | после отключения sidecar'а два дашборда raspisatr пропадают из Grafana до PR'а в репозитории raspisatr | оператор заранее смотрит и `dev-raspisatr` (D1); окно согласуется с владельцем; JSON остаётся в CM чужого репозитория, при откате дашборды возвращает прежний экземпляр Grafana со своим PVC |
+| `k8s/raspisatr/` в этом репозитории — устаревший слепок | правка этих файлов ничего не меняет в кластере (живой стенд — из репозитория raspisatr), а удаление может сломать чужие ссылки в доках | в change не трогаем (вне области); в design/README зафиксировано, что источник истины — репозиторий raspisatr |
 | Двойное владение объектами (`helm` + Argo CD) | расхождение `grafana`-объектов между релизом и Application | CR из чарта только в `monitoring`-релизе, кастомные — только в Argo CD `grafana`; пересечений по именам нет |
 
 ## Проверка принципов проекта
@@ -430,4 +473,4 @@ Grafana, `k8s/monitoring/grafana.yaml`/`grafana-dashboards/` в git до рев�
 | Топология / кворум etcd | не затронуто | ноды и control-plane не перезапускаются |
 | Хранилище TopoLVM | выполнено | новый PVC 1Gi на `nuc2` (как было), старый PVC не удаляется; риск помечен |
 | Ёмкость `nuc3` | не затронуто | Grafana на `nuc2`, оператор 50m/96Mi |
-| Учёт сложности | требуется | новый оператор + 14 CRD + перевод 37 дашбордов на CR — сложность оправдана: убирает 3 императивных механизма доставки и admin-пароль из импорта; альтернатива (оставить sidecar + скрипты) не проверяется `kubectl diff` и ломается при смене Grafana-чарта |
+| Учёт сложности | требуется | новый оператор + 14 CRD + перевод дашбордов на CR — сложность оправдана: убирает 3 императивных механизма доставки и admin-пароль из импорта; альтернатива (оставить sidecar + скрипты) не проверяется `kubectl diff` и ломается при смене Grafana-чарта |

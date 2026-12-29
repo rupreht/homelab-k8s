@@ -10,9 +10,12 @@
   `k8s/monitoring/kube-prometheus-stack-values.yaml`;
 - 28 штатных дашбордов чарта + 4 дашборда Hubble — ConfigMap'ы с меткой
   `grafana_dashboard=1`, которые находит sidecar Grafana (`k8s-sidecar`);
-- дашборд raspisatr — такой же ConfigMap, но в namespace `dev-raspisatr`
-  (`k8s/raspisatr/monitoring.yaml`), плюс не описанный в git CM
-  `raspisatr-webui-dashboard`;
+- дашборды `dev-raspisatr` (CM `raspisatr-dashboard` и
+  `raspisatr-webui-dashboard` с той же меткой `grafana_dashboard=1`) — они
+  раскатываются Argo CD-приложением `raspisatr` из **другого** репозитория
+  (`git@lab.zaar.be:thefish/raspisatr.git`, путь `deploy/k8s`), а не из этого;
+  каталог `k8s/raspisatr/` здесь — устаревший слепок, живым стендом он не
+  управляет;
 - три кастомных дашборда (BGP, сеть NUC8, железо NUC8) вообще вне Kubernetes:
   `k8s/monitoring/import-dashboard.sh` и `k8s/hw-monitoring/import-dashboard.sh`
   импортируют `*-dashboard.json` через `POST /api/dashboards/db` под
@@ -32,6 +35,13 @@ Grafana и всё его содержимое становятся деклар�
 `grafana.forceDeployDatasources`, `grafana.operator.*`), а в Grafana 13+
 оператор 5.26.0 совместим по провижинингу плагинов и API.
 
+Отдельное следствие: sidecar'а Grafana больше нет, поэтому доставка по метке
+`grafana_dashboard=1` из **чужих** namespace (`dev-raspisatr`, репозиторий
+raspisatr) тоже перестаёт работать. Оператор поэтому смотрит два namespace
+(`monitoring` и `dev-raspisatr`), а дашборды raspisatr переводятся на
+`GrafanaDashboard` CR в своём namespace (`allowCrossNamespaceImport: true`) —
+отдельным изменением в репозитории raspisatr.
+
 ## What Changes
 
 - **Новый компонент**: Helm-релиз `grafana-operator` (чарт
@@ -49,9 +59,11 @@ Grafana и всё его содержимое становятся деклар�
   `Plugin unavailable`).
 - **Дашборды** переходят на `GrafanaDashboard` CR: 28 штатных — рендерит
   `kube-prometheus-stack` (`configMapRef` на свои ConfigMap), 4 Hubble —
-  `configMapRef` на ConfigMap'ы чарта `cilium`, кастомные (BGP, сеть, железо,
-  raspisatr) — CR с JSON внутри. `import-dashboard.sh` и `*-dashboard.json`
-  удаляются, метка `grafana_dashboard=1` больше ничего не доставляет.
+  `configMapRef` на ConfigMap'ы чарта `cilium`, кастомные (BGP, сеть, железо) —
+  CR с JSON внутри. `import-dashboard.sh` и `*-dashboard.json` удаляются, метка
+  `grafana_dashboard=1` больше ничего не доставляет. Дашборды из
+  `dev-raspisatr` остаются в своём репозитории и переводятся на
+  `GrafanaDashboard` CR там (оператор видит этот namespace).
 - **`kube-prometheus-stack`**: `grafana.enabled: false` (свой экземпляр Grafana,
   sidecar'ы и ConfigMap'ы datasource'ов больше не рендерятся), включены
   `grafana.forceDeployDashboards`, `grafana.forceDeployDatasources` и
@@ -72,8 +84,8 @@ Grafana и всё его содержимое становятся деклар�
 ### Modified Capabilities
 
 - `observability/centralized-telemetry`: экземпляр Grafana, datasource'ы и
-  дашборды (включая Hubble) управляются Grafana Operator через CRD; пины и
-  офлайн-поставка оператора.
+  дашборды (включая Hubble и дашборды из `dev-raspisatr`) управляются Grafana
+  Operator через CRD; пины и офлайн-поставка оператора.
 - `access/grafana-sso`: конфигурация OIDC и break-glass администратор живут в
   `Grafana` CR / ConfigMap `grafana-ini` / Secret `grafana-admin-credentials`
   вместо ConfigMap и Secret'а сабчарта (поведение входа не меняется).
@@ -88,7 +100,6 @@ Grafana и всё его содержимое становятся деклар�
   `k8s/monitoring/grafana-external-route.yaml`,
   `k8s/monitoring/import-dashboard.sh` (удаляется),
   `k8s/hw-monitoring/import-dashboard.sh` и `hw-dashboard.json` (удаляются),
-  `k8s/raspisatr/monitoring.yaml` (дашборд переезжает в CR),
   `apps/grafana/application.yaml` (новый Argo CD Application),
   `images/common/images.list`, `images/onprem/build.sh`,
   `images/cloud/scripts/05-assets.sh`, `docs/plan.md`, `docs/versions.md`,
@@ -99,11 +110,26 @@ Grafana и всё его содержимое становятся деклар�
   Grafana недоступна на несколько секунд, пока оператор поднимает новый
   Deployment; метрики, алерты, VMAlert/Alertmanager и доставка в Telegram не
   затрагиваются.
+- кросс-репозиторная зависимость: отключение sidecar'а Grafana перестаёт
+  доставлять дашборды из `dev-raspisatr` (`grafana_dashboard=1`), поэтому до
+  перевода дашбордов raspisatr на `GrafanaDashboard` CR в репозитории
+  raspisatr (отдельный PR там) два дашборда raspisatr в Grafana пропадают;
+  оператор настраивается на оба namespace заранее, чтобы миграция там была
+  без простоя; старый экземпляр Grafana с sidecar'ом (и его PVC
+  `storage-grafana-0`) при этом сохраняются до подтверждения.
 - доступ: не ограничивается — OIDC, break-glass admin, LAN- и публичный вход,
   политика `keycloak-admin-private-only` на `/admin*` сохраняются.
 
 ## Вне области
 
+- Манифесты `dev-raspisatr` (включая его дашборды): они живут в репозитории
+  raspisatr (`deploy/k8s`), перевод его дашбордов на `GrafanaDashboard` CR —
+  отдельное изменение там; в этом репозитории — только настройка оператора под
+  этот namespace и проверка результата.
+- Чистка устаревшего слепка `k8s/raspisatr/` и
+  `apps/raspisatr/application.yaml` в этом репозитории (живой Argo CD
+  Application `raspisatr` смотрит в репозиторий raspisatr) — отдельная задача,
+  вне change.
 - Grafana-managed alerting (правила, contact points, notification policies,
   silences через CRD) — алерты остаются в VMAlert/Alertmanager.
 - Обновление образа Grafana (остаётся `13.4.0-distroless` по текущему

@@ -106,10 +106,10 @@ VMSelect `uid: prometheus`, Loki `uid: loki`, Tempo `uid: tempo`), а datasource
 
 ### Requirement: Дашборды Grafana управляются CR
 
-Все дашборды Grafana SHALL доставляться `GrafanaDashboard` CR с
-`instanceSelector` по метке `Grafana` CR: штатные и Hubble — через `configMapRef`
-на ConfigMap'ы Helm-чартов, кастомные (BGP, сеть, железо, raspisatr) — с JSON
-внутри CR; импорт дашбордов HTTP-запросами под admin-паролем MUST NOT
+Дашборды Grafana в namespace `monitoring` SHALL доставляться `GrafanaDashboard`
+CR с `instanceSelector` по метке `Grafana` CR: штатные и Hubble — через
+`configMapRef` на ConfigMap'ы Helm-чартов, кастомные (BGP, сеть, железо) — с
+JSON внутри CR; импорт дашбордов HTTP-запросами под admin-паролем MUST NOT
 использоваться.
 
 #### Scenario: Штатные дашборды — CR с configMapRef
@@ -118,12 +118,30 @@ VMSelect `uid: prometheus`, Loki `uid: loki`, Tempo `uid: tempo`), а datasource
 
 #### Scenario: Кастомные дашборды видны в Grafana
 - **WHEN** с учётными данными администратора выполняют `curl -sk -u admin:<пароль> 'https://grafana.homelab.lan/api/search?type=dash-db&limit=200' | jq -r '.[].uid'`
-- **THEN** список содержит `nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`, `raspisatr-overview` и `raspisatr-webui`
+- **THEN** список содержит `nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health`
 
 #### Scenario: Импорт-скриптов и JSON-файлов дашбордов нет
 - **WHEN** выполняют `rg -n 'api/dashboards/db' k8s/` и `ls k8s/monitoring/import-dashboard.sh k8s/hw-monitoring/import-dashboard.sh k8s/monitoring/bgp-dashboard.json k8s/monitoring/network-dashboard.json k8s/hw-monitoring/hw-dashboard.json 2>&1`
 - **THEN** обе команды не находят совпадений и файлов (только сообщения об
   отсутствии файлов)
+
+### Requirement: Дашборды из других namespace доставляются CR
+
+Дашборды, чьи манифесты живут вне этого репозитория (namespace
+`dev-raspisatr`, репозиторий raspisatr), SHALL доставляться в Grafana
+`GrafanaDashboard` CR в собственном namespace с `allowCrossNamespaceImport:
+true` и `instanceSelector` по метке `Grafana` CR `monitoring/grafana`; Grafana
+Operator SHALL наблюдать namespace `dev-raspisatr` (доставка по метке
+`grafana_dashboard=1` без sidecar'а не работает).
+
+#### Scenario: Оператор наблюдает оба namespace
+- **WHEN** выполняют `kubectl -n monitoring get deploy grafana-operator -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WATCH_NAMESPACE")].value}'`
+- **THEN** вывод содержит и `monitoring`, и `dev-raspisatr` (через запятую)
+
+#### Scenario: Дашборды raspisatr видны в Grafana
+- **WHEN** выполняют `kubectl -n dev-raspisatr get grafanadashboard -o name | rg -c 'raspisatr'` и
+  `curl -sk -u admin:<пароль> 'https://grafana.homelab.lan/api/search?query=raspisatr' | jq -r '.[].uid'`
+- **THEN** первая команда возвращает `2` (`raspisatr-overview`, `raspisatr-webui`), а список uid содержит оба дашборда
 
 ### Requirement: Пины и офлайн-поставка Grafana Operator
 
