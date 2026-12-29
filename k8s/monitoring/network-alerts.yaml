@@ -7,7 +7,8 @@
 #
 # Источники метрик (сверено с живым кластером 27.12.2026):
 #   * node-exporter netdev/netclass: node_network_{receive,transmit}_{errs,drop}_total,
-#     node_network_up/carrier_changes_total — метки device/instance (без node,
+#     node_network_up/carrier_changes_total, node_network_speed_bytes (байт/с,
+#     согласованная скорость линка) — метки device/instance (без node,
 #     имя ноды подтягивается из node_uname_info по instance);
 #   * textfile-коллектор node-exporter (k8s/monitoring/node-textfile-collector.yaml):
 #     node_wifi_level_dbm, node_wifi_discards_retry_total,
@@ -95,6 +96,25 @@ spec:
           annotations:
             summary: "Потери передачи на {{ $labels.device }} ({{ $labels.nodename }})"
             description: "Рост node_network_transmit_drop_total на {{ $value }} за 5 минут."
+
+        - alert: NetworkLinkSpeedLow
+          # Деградация проводного линка: любая скорость ниже 1 Гбит/с
+          # (1 Гбит/с = 125000000 Б/с, 100 Мбит/с = 12500000 Б/с).
+          # «История гигабита» не требуется — нода, загрузившаяся сразу на
+          # сотке, тоже должна алертить; `> 0` отсекает «скорость неизвестна»
+          # (виртуальные интерфейсы дают отрицательные значения).
+          # Wi-Fi (wl.*) исключён: у него нет осмысленной скорости линка.
+          expr: >-
+            (node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} < 125000000
+            and node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} > 0)
+            * on(instance) group_left(nodename) node_uname_info
+          for: 5m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "Скорость линка {{ $labels.device }} снижена ({{ $labels.nodename }})"
+            description: "Согласованная скорость {{ $labels.device }} = {{ $value }} Б/с (ниже 1 Гбит/с) дольше 5 минут. Проверьте кабель/порт/свитч: ip -br link show {{ $labels.device }}, ethtool {{ $labels.device }}."
 
         - alert: NetworkNicRxErrors
           expr: >-
