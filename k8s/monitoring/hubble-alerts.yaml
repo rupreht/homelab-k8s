@@ -2,7 +2,7 @@
 #
 # Назначение: VMAlert `ruler` (k8s/monitoring/victoriametrics.yaml) загружает
 # PrometheusRule с меткой release=monitoring и отправляет сработавшие алерты в
-# обе реплики Alertmanager → Telegram (маршрут receiver `alerts`).
+# обе реплики Alertmanager (внешняя доставка уведомлений отключена).
 #
 # Метрики источник: cilium-agent `:9965/metrics` (ServiceMonitor kube-system/hubble,
 # release=monitoring) и hubble-relay `:9966/metrics` (ServiceMonitor

@@ -4,7 +4,7 @@
 
 Алерты о физическом здоровье нод NUC8: перегрев CPU и накопителей, деградация
 S.M.A.R.T. Правила загружаются VMAlert через `PrometheusRule` → `VMRule` и
-доставляются Alertmanager → Telegram существующим receiver `alerts`. Метрики
+попадают в Alertmanager (доставка внешних уведомлений отключена). Метрики
 дают `prometheus-node-exporter` (температуры CPU, термозоны, частоты) и
 `smartctl-exporter` (S.M.A.R.T. накопителей).
 

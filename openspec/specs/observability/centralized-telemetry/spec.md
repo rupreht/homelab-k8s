@@ -66,9 +66,10 @@ datasources Prometheus, Loki и Tempo SHALL быть настроены декл
 
 VMAlert SHALL загружать правила алертов из `PrometheusRule` (конвертируются
 оператором в `VMRule`), оценивать их по данным VictoriaMetrics и отправлять
-сработавшие алерты в Alertmanager; Alertmanager SHALL принимать алерты и быть
-готовым к маршрутизации; стандартные правила kube-prometheus-stack для нод и
-control-plane активны.
+сработавшие алерты в Alertmanager; Alertmanager SHALL принимать алерты и
+отдавать их в UI/API (`https://alertmanager.homelab.lan`), внешняя доставка
+уведомлений MUST быть отключена (receiver-заглушка `null` без интеграций);
+стандартные правила kube-prometheus-stack для нод и control-plane активны.
 
 #### Scenario: Правила алертов загружены
 
@@ -107,106 +108,6 @@ placeholders и инструкция по созданию секрета.
 
 - **WHEN** проверяют список чартов в `images/onprem/build.sh` и `images/cloud/scripts/05-assets.sh`
 - **THEN** в них присутствуют tgz-файлы kube-prometheus-stack, opentelemetry-operator, loki, tempo и victoria-metrics-operator с закреплёнными версиями
-
-### Requirement: Доставка алертов в Telegram через релей Cloudflare
-
-Alertmanager SHALL доставлять все алерты, кроме `Watchdog`, в Telegram-чат через
-HTTPS-релей на Cloudflare (`https://tg-relay.rupreht.ru`), доступный из
-кластера; прямой egress на `api.telegram.org` MUST NOT требоваться. Токен
-Telegram-бота и chat id SHALL храниться вне git, а релей MUST отклонять запросы
-без действительного relay-токена.
-
-#### Scenario: Тестовый алерт приходит в Telegram
-
-- **WHEN** применяют тестовое правило из README, переводящее алерт в `firing`, и через 2–3 минуты выполняют `curl -s localhost:9093/metrics | rg 'alertmanager_notifications_total\{integration="telegram"\}'` и открывают чат дежурного в Telegram
-- **THEN** счётчик успешных уведомлений `integration="telegram"` увеличился на ≥1, `alertmanager_notifications_failed_total{integration="telegram"}` не растёт, а в чате есть сообщение с `alertname` тестового правила
-
-#### Scenario: Релей отклоняет запросы без действительного relay-токена
-
-- **WHEN** выполняют `curl -s -o /dev/null -w '%{http_code}' -X POST https://tg-relay.rupreht.ru/botinvalid/sendMessage -H 'Content-Type: application/json' -d '{"chat_id":1,"text":"x"}'`
-- **THEN** код ответа `403` (или `404`), сообщение в Telegram не отправляется
-
-#### Scenario: Доставка работает при заблокированном api.telegram.org
-
-- **WHEN** из пода в кластере проверяют `nc -z -w 5 149.154.166.110 443` (прямой доступ к Telegram недоступен, timeout), затем применяют тестовое правило алерта
-- **THEN** алерт всё равно доставляется в Telegram через релей (счётчик `alertmanager_notifications_total{integration="telegram"}` растёт)
-
-### Requirement: Маршрутизация алертов в Telegram
-
-Alertmanager SHALL использовать для всех алертов, кроме `Watchdog`, receiver с
-интеграцией `telegram_configs`, направленной на релей Cloudflare, сохраняя
-штатные `group_by`, интервалы и `inhibit_rules` kube-prometheus-stack; алерт
-`Watchdog` MUST NOT доставляться в Telegram-чат и SHALL маршрутизироваться в
-receiver с webhook на heartbeat-эндпоинт релея `https://tg-relay.rupreht.ru`.
-
-#### Scenario: Receiver содержит интеграцию Telegram
-
-- **WHEN** выполняют `kubectl -n monitoring get secret alertmanager-monitoring-kube-prometheus-alertmanager-generated -o jsonpath='{.data.alertmanager\.yaml\.gz}' | base64 -d | gunzip | rg -n 'receiver:|telegram_configs:|api_url:|webhook_configs:|inhibit_rules:'`
-- **THEN** вывод содержит `telegram_configs:` с `api_url: https://tg-relay.rupreht.ru`, `webhook_configs:` для heartbeat, маршрут по умолчанию на receiver с этой telegram-интеграцией, маршрут `Watchdog` в heartbeat-receiver и блок `inhibit_rules:`
-
-#### Scenario: Watchdog не создаёт сообщений в Telegram
-
-- **WHEN** в течение интервала группировки проверяют `curl -s 'localhost:9093/api/v2/alerts?active=true' | jq -r '.[].labels.alertname' | sort -u`, чат дежурного в Telegram и `curl -s https://tg-relay.rupreht.ru/heartbeat -H "Authorization: Bearer <RELAY_SECRET>" | jq -r '.lastSeen'`
-- **THEN** алерт `Watchdog` присутствует в Alertmanager, сообщений с `Watchdog` в Telegram нет, а `lastSeen` — отметка времени не старше 2 минут
-
-#### Scenario: Длинная группа алертов не превышает лимит Telegram
-
-- **WHEN** в одной группе (`namespace`) одновременно сработало больше 5 алертов (например, тестовое правило из 7 алертов `BulkTestAlert1..7`), открывают чат дежурного в Telegram и выполняют `kubectl -n monitoring logs -l app.kubernetes.io/name=alertmanager --since=10m | rg -c 'message length exceeds'`
-- **THEN** в чате есть содержательное сообщение без текста «Alertmanager notification could not be sent: message length exceeds Telegram limits», в нём показано не более 5 firing и 5 resolved алертов с общим числом, а в логах Alertmanager нет ошибок `message length exceeds`
-
-### Requirement: Секреты канала уведомлений вне git
-
-Токены Telegram-бота, chat id и relay-токены канала SHALL храниться только в
-Kubernetes Secret `monitoring/alertmanager-telegram` и secret-переменных
-Cloudflare Worker, создаваемых оператором вручную; в репозитории допускаются
-только placeholders, команды создания секретов и ссылки на файлы секретов.
-
-#### Scenario: Реальные значения отсутствуют в репозитории
-
-- **WHEN** оператор создаёт секреты по README и выполняют `kubectl -n monitoring get secret alertmanager-telegram` и `rg -n 'bot_token:|TG_BOT_TOKEN:|RELAY_SECRET=' k8s/monitoring`
-- **THEN** Secret существует, а в репозитории найдены только пути к файлам/placeholders и команды создания без реальных значений
-
-### Requirement: Воспроизводимость и пины релея Telegram
-
-Код и конфигурация релея Telegram SHALL находиться в репозитории, версия
-`wrangler` и `compatibility_date` Worker MUST быть зафиксированы в
-`wrangler.toml` и `docs/versions.md`, а повторный деплой MUST быть идемпотентным
-(обновляет Worker без дублирования маршрута и домена).
-
-#### Scenario: Пины релея зафиксированы
-
-- **WHEN** выполняют `rg -n 'wrangler@4\.176\.0|compatibility_date' k8s/monitoring/alert-delivery docs/versions.md`
-- **THEN** в `k8s/monitoring/alert-delivery/tg-relay/wrangler.toml` зафиксирован `compatibility_date`, а в `docs/versions.md` и README компонента указаны `wrangler@4.176.0` и `compatibility_date` с источником пина
-
-#### Scenario: Деплой релея идемпотентен
-
-- **WHEN** дважды выполняют `cd k8s/monitoring/alert-delivery/tg-relay && npx wrangler@4.176.0 deploy`
-- **THEN** обе команды завершаются кодом `0`, в Cloudflare остаётся один Worker `tg-relay` с одним custom domain `tg-relay.rupreht.ru`, а повторный деплой не создаёт дублей DNS-записей
-
-### Requirement: Мониторинг и правила kube-proxy отключены при Cilium kube-proxy replacement
-
-В кластере без `kube-proxy` (Cilium с `kubeProxyReplacement=true`)
-kube-prometheus-stack SHALL NOT создавать ServiceMonitor, дашборд и правила
-алертов kube-proxy; Prometheus MUST NOT загружать правило `KubeProxyDown`, а
-Alertmanager MUST NOT получать и доставлять этот алерт.
-
-#### Scenario: Правило KubeProxyDown не загружено в Prometheus
-
-- **WHEN** выполняют `curl -s localhost:9090/api/v1/rules?type=alert | jq -r '.data.groups[].rules[].name' | rg -x 'KubeProxyDown|KubeProxyInstanceUnreachable'`
-- **THEN** совпадений нет (пустой вывод, код `rg` `1`), остальные группы правил
-  kube-prometheus-stack на месте (`node-exporter`, `kubernetes-system`,
-  `alertmanager.rules` и др.)
-
-#### Scenario: Ресурсы мониторинга kube-proxy удалены из кластера
-
-- **WHEN** выполняют `kubectl -n monitoring get prometheusrule monitoring-kube-prometheus-kubernetes-system-kube-proxy` и `kubectl -n monitoring get servicemonitor monitoring-kube-prometheus-kube-proxy`
-- **THEN** обе команды возвращают `NotFound`; `kubectl -n monitoring get cm monitoring-kube-prometheus-proxy` также `NotFound`
-
-#### Scenario: Алерт KubeProxyDown не появляется в Alertmanager и Telegram
-
-- **WHEN** после обновления конфигурации проверяют `curl -s localhost:9093/api/v2/alerts | jq -r '.[].labels.alertname' | sort -u` и чат Telegram
-- **THEN** `KubeProxyDown` отсутствует в активных алертах Alertmanager и новых
-  сообщений с `KubeProxyDown` в Telegram нет
 
 ### Requirement: Централизованный сбор метрик в VictoriaMetrics
 
@@ -422,18 +323,19 @@ ServiceMonitor'ам с меткой `release=monitoring` и сохранять �
 
 VMAlert SHALL загружать группу `hubble.rules` с алертами `HubbleMetricsAbsent`,
 `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`,
-`HubbleHTTP5xxRateHigh` и доставлять сработавшие алерты через Alertmanager в
-Telegram; при штатной работе кластера активных алертов Hubble MUST NOT быть.
+`HubbleHTTP5xxRateHigh` и отправлять сработавшие алерты в Alertmanager (внешняя
+доставка уведомлений отключена); при штатной работе кластера активных алертов
+Hubble MUST NOT быть.
 
 #### Scenario: Правила Hubble загружены в VMAlert
 
 - **WHEN** выполняют `kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080` и `curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] | select(.name=="hubble.rules") | .rules[].name' | sort`
 - **THEN** вывод содержит ровно пять строк: `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh`, `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`
 
-#### Scenario: Тестовый алерт по метрике Hubble доходит до Telegram
+#### Scenario: Тестовый алерт по метрике Hubble доходит до Alertmanager
 
 - **WHEN** применяют тестовое правило из README с `expr: sum(hubble_flows_processed_total) * 0 + 1`, ждут 2–3 минуты и выполняют `kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-alertmanager 9093:9093` и `curl -s localhost:9093/api/v2/alerts | jq -r '.[].labels.alertname' | sort -u`
-- **THEN** в списке есть `HubblePipelineTest`, сообщение с ним пришло в чат дежурного Telegram, после проверки тестовое правило удалено
+- **THEN** в списке есть `HubblePipelineTest`, после проверки тестовое правило удалено
 
 #### Scenario: В штатной работе алертов Hubble нет
 
@@ -473,3 +375,40 @@ ConfigMap'ы дашбордов Hubble (`hubble-dashboard`, `hubble-dns-namespac
 
 - **WHEN** на каждой ноде выполняют `ctr -n k8s.io images ls -q | rg 'quay.io/cilium/hubble-'` и `kubectl -n kube-system get pods -l app.kubernetes.io/part-of=cilium -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase}{"\n"}{end}' | rg 'hubble-(relay|ui)'`
 - **THEN** на каждой ноде присутствуют три образа `quay.io/cilium/hubble-relay:v1.20.5`, `quay.io/cilium/hubble-ui:v0.13.6`, `quay.io/cilium/hubble-ui-backend:v0.13.6`, а поды `hubble-relay`/`hubble-ui` в статусе `Running` без обращений в интернет
+
+### Requirement: Доставка уведомлений отключена (receiver-заглушка `null`)
+
+Alertmanager SHALL NOT иметь интеграций внешних уведомлений (Telegram, вебхуки
+и т. п.): `receivers` SHALL содержать только заглушку `null` без интеграций,
+маршрут по умолчанию и маршрут `Watchdog` SHALL вести в `null`, `inhibit_rules`
+и интервалы группировки kube-prometheus-stack SHALL сохраняться; Secret канала
+уведомлений в кластере и репозитории MUST отсутствовать.
+
+#### Scenario: Доставка уведомлений отключена (receiver-заглушка `null`)
+
+- **WHEN** выполняют `kubectl -n monitoring get secret alertmanager-monitoring-kube-prometheus-alertmanager-generated -o jsonpath='{.data.alertmanager\.yaml\.gz}' | base64 -d | gunzip | rg -n 'receiver:|receivers:|telegram|webhook|slack|email'` и `kubectl -n monitoring get alertmanager monitoring-kube-prometheus-alertmanager -o jsonpath='{.spec.secrets}'`
+- **THEN** в сгенерированном конфиге маршрут по умолчанию и маршрут `Watchdog` ведут в receiver `null`, а `receivers:` содержит только `- name: 'null'` без интеграций (`telegram_configs`, `webhook_configs` и прочих нет); `spec.secrets` пуст или отсутствует; `kubectl -n monitoring get secret alertmanager-telegram` возвращает `NotFound`, а `rg -n 'telegram|tg-relay' k8s/monitoring` не находит совпадений
+
+### Requirement: Правила и мониторинг kube-proxy отключены при Cilium kube-proxy replacement
+
+В кластере без `kube-proxy` (Cilium с `kubeProxyReplacement=true`)
+kube-prometheus-stack SHALL NOT создавать ServiceMonitor, дашборд и правила
+алертов kube-proxy; Prometheus MUST NOT загружать правило `KubeProxyDown`, а
+Alertmanager MUST NOT получать этот алерт.
+
+#### Scenario: Правило KubeProxyDown не загружено в Prometheus
+
+- **WHEN** выполняют `curl -s localhost:9090/api/v1/rules?type=alert | jq -r '.data.groups[].rules[].name' | rg -x 'KubeProxyDown|KubeProxyInstanceUnreachable'`
+- **THEN** совпадений нет (пустой вывод, код `rg` `1`), остальные группы правил
+  kube-prometheus-stack на месте (`node-exporter`, `kubernetes-system`,
+  `alertmanager.rules` и др.)
+
+#### Scenario: Ресурсы мониторинга kube-proxy удалены из кластера
+
+- **WHEN** выполняют `kubectl -n monitoring get prometheusrule monitoring-kube-prometheus-kubernetes-system-kube-proxy` и `kubectl -n monitoring get servicemonitor monitoring-kube-prometheus-kube-proxy`
+- **THEN** обе команды возвращают `NotFound`; `kubectl -n monitoring get cm monitoring-kube-prometheus-proxy` также `NotFound`
+
+#### Scenario: Алерт KubeProxyDown не появляется в Alertmanager
+
+- **WHEN** после обновления конфигурации проверяют `curl -s localhost:9093/api/v2/alerts | jq -r '.[].labels.alertname' | sort -u`
+- **THEN** `KubeProxyDown` отсутствует в активных алертах Alertmanager

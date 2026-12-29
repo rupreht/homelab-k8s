@@ -2,7 +2,7 @@
 #
 # Назначение: VMAlert `ruler` (k8s/monitoring/victoriametrics.yaml) загружает
 # PrometheusRule с меткой release=monitoring и отправляет сработавшие алерты в
-# Alertmanager → Telegram.
+# Alertmanager (внешняя доставка уведомлений отключена).
 #
 # Метрики источник: ServiceMonitor'ы Argo CD в namespace argocd
 # (argocd-application-controller, argocd-repo-server, argocd-server — метка
