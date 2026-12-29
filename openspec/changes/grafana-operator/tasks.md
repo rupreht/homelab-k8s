@@ -274,6 +274,12 @@ US4 — LAN/публичный доступ; US5 — пины и офлайн-п
   `curl -sk -o /dev/null -w '%{http_code}' --resolve grafana.homelab.lan:443:192.168.88.212 https://grafana.homelab.lan/login`
   → `200`; затем повторно применить целевые манифесты.
   **Выполнено**: откат описан в design «Откат» и в `k8s/monitoring/README.md` (порядок возврата values/маршрутов, снятие CR и релиза оператора, что остаётся); **на живом кластере не выполнялся** — причина: окно без UI Grafana; все предпосылки обратимости проверены: старый PVC `storage-grafana-0` `Bound` и не смонтирован, Secret `grafana-admin` сохранён, прежние values/маршруты — в истории git, CRD оператора с `helm.sh/resource-policy: keep`.
-- [ ] 6.5 Закрыть чек-лист, `openspec validate grafana-operator --strict` →
+- [x] 6.5 Закрыть чек-лист, `openspec validate grafana-operator --strict` →
   valid, закоммитить в ветку `feat/grafana-operator`, запушить и открыть PR в
   `main`.
+  **Выполнено**: `openspec validate grafana-operator --strict` → valid,
+  `openspec validate --all --strict` → `Totals: 29 passed, 0 failed`; коммиты
+  `4ef2991`/`3b8bb33` (план), `a910177` (реализация) в ветке
+  `feat/grafana-operator`, PR
+  [#74](https://github.com/rupreht/homelab-k8s/pull/74). Открытый пункт
+  4.7 (дашборды `dev-raspisatr`) — отдельный PR в репозитории raspisatr.
