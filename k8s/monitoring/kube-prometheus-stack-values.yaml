@@ -38,9 +38,13 @@
 #   * Alertmanager: 2 реплики на разных нодах (podAntiAffinity), по PVC 1Gi на
 #     реплику (существующий — на nuc1, новый — на другой ноде), gossip-кластер
 #     создаёт оператор при replicas > 1; requests 50m/128Mi;
-#   * доставка внешних уведомлений отключена (change remove-alertmanager-telegram):
-#     receiver-заглушка `null` без интеграций, Watchdog → `null` (дефолт чарта);
-#     алерты видны в UI/API Alertmanager (https://alertmanager.homelab.lan) и Grafana;
+#   * доставка алертов в Telegram — через под-выход tg-egress (namespace
+#     tg-egress, change alertmanager-telegram-tg-egress): прямой egress на
+#     api.telegram.org из кластера заблокирован провайдером, поэтому
+#     telegram_configs смотрит в api.telegram.org через HTTP-прокси
+#     tg-egress.tg-egress.svc.cluster.local:1080; Watchdog → `null` (не в чат);
+#     алерты также видны в UI/API Alertmanager (https://alertmanager.homelab.lan)
+#     и Grafana;
 #   * PVC распределены по нодам: vmstorage ×3 по 10Gi (nuc1/nuc2/nuc3),
 #     Grafana/Loki — nuc2, Tempo — nuc3, Alertmanager — nuc1 + одна из nuc2/nuc3;
 #   * node-exporter остаётся DaemonSet'ом на всех нодах; kube-state-metrics и
@@ -136,13 +140,38 @@ customRules:
     severity: warning
 
 # Alertmanager: 2 реплики на разных нодах (gossip-кластер без кворума переживает
-# потерю одной ноды/реплики), по PVC 1Gi на реплику. Доставка внешних
-# уведомлений отключена (change remove-alertmanager-telegram): receiver-заглушка
-# `null` без интеграций, маршрут Watchdog → `null` (как в дефолтном конфиге
-# чарта); алерты видны в UI/API Alertmanager (https://alertmanager.homelab.lan)
-# и в Grafana. inhibit_rules и интервалы группировки — как в дефолтном конфиге
-# чарта (config заменяет дефолт целиком).
+# потерю одной ноды/реплики), по PVC 1Gi на реплику. Доставка алертов в Telegram
+# идёт через под-выход tg-egress (namespace tg-egress, change
+# alertmanager-telegram-tg-egress): прямой egress на api.telegram.org из
+# кластера и LAN заблокирован провайдером (TCP 80/443 timeout), а VPN-туннель
+# tg-egress доступен. telegram_configs.api_url — api.telegram.org,
+# http_config.proxy_url — http://tg-egress.tg-egress.svc.cluster.local:1080
+# (HTTP-прокси sing-box). Секрет alertmanager-telegram (ключи `bot-token` и
+# `chat-id`) создаётся вне git (ADR-0018) и монтируется в
+# /etc/alertmanager/secrets/alertmanager-telegram. Watchdog остаётся в
+# receiver-заглушке `null` (в чат не шлётся). inhibit_rules и интервалы
+# группировки — как в дефолтном конфиге чарта (config заменяет дефолт целиком).
 alertmanager:
+  templateFiles:
+    telegram.tmpl: |
+      {{ define "telegram.bounded.message" }}
+      {{- if gt (len .Alerts.Firing) 0 }}
+      🔥 FIRING ({{ len .Alerts.Firing }}/{{ len .Alerts }}){{ if gt (len .Alerts.Firing) 5 }} — первые 5{{ end }}:
+      {{- range $i, $a := .Alerts.Firing }}
+      {{- if lt $i 5 }}
+      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}{{ with index $a.Labels "pod" }}/{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}{{ end }}]{{ else }}{{ with index $a.Labels "pod" }} [{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}]{{ else }}{{ with index $a.Labels "container" }} [{{ . }}]{{ end }}{{ end }}{{ end }}{{ with index $a.Labels "severity" }} ({{ . }}){{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
+      {{- end }}
+      {{- end }}
+      {{- end }}
+      {{- if gt (len .Alerts.Resolved) 0 }}
+      ✅ RESOLVED ({{ len .Alerts.Resolved }}/{{ len .Alerts }}){{ if gt (len .Alerts.Resolved) 5 }} — первые 5{{ end }}:
+      {{- range $i, $a := .Alerts.Resolved }}
+      {{- if lt $i 5 }}
+      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}{{ with index $a.Labels "pod" }}/{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}{{ end }}]{{ else }}{{ with index $a.Labels "pod" }} [{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}]{{ else }}{{ with index $a.Labels "container" }} [{{ . }}]{{ end }}{{ end }}{{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
+      {{- end }}
+      {{- end }}
+      {{- end }}
+      {{ end }}
   config:
     global:
       resolve_timeout: 5m
@@ -174,12 +203,30 @@ alertmanager:
       group_wait: 30s
       group_interval: 5m
       repeat_interval: 12h
-      receiver: 'null'
+      receiver: 'alerts'
       routes:
         - receiver: 'null'
           matchers:
             - alertname = "Watchdog"
     receivers:
+      - name: 'alerts'
+        telegram_configs:
+          - send_resolved: true
+            api_url: 'https://api.telegram.org'
+            bot_token_file: '/etc/alertmanager/secrets/alertmanager-telegram/bot-token'
+            chat_id_file: '/etc/alertmanager/secrets/alertmanager-telegram/chat-id'
+            parse_mode: 'HTML'
+            # Ограниченный шаблон (telegram.tmpl): при parse_mode HTML
+            # Alertmanager не усекает длинный текст, а шлёт fallback
+            # «message length exceeds Telegram limits» (4096 символов).
+            message: '{{ template "telegram.bounded.message" . }}'
+            # Доступ к api.telegram.org — только через под-выход tg-egress:
+            # прямой egress из кластера заблокирован провайдером. HTTP/1.1
+            # до Telegram (enable_http2: false — как у прежнего доставщика,
+            # избегаем непредсказуемого h2 через CONNECT-прокси).
+            http_config:
+              enable_http2: false
+              proxy_url: 'http://tg-egress.tg-egress.svc.cluster.local:1080'
       - name: 'null'
     templates:
       - '/etc/alertmanager/config/*.tmpl'
@@ -191,6 +238,8 @@ alertmanager:
     # Жёсткий anti-affinity чарта (hard): реплики на разных нодах.
     podAntiAffinity: hard
     podAntiAffinityTopologyKey: kubernetes.io/hostname
+    secrets:
+      - alertmanager-telegram
     storage:
       volumeClaimTemplate:
         spec:
