@@ -6,7 +6,7 @@
 (MikroTik, ASN 64512), количество анонсированных маршрутов LB-IP и скорость
 реконсиляции. Метрики — `cilium_bgp_control_plane_*` с `cilium-agent :9962`
 (ServiceMonitor `kube-system/cilium-agent`, `release: monitoring`), доставка —
-VMAlert → Alertmanager → Telegram (`alerts`).
+VMAlert → Alertmanager (внешние уведомления отключены).
 
 ## Requirements
 

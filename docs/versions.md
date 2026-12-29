@@ -119,7 +119,6 @@ tempo 1.24.4).
 | helm | **v3.22.1** | [`images/onprem/build.sh`](../images/onprem/build.sh) (`HELM_TGZ`), [`images/cloud/build.sh`](../images/cloud/build.sh) | [`get.helm.sh`](https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz) |
 | Debian | **13.8** | [`usb-install-debian.md`](usb-install-debian.md), [`images/onprem/preseed.cfg`](../images/onprem/preseed.cfg), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/build.sh`](../images/cloud/build.sh) | [`debian.org`](https://www.debian.org/releases/trixie/) |
 | MikroTik RouterOS | **7.25.3** | [`mikrotik/README.md`](../mikrotik/README.md) | [`mikrotik.com/download`](https://mikrotik.com/download) (проверено на роутере 24.12.2026: `7.25.3` — up to date) |
-| Cloudflare Worker `tg-relay` (доставка алертов Alertmanager в Telegram + heartbeat/dead-man switch, Durable Object `Heartbeat`, миграция `v1`) | **4.176.0** | [`k8s/monitoring/alert-delivery/tg-relay/wrangler.toml`](../k8s/monitoring/alert-delivery/tg-relay/wrangler.toml), [`k8s/monitoring/alert-delivery/README.md`](../k8s/monitoring/alert-delivery/README.md) | [`wrangler`](https://www.npmjs.com/package/wrangler), [`Cloudflare Workers`](https://developers.cloudflare.com/workers/) |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) | [`@fission-ai/openspec`](https://www.npmjs.com/package/@fission-ai/openspec) |
 | Valkey-оператор (самообслуживание Valkey; HA без шардирования — `standalone` + `replicas`, operator failover) | **0.7.0** | [`k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), [`k8s/valkey/examples/valkey-ha.yaml`](../k8s/valkey/examples/valkey-ha.yaml), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_VALKEY_OPERATOR`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`hyperspike/valkey-operator`](https://github.com/hyperspike/valkey-operator/releases/tag/v0.7.0) |
 
@@ -1569,7 +1568,6 @@ curl -s https://api.github.com/repos/<org>/<repo>/releases?per_page=5
 | helm | v3.22.1 | v3.22.2 (06.12.2026), v4.3.3 | v4 (мажор) не берём; v3.22.2 — при следующей пересборке |
 | kubelogin | v1.36.5 | v1.36.5 — последняя | — |
 | MikroTik RouterOS | 7.25.3 | на роутере: installed 7.25.3, latest 7.25.3, `System is already up to date` (channel stable) | пин актуален, апгрейд не нужен (`/system/resource/print` → 7.25.3, build 2026-12-07, hAP ac, uptime 1w5h) |
-| tg-relay | wrangler@4.176.0, compatibility_date 2026-12-18 | wrangler@4.177.0 | не деплоим; обновляется при следующем изменении Worker |
 | OpenSpec CLI | 2.4.1 | 2.4.2 | dev-инструмент, не на нодах; вне пинов кластера |
 
 Вердикт: пины и живой кластер совпадают (таблица «Пины» = `helm list -A` =
@@ -2219,6 +2217,73 @@ grafana`, `role_attribute_strict = true`, `tls_client_ca =
 (`raspisatr-overview`, `raspisatr-webui`) до их перевода на `GrafanaDashboard`
 CR в репозитории raspisatr в Grafana отсутствуют (sidecar'а больше нет);
 `openspec validate grafana-operator --strict` → `Change ... is valid`.
+
+### 2026-12-29 — Удаление Telegram-доставки алертов (`remove-alertmanager-telegram`)
+
+**Пины:** новых нет; из реестра убран пин Cloudflare Worker `tg-relay`
+(`wrangler@4.176.0`, `compatibility_date = "2026-12-18"`, Durable Object
+`Heartbeat`) — вместе с каталогом `k8s/monitoring/alert-delivery/` и
+custom domain `tg-relay.rupreht.ru`. Чарт `kube-prometheus-stack` 96.8.1 и
+образы наблюдаемости не менялись; исторические записи журнала (`2026-12-19`,
+`2026-12-21`) остаются как история решений.
+
+**Что сделано:**
+
+- удалён каталог `k8s/monitoring/alert-delivery/` целиком (`tg-relay/worker.js`,
+  `worker.test.mjs`, `wrangler.toml`, `README.md`);
+- `k8s/monitoring/kube-prometheus-stack-values.yaml`: из `alertmanager.config`
+  убраны `telegram_configs`, receiver `heartbeat` (webhook `/heartbeat`,
+  Bearer `relay-token`), маршрут `Watchdog` → `heartbeat` и
+  `templateFiles.telegram.tmpl`; из `alertmanagerSpec` убран `secrets`
+  (`alertmanager-telegram`); конфиг приведён к дефолту чарта 96.8.1 —
+  `receiver: "null"`, `Watchdog` → `null`, `receivers: - name: "null"` без
+  интеграций, `inhibit_rules`, `group_by`, интервалы и `templates` штатные;
+- спеки: из `observability/centralized-telemetry` и
+  `observability/alerting-resilience` удалены требования Telegram-доставки,
+  маршрутизации в Telegram, секретов канала, пинов релея, внешнего
+  dead-man switch и защиты heartbeat-эндпоинта; требования к живучести
+  оценки правил/реплик Alertmanager и маршрутизации переформулированы без
+  Telegram (receiver-заглушка `null`, алерты видны в UI/API); `## Purpose`
+  канона `observability/{node-health-alerts,network-health-alerts,bgp-monitoring}`
+  и дельты незаархивированных changes (`alertmanager-lan-gateway`,
+  `fix-valkey-exporter-throttling-and-alert-pod`, `monitor-nuc-hardware-metrics`)
+  очищены от Telegram;
+- `k8s/monitoring/README.md` (файлы, схема, предварительные требования,
+  установка, проверка, полезные параметры, диагностика, удаление),
+  `docs/plan.md` и комментарии шапок правил
+  (`k8s/monitoring/*-alerts.yaml`, `k8s/hw-monitoring/hw-alerts.yaml`) —
+  упоминания Telegram-доставки убраны.
+
+**Проверено 29.12.2026:**
+
+- `helm template monitoring images/onprem/assets/offline/charts/kube-prometheus-stack-96.8.1.tgz
+  -n monitoring -f k8s/monitoring/kube-prometheus-stack-values.yaml` —
+  `telegram|tg-relay|heartbeat` не встречаются, сгенерированный
+  `alertmanager.yaml` содержит `receiver: "null"`, `receivers: - name: "null"`,
+  маршрут `Watchdog` → `null`; в CR `Alertmanager` поле `spec.secrets` пусто;
+- `helm -n monitoring upgrade --install monitoring … --version 96.8.1 -f
+  k8s/monitoring/kube-prometheus-stack-values.yaml` → ревизия **35**,
+  `deployed`; `kubectl -n monitoring rollout status
+  sts/alertmanager-monitoring-kube-prometheus-alertmanager` → `partitioned roll
+  out complete: 2 new pods have been updated`, оба пода `2/2 Running`
+  (`nuc1`/`nuc2`); в секрете `...-alertmanager` только ключ
+  `alertmanager.yaml` (ключа `telegram.tmpl` нет), в `...-generated` —
+  `receiver: "null"`;
+- `kubectl -n monitoring delete secret alertmanager-telegram` → `deleted`;
+  `kubectl -n monitoring get secret alertmanager-telegram` → `NotFound`;
+  `curl -sk https://alertmanager.homelab.lan/api/v2/status` → `200`,
+  `/api/v2/alerts` → 8 активных алертов;
+- Cloudflare: `npx wrangler@4.176.0 delete tg-relay --force` →
+  `Successfully deleted tg-relay`; `GET /accounts/{id}/workers/scripts` и
+  `GET /accounts/{id}/workers/domains` пусты; `dig @1.1.1.1
+  tg-relay.rupreht.ru A` → записей нет (SOA зоны `rupreht.ru`);
+- `rg -n 'alertmanager-telegram|tg-relay|telegram\.tmpl|telegram_configs|alert-delivery'
+  k8s/ docs/plan.md openspec/specs/ openspec/changes --glob
+  '!openspec/changes/archive/**'` — совпадения только в этом change'е
+  (`remove-alertmanager-telegram`) и исторических записях `docs/versions.md`;
+- `openspec validate remove-alertmanager-telegram --strict` →
+  `Change 'remove-alertmanager-telegram' is valid`; `openspec validate --all
+  --strict` → `0 failed`.
 
 ## 5. Как проверить самому
 

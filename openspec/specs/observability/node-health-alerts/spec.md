@@ -5,8 +5,8 @@
 Алерты о здоровье нод и мониторинговых DaemonSet: давление памяти
 (`MemoryPressure`/низкий `MemAvailable`), вытеснения и Failed-поды на ноде,
 деградация `prometheus-node-exporter`/`otel-agent-collector`. Правила
-загружаются VMAlert через `PrometheusRule` → `VMRule` и доставляются
-Alertmanager → Telegram существующим receiver `alerts`; изменение —
+загружаются VMAlert через `PrometheusRule` → `VMRule` и попадают в
+Alertmanager (доставка внешних уведомлений отключена); изменение —
 `nuc3-memory-rebalance-and-alerts` (инцидент 21.12.2026 на `nuc3`).
 
 ## Requirements

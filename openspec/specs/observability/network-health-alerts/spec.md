@@ -6,7 +6,7 @@
 интерфейсах (`eno1`, `wlp0s20f3`/`wlo1`), счётчики NIC, затор очереди
 передачи, softnet/backlog, conntrack, TCP-ретрансмиссии, деградация Wi-Fi и
 дропы Cilium. Правила загружаются VMAlert (`PrometheusRule` → `VMRule`) и
-доставляются Alertmanager → Telegram существующим receiver `alerts`.
+попадают в Alertmanager (доставка внешних уведомлений отключена).
 
 ## Requirements
 

@@ -64,7 +64,7 @@ hostname/SNI и раздельными TLS-сертификатами; отде�
 ### Requirement: Доставка алертов не меняется
 
 Публикация интерфейса Alertmanager SHALL не менять конфигурацию Alertmanager и
-доставку алертов в Telegram (receiver `alerts` через релей `tg-relay`).
+доставку алертов.
 
 #### Scenario: Алёрты продолжают доходить до Alertmanager
 
@@ -72,4 +72,4 @@ hostname/SNI и раздельными TLS-сертификатами; отде�
   через ~60–90 с запрашивают
   `curl -s --resolve alertmanager.homelab.lan:443:192.168.88.212 https://alertmanager.homelab.lan/api/v2/alerts`
 - **THEN** в ответе есть алерт с `alertname=ObservabilitySmokeTestAlert`, а
-  `alertmanager_notifications_failed_total{integration="telegram"}` отсутствует
+  `alertmanager_notifications_failed_total` отсутствует

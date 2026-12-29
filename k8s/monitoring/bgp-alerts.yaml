@@ -3,7 +3,7 @@
 #
 # Назначение: VMAlert `ruler` загружает PrometheusRule с меткой release=monitoring
 # (оператор VictoriaMetrics конвертирует его в VMRule) и доставляет алерты в
-# Alertmanager → Telegram (receiver `alerts`).
+# Alertmanager (внешняя доставка уведомлений отключена).
 #
 # Источник метрик: cilium-agent :9962 (ServiceMonitor kube-system/cilium-agent,
 # release=monitoring; включён change'ем network-and-power-monitoring).

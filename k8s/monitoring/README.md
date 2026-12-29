@@ -26,7 +26,7 @@ VictoriaMetrics и отказоустойчивость алертов),
 admin — break-glass).
 **Hubble** (Cilium 1.20.5): relay ×2 + UI + метрики `dns/drop/tcp/flow/icmp/http`
 → VMAgent → VictoriaMetrics, правила алертов `hubble.rules` → VMAlert →
-Alertmanager → Telegram, UI — LAN `https://hubble.homelab.lan` на общем `.212`;
+Alertmanager, UI — LAN `https://hubble.homelab.lan` на общем `.212`;
 change `openspec/changes/hubble-observability/`.
 Change `openspec/changes/grafana-operator/` — перевод Grafana на Grafana
 Operator: `Grafana` CR (образ 13.4.0-distroless по дайджесту, PVC, OIDC,
@@ -39,7 +39,7 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
 | Файл | Назначение |
 |---|---|
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
-| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`; `grafana.enabled: false` + `forceDeployDashboards`/`forceDeployDatasources` + `grafana.operator.*` (change `grafana-operator`: чарт рендерит 3 `GrafanaDatasource` CR — Prometheus → VMSelect, Loki, Tempo — и 28 `GrafanaDashboard` CR с `configMapRef` на свои ConfigMap; Alertmanager-datasource отключён — плагина нет в Grafana 13), Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`); RAPL (`permissionInitContainer.fixes.rapl: true` + pinned `busybox:1.38.0`), textfile-sidecar `textfile-collector` (Wi-Fi/NIC/BQL, цикл 30s, CPU limits 1000m — change `fix-monitoring-load-and-cpu-limits`), `extraArgs --collector.textfile.directory=/run/prometheus` (change `network-and-power-monitoring`) |
+| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`; `grafana.enabled: false` + `forceDeployDashboards`/`forceDeployDatasources` + `grafana.operator.*` (change `grafana-operator`: чарт рендерит 3 `GrafanaDatasource` CR — Prometheus → VMSelect, Loki, Tempo — и 28 `GrafanaDashboard` CR с `configMapRef` на свои ConfigMap; Alertmanager-datasource отключён — плагина нет в Grafana 13), Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, receiver-заглушка `null`, Watchdog → `null`; доставка внешних уведомлений отключена), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`); RAPL (`permissionInitContainer.fixes.rapl: true` + pinned `busybox:1.38.0`), textfile-sidecar `textfile-collector` (Wi-Fi/NIC/BQL, цикл 30s, CPU limits 1000m — change `fix-monitoring-load-and-cpu-limits`), `extraArgs --collector.textfile.directory=/run/prometheus` (change `network-and-power-monitoring`) |
 | `grafana-operator-values.yaml` | Values чарта `grafana/grafana-operator` **5.26.0** (app v5.26.0): `namespaceScope: false`, `watchNamespaces: "monitoring,dev-raspisatr"` (в `dev-raspisatr` — `GrafanaDashboard` CR дашбордов raspisatr, `allowCrossNamespaceImport: true`, их манифесты в репозитории raspisatr), CRD из `crds/` (immutable), образ оператора по тегу+дайджесту, `serviceMonitor.enabled: true` (метка `release: monitoring`), requests 50m/96Mi, limits 200m/256Mi (change `grafana-operator`) |
 | `grafana.yaml` | `Grafana` CR `monitoring/grafana` (change `grafana-operator`, design D2): образ `docker.io/grafana/grafana:13.4.0-distroless@sha256:…`, `grafana.ini` (`config`: `server.root_url: https://grafana.homelab.rupreht.ru/`, `auth.generic_oauth` — Keycloak OIDC: issuer `https://sso.homelab.rupreht.ru`, клиент `grafana`, роли `k8s-admins` → Admin, `grafana-users` → Viewer, `role_attribute_strict`, `allow_sign_up`, CA `ISRG Root X1` через `tls_client_ca` и ConfigMap `grafana-oauth-ca` в `/etc/grafana/certs`, `signout_redirect_url`), PVC 1Gi `topolvm-thin-retain` (`grafana-pvc`), том `grafana-data` переопределён на PVC (оператор по умолчанию монтирует `emptyDir`), `securityContext` 472:472, `nodeSelector` `nuc2`, `envFrom` Secret `grafana-oauth`, requests 100m/256Mi; оператор создаёт Deployment `grafana-deployment`, Service `grafana-service:3000`, ConfigMap `grafana-ini` |
 | `grafana-dashboards/hubble.yaml` | 4 `GrafanaDashboard` CR дашбордов Hubble с `configMapRef` на ConfigMap'ы чарта Cilium (`hubble-dashboard`, `hubble-dns-namespace`, `hubble-l7-http-metrics-by-workload`, `hubble-network-overview-namespace`) — JSON не дублируется (change `grafana-operator`, design D6) |
@@ -59,7 +59,6 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
 | `node-textfile-collector.yaml` | ConfigMap `monitoring/node-exporter-textfile-scripts` со скриптом `collect.sh` (busybox `sh`+`awk`) для sidecar `textfile-collector` в поде node-exporter: `/proc/net/wireless` → `node_wifi_*` (level/noise/quality, retry/misc, missed beacons), `/host/sys/class/net/*/statistics` → `node_netdev_{rx_crc,rx_length,rx_over,rx_missed,tx_aborted,tx_window,tx_heartbeat}_errors_total`, `byte_queue_limits` → `node_netdev_tx_queue_{inflight,limit}_bytes`/`stall_total`; фильтр устройств `eno*|enp*|eth*|wl*`; цикл обновления `INTERVAL=30` (change `network-and-power-monitoring`) |
 | `network-alerts.yaml` | `PrometheusRule` `monitoring/network-monitoring.rules` (`release: monitoring`): группы `network-interface.rules` (ошибки/дропы внешних интерфейсов, скорость линка ниже 1 Гбит/с — `NetworkLinkSpeedLow`, NIC-счётчики, BQL stall), `network-stack.rules` (softnet dropped/squeezed/backlog, conntrack > 80%, TCP retrans > 5%), `network-wifi.rules` (сигнал < -75 dBm, ретраи, missed beacons, `WifiMetricsAbsent`), `network-cilium.rules` (`CiliumDropRateHigh`, `CiliumAgentMetricsTargetDown`); все `warning` (changes `network-and-power-monitoring`, `alert-link-speed-degradation`) |
 | `bgp-alerts.yaml` | `PrometheusRule` `monitoring/bgp-monitoring.rules` (`release: monitoring`, группа `bgp.rules`): `CiliumBGPSessionDown` (`session_state == 0`, 2m, critical), `CiliumBGPNoAdvertisedRoutes` (0 анонсов при up-сессии, 10m), `CiliumBGPReconcileSlow` (p99 реконсиляции > 1s, 15m), `CiliumBGPMetricsAbsent` (30m); остальные — `warning` (change `bgp-monitoring`) |
-| `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
 | `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`, `hubble.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
 | `README.md` | этот файл |
 
@@ -98,8 +97,8 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
         │  notifiers → alertmanager-...-{0,1}.alertmanager-operated:9093 (обе реплики)
         │  Source (generatorURL) алертов → https://grafana.homelab.lan/explore?... (Grafana, datasource prometheus)
         ▼
- Alertmanager (×2) ── Telegram → tg-relay (Cloudflare) → чат дежурного
-                   ├─ Watchdog → /heartbeat tg-relay (dead-man switch, Durable Object)
+ Alertmanager (×2) ── receiver-заглушка `null` (внешняя доставка уведомлений отключена)
+                   ├─ Watchdog → null
                    └─ UI/API из LAN: https://alertmanager.homelab.lan (Gateway .212)
                       (в кластере — monitoring-kube-prometheus-alertmanager:9093)
 
@@ -135,8 +134,8 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
 4. Созданы Secret'ы `grafana-admin`, `grafana-admin-credentials` (копия
    `grafana-admin` с ключами `GF_SECURITY_ADMIN_USER`/`GF_SECURITY_ADMIN_PASSWORD` —
    break-glass admin для `Grafana` CR, оператор сохраняет записанные значения),
-   `grafana-tls`, `alertmanager-tls` и `alertmanager-telegram` (создаются
-   вручную, в git только команды/placeholder).
+   `grafana-tls` и `alertmanager-tls` (создаются вручную, в git только
+   команды/placeholder).
 4a. Grafana Operator: на нодах есть образ
    `ghcr.io/grafana/grafana-operator:v5.26.0` по дайджесту
    `sha256:f7051c56…` (aliases `repo@sha256:…`, `repo:v5.26.0@sha256:…`),
@@ -148,16 +147,13 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
    дайджеста, см. `images/common/images.list`.
 5. `metrics-server` чарт 3.14.0 (обновляется по values из
    `k8s/metrics-server/values.yaml`).
-6. Для доставки алертов в Telegram — Telegram-бот, добавленный в чат дежурного,
-   и аккаунт Cloudflare с зоной `rupreht.ru` (Worker `tg-relay`); порядок —
-   [`alert-delivery/README.md`](alert-delivery/README.md).
-7. Для Hubble UI/алертов: в `k8s/cilium/values.yaml` включён Hubble
+6. Для Hubble UI/алертов: в `k8s/cilium/values.yaml` включён Hubble
    (`relay` ×2, `ui`, метрики, дашборды) и на нодах есть образы
    `hubble-relay:v1.20.5`, `hubble-ui:v0.13.6`, `hubble-ui-backend:v0.13.6`
    (`images/common/images.list`; доставка — `k8s/cilium/README.md`);
    применена `CiliumClusterwideNetworkPolicy` `dns-visibility`
    (`k8s/cilium/dns-visibility-policy.yaml`) — без неё нет метрик `hubble_dns_*`.
-8. Для входа Grafana через Keycloak (change `grafana-sso-keycloak`): в realm
+7. Для входа Grafana через Keycloak (change `grafana-sso-keycloak`): в realm
    `homelab` есть клиент `grafana` (confidential, redirect URI
    `https://grafana.homelab.lan/login/generic_oauth`, scopes
    `profile,email,groups`, мапперы `preferred_username`/`audience-grafana`) и
@@ -189,10 +185,6 @@ k8s/monitoring/tls/issue-cert.sh
 kubectl -n monitoring create secret tls grafana-tls \
   --cert="$HOME/.homelab-ca/grafana/tls.crt" \
   --key="$HOME/.homelab-ca/grafana/tls.key"
-
-# 2.5) Доставка алертов в Telegram: Worker tg-relay и Secret alertmanager-telegram
-#      (обязательно ДО helm upgrade kube-prometheus-stack: values ссылаются на Secret).
-#      Полный порядок — k8s/monitoring/alert-delivery/README.md
 
 # 2.6) Вход Grafana через Keycloak (change grafana-sso-keycloak; обязательно ДО
 #      helm upgrade: values ссылаются на Secret grafana-oauth и ConfigMap grafana-oauth-ca).
@@ -533,9 +525,7 @@ diff /tmp/am-19093.txt /tmp/am-19094.txt && echo 'alerts identical'
 ```
 
 Ожидаемо (`20.12.2026`): `alerts identical` — обе реплики Alertmanager
-отдают одинаковый набор активных алертов (`/api/v2/alerts`), а уведомления в
-Telegram не дублируются (nflog gossip: `alertmanager_notifications_total` растёт
-только у одной реплики).
+отдают одинаковый набор активных алертов (`/api/v2/alerts`).
 
 ```bash
 # Loki
@@ -751,9 +741,8 @@ curl -s localhost:9093/api/v2/alerts | jq -r '.[].labels.alertname' | sort -u | 
 kubectl -n monitoring delete prometheusrule hubble-smoke-test
 ```
 
-Проверено `21.12.2026`: алерт `HubblePipelineTest` появился в Alertmanager,
-`alertmanager_notifications_total{integration="telegram"}` = 70, ошибок
-Telegram-доставки нет; после удаления правила алерт резолвится по `resolve_timeout` 5m.
+Проверено `21.12.2026`: алерт `HubblePipelineTest` появился в Alertmanager;
+после удаления правила алерт резолвится по `resolve_timeout` 5m.
 
 ```bash
 # Метрики переживают перезапуск пода хранилища
@@ -801,34 +790,9 @@ kubectl delete -f test-rule.yaml
 
 Проверено `19.12.2026`: правило конвертируется в `VMRule`, VMAlert загружает
 группу `observability-smoke-test` (в `/api/v1/rules` — `state: firing`), алерт
-`ObservabilitySmokeTestAlert` появляется в Alertmanager; при двух репликах
-VMAlert в Telegram приходит ровно одно сообщение (`alertmanager_notifications_total
-{integration="telegram"}` +1, `failed_total` не растёт). Длинная группа (>5
-алертов в одном namespace) доставляется ограниченным шаблоном
-`telegram.bounded.message` (до 5 firing + 5 resolved, без fallback-ошибки
-«message length exceeds Telegram limits»). В строках FIRING/RESOLVED под и
-контейнер выводятся рядом с namespace — `[namespace/pod/container]`
-(отсутствующие части опускаются: `[namespace/pod]`, `[namespace]`,
-`[pod/container]`, `[pod]`, `[container]`); метка `cluster` в метриках пустая,
-поэтому вместо имени кластера в уведомлении идентифицируются под и контейнер. Проверка
-рендера без отправки в чат (после helm upgrade, в поде Alertmanager):
-
-```bash
-kubectl -n monitoring exec -i alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- \
-  amtool template render --template.glob='/etc/alertmanager/config/*.tmpl' \
-  --template.text='{{ template "telegram.bounded.message" . }}' --template.data=/dev/stdin <<'EOF'
-{"receiver":"alerts","status":"firing","alerts":[{"status":"firing","labels":{"alertname":"CPUThrottlingHigh","namespace":"dev-raspisatr","pod":"valkey-0","container":"metrics","severity":"info"},"annotations":{"summary":"Processes experience elevated CPU throttling."},"fingerprint":"test"}],"groupLabels":{},"commonLabels":{},"commonAnnotations":{},"version":"4","groupKey":"{}:{}","truncatedAlerts":0}
-EOF
-# Ожидаемо: • CPUThrottlingHigh [dev-raspisatr/valkey-0/metrics] (info): Processes experience elevated CPU throttling.
-```
-
-Секрет `alertmanager-monitoring-kube-prometheus-alertmanager` хранит шаблон
-ключом `telegram.tmpl`; оператор копирует его в `...-generated`, kubelet
-обновляет подмонтированный файл в подах ~1 минуту (рестарт не нужен).
-
-Алерты, доставка в Telegram и dead-man switch (`Watchdog` → `/heartbeat`):
-см. [`alert-delivery/README.md`](alert-delivery/README.md), разделы «Проверка»
-(heartbeat, штатный `Watchdog`, молчание → тревога/восстановление).
+`ObservabilitySmokeTestAlert` появляется в Alertmanager. Доставка внешних
+уведомлений отключена (change `remove-alertmanager-telegram`): receiver-заглушка
+`null` без интеграций, алерты видны в UI/API Alertmanager и в Grafana.
 
 Отказ одной ноды (`nuc1`; проверено `19.12.2026` остановкой
 `kubelet`+`containerd` на `nuc1` — `systemctl stop kubelet containerd`, возврат —
@@ -850,8 +814,7 @@ curl -s localhost:8080/api/v1/rules | jq -r '.status'
 `vmselect`/`vmagent`/`vmalert`/`alertmanager` на `nuc2` продолжают работать,
 запросы `vmselect` — `success` (при необходимости с `isPartial`), правила
 VMAlert — `success`; тестовый алерт, сработавший во время недоступности `nuc1`,
-доставлен с живого экземпляра Alertmanager на `nuc2` (в логах `Notify success`,
-`failed_total=0`), heartbeat на релее остаётся свежим (`stale: false`). После
+виден в `/api/v2/alerts` живого экземпляра Alertmanager на `nuc2`. После
 возврата `nuc1` — все ноды `Ready`, поды и PVC вернулись на `nuc1`.
 
 > `KubeNodeNotReady` имеет `for: 15m` и при коротком (~2–3 мин) отказе не
@@ -1102,10 +1065,6 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 # «VictoriaMetrics» images.list
 ```
 
-Доставка алертов в Telegram (Cloudflare Worker `tg-relay`) новых образов и
-чартов не добавляет: Worker разворачивается в Cloudflare из исходников
-репозитория (вне контура кластера) — см. [`alert-delivery/README.md`](alert-delivery/README.md).
-
 ## Полезные параметры
 
 | Параметр | Где | Значение |
@@ -1116,7 +1075,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Ссылка Source алертов | `victoriametrics.yaml` (`VMAlert` `ruler.spec.extraArgs`) | `external.url: https://grafana.homelab.lan`, `external.alert.source` — шаблон Grafana Explore с `datasource: prometheus`, выражением алерта (`{{ .Expr|jsonEscape|queryEscape }}`) и `from` = `{{ .ActiveAt.UnixMilli }}`; без этих флагов `generatorURL` — локальный `http://vmalert-ruler-...:8080/vmalert/alert?...` |
 | Конвертация CRD | `victoria-metrics-operator-values.yaml` | `operator.enable_converter_ownership: true` — `ServiceMonitor`/`PodMonitor`/`PrometheusRule` → `VMServiceScrape`/`VMPodScrape`/`VMRule` с ownerReferences |
 | Prometheus | `kube-prometheus-stack-values.yaml` | `prometheus.enabled: false` (Prometheus выведен; CRD, правила, дашборды, ServiceMonitor'ы сохранены) |
-| Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов, `[namespace/pod/container]` при наличии меток) |
+| Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; конфиг — дефолт чарта: receiver-заглушка `null` без интеграций, `Watchdog` → `null`, `inhibit_rules` и интервалы группировки штатные; внешняя доставка уведомлений отключена (change `remove-alertmanager-telegram`), алерты видны в UI/API Alertmanager и Grafana |
 | Скрейп control-plane | `victoriametrics.yaml` + values чарта | SA/Secret/ClusterRole `victoriametrics-scrape` / `victoriametrics-scrape-token` (kubelet, apiserver, controller-manager, scheduler, etcd, coredns); метрики компонентов слушают `0.0.0.0` (`10257`/`10259`/`2381`) через `kubeadm-config` (`patch-kubeadm-config-metrics.py`) и static-манифесты (`enable-control-plane-metrics.sh`) |
 | Grafana datasource | `kube-prometheus-stack-values.yaml` (`grafana.operator.datasourcesEnabled: true`) | `GrafanaDatasource` CR: `prometheus` (uid `prometheus`, default) → `grafana.sidecar.datasources.url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, `timeInterval: 30s`; `loki`, `tempo` — из `grafana.additionalDataSources`; `sidecar.datasources.alertmanager.enabled: false` — плагина alertmanager в Grafana 13 нет (change `grafana-operator`) |
 | Textfile-коллектор | `node-textfile-collector.yaml`, `kube-prometheus-stack-values.yaml` | sidecar `textfile-collector` в node-exporter: обновление `node_extra.prom` раз в 30s (`INTERVAL=30`), CPU `requests 10m`/`limits 1000m` (снят `CPUThrottlingHigh` 66–86%, change `fix-monitoring-load-and-cpu-limits`) |
@@ -1132,7 +1091,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | LB-IP / DNS | `monitoring-gateway.yaml`, `hubble-ui-route.yaml`, `mikrotik/dns-static-{grafana,alertmanager,hubble}.rsc` | `192.168.88.212` — три hostname (`grafana.homelab.lan`, `alertmanager.homelab.lan`, `hubble.homelab.lan`), `homelab-ca`, Secret'ы `grafana-tls`/`alertmanager-tls`/`hubble-tls`, только LAN |
 | Hubble | `k8s/cilium/values.yaml`, `hubble-alerts.yaml`, `hubble-ui-route.yaml`, `k8s/cilium/dns-visibility-policy.yaml` | relay ×2 (`nuc1`/`nuc2`, PDB `minAvailable: 1`), UI ×1 (`nuc1`/`nuc2`), метрики `dns:query;ignoreAAAA drop tcp flow icmp http` (:9965) и relay (:9966), ServiceMonitor'ы `release: monitoring`, 4 дашборда Hubble (ConfigMap'ы чарта → `GrafanaDashboard` CR `grafana-dashboards/hubble.yaml` с `configMapRef`), правила `hubble.rules` (warning), `dns-visibility` — L7 DNS без default-deny |
 | PVC | все бэкенды | `topolvm-thin-retain`; при переполнении — `allowVolumeExpansion: true` (расширить PVC) или сократить retention |
-| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password — источник для скриптов), `monitoring/grafana-admin-credentials` (`GF_SECURITY_ADMIN_USER`/`GF_SECURITY_ADMIN_PASSWORD` — break-glass admin `Grafana` CR, оператор сохраняет записанные значения), `monitoring/grafana-oauth` (`GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/hubble-tls`, `monitoring/alertmanager-telegram`; ConfigMap `monitoring/grafana-oauth-ca` (публичный `homelab-ca.crt`); в git только команды/placeholder |
+| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password — источник для скриптов), `monitoring/grafana-admin-credentials` (`GF_SECURITY_ADMIN_USER`/`GF_SECURITY_ADMIN_PASSWORD` — break-glass admin `Grafana` CR, оператор сохраняет записанные значения), `monitoring/grafana-oauth` (`GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/hubble-tls`; ConfigMap `monitoring/grafana-oauth-ca` (публичный `homelab-ca.crt`); в git только команды/placeholder |
 | Мониторинг kube-proxy | `kube-prometheus-stack-values.yaml` (`kubeProxy.enabled`) | `false`: в кластере Cilium с `kubeProxyReplacement=true`, kube-proxy нет — правила `KubeProxyDown`/`KubeProxyInstanceUnreachable`, ServiceMonitor и дашборд kube-proxy отключены |
 
 ## Диагностика
@@ -1159,8 +1118,6 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | После запуска `enable-control-plane-metrics.sh` нода на 2–3 минуты `NotReady`, `kube-apiserver` в `CrashLoopBackOff`, в `kubectl -n kube-system get pods` `etcd`/`kube-scheduler`/`kube-controller-manager` временно `Pending`/`0/1` | рестарт etcd из-за смены манифеста временно лишает локальный `kube-apiserver` etcd на `127.0.0.1:2379`: liveness-проба `500` → kubelet перезапускает apiserver → kubelet не может обновить lease/статусы; кворум etcd 2/3 сохраняется (остальные ноды `Ready`), нода восстанавливается сама за 2–3 минуты (наблюдалось на `nuc2`/`nuc3` 20.12.2026). Скрипт ждёт до 360 с (`etcd healthy`, 3 `started`, порты на `0.0.0.0`); дождаться `Node Ready` перед следующей нодой, не прерывать на середине |
 | Рассинхрон: `/api/v2/alerts` у реплик Alertmanager разный (одна с алертами, вторая пустая; в LAN-UI то N алертов, то 0) | gossip-кластер Alertmanager реплицирует только silences и notification log, не сами алерты; VMAlert должен слать в каждую реплику. Проверить `kubectl -n monitoring get vmalert ruler -o jsonpath='{.spec.notifiers[*].url}'` — должны быть оба per-pod URL `...-{0,1}.alertmanager-operated:9093` (не ClusterIP `monitoring-kube-prometheus-alertmanager:9093`); см. «Проверка» |
 | Запрос `vmselect` возвращает `isPartial: true` | одна из `vmstorage` недоступна (нормально при потере ноды); с `replicationFactor: 2` данные сохранены на второй ноде; после возврата ноды `isPartial` пропадает |
-| В логах Alertmanager `message length exceeds Telegram limits` / в чате fallback «Alertmanager notification could not be sent…» | при `parse_mode: HTML` Alertmanager v0.35.1 не усекает длинный текст; должен использоваться ограниченный шаблон `message: '{{ template "telegram.bounded.message" . }}'` и `alertmanager.templateFiles.telegram.tmpl` (до 5 firing + 5 resolved) — проверить сгенерированный конфиг и секрет `alertmanager-monitoring-kube-prometheus-alertmanager-generated` |
-| В Telegram не видно имя пода/контейнера в алерте | шаблон `telegram.tmpl` в `kube-prometheus-stack-values.yaml` должен выводить `[namespace/pod/container]`: проверить `kubectl -n monitoring get secret alertmanager-monitoring-kube-prometheus-alertmanager -o jsonpath='{.data.telegram\.tmpl}' | base64 -d | rg 'Labels "(pod|container)"'` и сгенерированный `...-generated` (kubelet обновляет файл в подах до ~1 мин, рестарт не нужен); рендер — `amtool template render`, см. «Проверка» |
 | Упал скрейп `apiserver`/`kubelet` (`up=0`, 401/403) | ServiceMonitor'ы чарта ссылаются на Secret `victoriametrics-scrape-token`; проверить SA/Secret/ClusterRole `victoriametrics-scrape` в `victoriametrics.yaml` (`kubectl -n monitoring get secret victoriametrics-scrape-token`) и значения `authorization.credentials.name` в values чарта |
 | `otel-agent` в `CrashLoopBackOff`, в логах `storage extension 'file_storage' not found` | расширение не перечислено в `service.extensions` (в `otel-collectors.yaml` должно быть `extensions: [file_storage]`) |
 | `otel-agent` в логах `pods is forbidden ... cannot list pods` | у оператора нет прав создавать RBAC коллекторов: `manager.createRbacPermissions: true`, затем `kubectl -n monitoring rollout restart deploy/opentelemetry-operator` (после рестарта появляется `ClusterRole otel-agent-monitoring-cluster-role`) |
@@ -1175,9 +1132,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Алерты Hubble не активны/не приходят | проверить `kubectl -n monitoring get prometheusrule hubble-alerts -o jsonpath='{.metadata.labels.release}'` (`monitoring`), `kubectl get vmrule -A | rg hubble`, `curl -s localhost:8080/api/v1/rules` (группа `hubble.rules`); метрики — ServiceMonitor'ы `kube-system/hubble`/`hubble-relay` с `release=monitoring` |
 | `helm upgrade` падает `another operation is in progress` | прерванный `helm ... --wait` (например, долгая загрузка образа): `helm -n monitoring uninstall <release>` (PVC `Retain` сохранится) и установить заново |
 | Grafana datasource `alertmanager`: `Plugin unavailable` | плагин alertmanager не входит в образ Grafana 13; на сценарии VM/Loki/Tempo не влияет (VMAlert сам шлёт алерты в Alertmanager) |
-| В Alertmanager/Telegram срабатывает `KubeProxyDown` | в кластере нет kube-proxy (Cilium `kubeProxyReplacement=true`): проверить `kubeProxy.enabled: false` в values и отсутствие PrometheusRule `monitoring-kube-prometheus-kubernetes-system-kube-proxy` |
-| Алерты не приходят в Telegram | см. [`alert-delivery/README.md`](alert-delivery/README.md), «Диагностика»: Secret `alertmanager-telegram`, совпадение `RELAY_SECRET` и `relay-token`, Worker/домен `tg-relay.rupreht.ru` |
-| Alertmanager не поднимается (`CreateContainerConfigError` / `error loading config`) после helm upgrade | не создан Secret `alertmanager-telegram` (values ссылаются на него через `alertmanagerSpec.secrets`) — создать по [`alert-delivery/README.md`](alert-delivery/README.md) |
+| В Alertmanager срабатывает `KubeProxyDown` | в кластере нет kube-proxy (Cilium `kubeProxyReplacement=true`): проверить `kubeProxy.enabled: false` в values и отсутствие PrometheusRule `monitoring-kube-prometheus-kubernetes-system-kube-proxy` |
 | Тонкий пул заполняется / `no space left on device` | `sudo lvs -o lv_name,lv_size,data_percent,metadata_percent nuc-vg` на ноде; расширить PVC (StorageClass `allowVolumeExpansion: true`) или уменьшить retention; запасной вариант — `sudo lvextend -l +100%FREE nuc-vg/topolvm_thinpool` |
 | В логах Tempo `level=error ... backendworker.go:... "error calling scheduler" err="... no jobs found"` раз в ~15 с | штатный шум monolithic-режима Tempo 3.x при отсутствии заданий компакции (backend worker опрашивает scheduler); на приём/чтение трейсов не влияет |
 | В логах Tempo `level=warn ... wal.go:... "unowned file entry ignored during wal replay" file=blocks` | нормально после миграции 2.9 → 3.1: старый WAL ingester в `/var/tempo/wal` не используется live-store (новый WAL — `/var/tempo/live-store/traces`), файлы остаются на PVC |
@@ -1418,7 +1373,7 @@ helm -n monitoring uninstall victoria-metrics-operator opentelemetry-operator te
 
 # 3) Удалить LAN-вход и DNS; Secret'ы удалить вручную
 kubectl delete -f k8s/monitoring/monitoring-gateway.yaml --ignore-not-found
-kubectl -n monitoring delete secret grafana-admin grafana-admin-credentials grafana-tls alertmanager-tls alertmanager-telegram --ignore-not-found
+kubectl -n monitoring delete secret grafana-admin grafana-admin-credentials grafana-tls alertmanager-tls --ignore-not-found
 kubectl -n monitoring delete secret grafana-oauth --ignore-not-found
 kubectl -n monitoring delete configmap grafana-oauth-ca grafana-ini grafana-plugins --ignore-not-found
 # на MikroTik: /ip/dns/static/remove [find where name="grafana.homelab.lan"]
@@ -1435,9 +1390,6 @@ kubectl delete namespace monitoring --ignore-not-found
 resource stack'ом Lens); WAN и остальные сервисы не затрагиваются.
 
 > Примечание по фактической проверке `19.12.2026`: полный откат не
-> выполнялся (причина выше); проверены идемпотентность `helm upgrade`/`wrangler
-> deploy`, откат маршрута `Watchdog` → `null`, откат Worker на предыдущую
-> DO-версию; старый PVC Prometheus удалился вместе с Prometheus CR
-> (`prometheus.enabled: false`). Workers-версия до миграции DO (`v1`) откату не
-> подлежит (Cloudflare code 10210) — см.
-> [`alert-delivery/README.md`](alert-delivery/README.md).
+> выполнялся (причина выше); проверены идемпотентность `helm upgrade` и откат
+> маршрута `Watchdog` → `null`; старый PVC Prometheus удалился вместе с
+> Prometheus CR (`prometheus.enabled: false`).

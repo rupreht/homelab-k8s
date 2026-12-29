@@ -3,7 +3,7 @@
 #
 # Назначение: VMAlert `ruler` загружает PrometheusRule с меткой release=monitoring
 # (оператор VictoriaMetrics конвертирует его в VMRule) и доставляет алерты в
-# Alertmanager → Telegram (receiver `alerts`).
+# Alertmanager (внешняя доставка уведомлений отключена).
 #
 # Почему эти правила (инцидент 21.12.2026 на nuc3, 4 CPU / ~3.9 GiB):
 #   * штатный KubeNodePressure имеет severity info и for 10m, а KubeNodeEviction —

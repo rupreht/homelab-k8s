@@ -3,7 +3,7 @@
 #
 # Назначение: VMAlert `ruler` загружает PrometheusRule с меткой release=monitoring
 # (оператор VictoriaMetrics конвертирует его в VMRule) и доставляет алерты в
-# Alertmanager → Telegram (receiver `alerts`).
+# Alertmanager (внешняя доставка уведомлений отключена).
 #
 # Источники метрик (сверено с живым кластером 24.12.2026):
 #   * температуры CPU / термозоны — prometheus-node-exporter (DaemonSet):

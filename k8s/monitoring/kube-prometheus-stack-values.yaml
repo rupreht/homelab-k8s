@@ -38,9 +38,9 @@
 #   * Alertmanager: 2 реплики на разных нодах (podAntiAffinity), по PVC 1Gi на
 #     реплику (существующий — на nuc1, новый — на другой ноде), gossip-кластер
 #     создаёт оператор при replicas > 1; requests 50m/128Mi;
-#   * Watchdog → receiver `heartbeat` (webhook на /heartbeat релея tg-relay):
-#     раз в минуту подтверждает живость контура, в Telegram-чат как алерт не
-#     доставляется; при молчании > 5 минут релей шлёт тревогу (dead-man switch);
+#   * доставка внешних уведомлений отключена (change remove-alertmanager-telegram):
+#     receiver-заглушка `null` без интеграций, Watchdog → `null` (дефолт чарта);
+#     алерты видны в UI/API Alertmanager (https://alertmanager.homelab.lan) и Grafana;
 #   * PVC распределены по нодам: vmstorage ×3 по 10Gi (nuc1/nuc2/nuc3),
 #     Grafana/Loki — nuc2, Tempo — nuc3, Alertmanager — nuc1 + одна из nuc2/nuc3;
 #   * node-exporter остаётся DaemonSet'ом на всех нодах; kube-state-metrics и
@@ -136,41 +136,13 @@ customRules:
     severity: warning
 
 # Alertmanager: 2 реплики на разных нодах (gossip-кластер без кворума переживает
-# потерю одной ноды/реплики), по PVC 1Gi на реплику, доставка алертов в Telegram
-# через релей Cloudflare и Watchdog → heartbeat-webhook (dead-man switch).
-#
-# Почему релей: прямой egress из кластера и LAN на api.telegram.org
-# заблокирован провайдером (TCP 80/443 timeout), а Cloudflare доступен.
-# telegram_configs.api_url направлен на Cloudflare Worker tg-relay
-# (k8s/monitoring/alert-delivery/); bot_token_file — relay-токен, а не токен
-# бота (реальный токен и chat id живут только в секретах Worker). chat_id_file —
-# placeholder: Worker всё равно подменяет получателя на TG_CHAT_ID.
-# Секрет alertmanager-telegram монтируется в /etc/alertmanager/secrets/<имя>.
-# Маршрут Watchdog → receiver heartbeat: webhook на /heartbeat релея tg-relay
-# (Bearer relay-token); в Telegram-чат Watchdog как алерт не доставляется.
-# inhibit_rules и интервалы группировки — как в дефолтном конфиге чарта
-# (config заменяет дефолт целиком).
+# потерю одной ноды/реплики), по PVC 1Gi на реплику. Доставка внешних
+# уведомлений отключена (change remove-alertmanager-telegram): receiver-заглушка
+# `null` без интеграций, маршрут Watchdog → `null` (как в дефолтном конфиге
+# чарта); алерты видны в UI/API Alertmanager (https://alertmanager.homelab.lan)
+# и в Grafana. inhibit_rules и интервалы группировки — как в дефолтном конфиге
+# чарта (config заменяет дефолт целиком).
 alertmanager:
-  templateFiles:
-    telegram.tmpl: |
-      {{ define "telegram.bounded.message" }}
-      {{- if gt (len .Alerts.Firing) 0 }}
-      🔥 FIRING ({{ len .Alerts.Firing }}/{{ len .Alerts }}){{ if gt (len .Alerts.Firing) 5 }} — первые 5{{ end }}:
-      {{- range $i, $a := .Alerts.Firing }}
-      {{- if lt $i 5 }}
-      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}{{ with index $a.Labels "pod" }}/{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}{{ end }}]{{ else }}{{ with index $a.Labels "pod" }} [{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}]{{ else }}{{ with index $a.Labels "container" }} [{{ . }}]{{ end }}{{ end }}{{ end }}{{ with index $a.Labels "severity" }} ({{ . }}){{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
-      {{- end }}
-      {{- end }}
-      {{- end }}
-      {{- if gt (len .Alerts.Resolved) 0 }}
-      ✅ RESOLVED ({{ len .Alerts.Resolved }}/{{ len .Alerts }}){{ if gt (len .Alerts.Resolved) 5 }} — первые 5{{ end }}:
-      {{- range $i, $a := .Alerts.Resolved }}
-      {{- if lt $i 5 }}
-      • {{ index $a.Labels "alertname" }}{{ with index $a.Labels "namespace" }} [{{ . }}{{ with index $a.Labels "pod" }}/{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}{{ end }}]{{ else }}{{ with index $a.Labels "pod" }} [{{ . }}{{ with index $a.Labels "container" }}/{{ . }}{{ end }}]{{ else }}{{ with index $a.Labels "container" }} [{{ . }}]{{ end }}{{ end }}{{ end }}{{ with index $a.Annotations "summary" }}: {{ printf "%.180s" . }}{{ end }}
-      {{- end }}
-      {{- end }}
-      {{- end }}
-      {{ end }}
   config:
     global:
       resolve_timeout: 5m
@@ -202,51 +174,13 @@ alertmanager:
       group_wait: 30s
       group_interval: 5m
       repeat_interval: 12h
-      receiver: 'alerts'
+      receiver: 'null'
       routes:
-        - receiver: 'heartbeat'
+        - receiver: 'null'
           matchers:
             - alertname = "Watchdog"
-          # Частый heartbeat: group_interval 20s, repeat_interval 25s (repeat >
-          # group — иначе warning в Alertmanager; при равных 1m повтор
-          # «соскальзывал» на следующий тик, ~2 минуты, проверено 19.12.2026).
-          # Фактический интервал webhook — до ~1 минуты (проверено живыми
-          # замерами lastSeen), порог молчания Worker — 5 минут.
-          group_wait: 0s
-          group_interval: 20s
-          repeat_interval: 25s
     receivers:
-      - name: 'alerts'
-        telegram_configs:
-          - send_resolved: true
-            api_url: 'https://tg-relay.rupreht.ru'
-            bot_token_file: '/etc/alertmanager/secrets/alertmanager-telegram/relay-token'
-            chat_id_file: '/etc/alertmanager/secrets/alertmanager-telegram/chat-id'
-            parse_mode: 'HTML'
-            # Ограниченный шаблон сообщения (telegram.tmpl ниже): при
-            # parse_mode HTML Alertmanager не усекает длинный текст, а шлёт
-            # fallback «message length exceeds Telegram limits» (4096 символов).
-            # Показываем до 5 firing + 5 resolved алертов с кратким summary —
-            # сообщение гарантированно укладывается в лимит Telegram. Под и
-            # контейнер выводятся рядом с namespace
-            # ([namespace/pod/container]), чтобы по сообщению было видно, что
-            # затронуто (метка cluster пустая).
-            message: '{{ template "telegram.bounded.message" . }}'
-            # HTTP/1.1 до Cloudflare: на h2 поток ответа tg-relay.rupreht.ru
-            # не закрывается (клиент висит до таймаута, в Alertmanager —
-            # «http2: client connection lost»); h1.1 работает стабильно.
-            http_config:
-              enable_http2: false
-      - name: 'heartbeat'
-        webhook_configs:
-          - url: 'https://tg-relay.rupreht.ru/heartbeat'
-            send_resolved: false
-            max_alerts: 1
-            http_config:
-              enable_http2: false
-              authorization:
-                type: Bearer
-                credentials_file: '/etc/alertmanager/secrets/alertmanager-telegram/relay-token'
+      - name: 'null'
     templates:
       - '/etc/alertmanager/config/*.tmpl'
   alertmanagerSpec:
@@ -257,8 +191,6 @@ alertmanager:
     # Жёсткий anti-affinity чарта (hard): реплики на разных нодах.
     podAntiAffinity: hard
     podAntiAffinityTopologyKey: kubernetes.io/hostname
-    secrets:
-      - alertmanager-telegram
     storage:
       volumeClaimTemplate:
         spec:
@@ -418,8 +350,7 @@ coreDns:
 # kube-proxy в кластере нет: Cilium 1.20.5 с kubeProxyReplacement=true
 # (k8s/cilium/values.yaml). Штатный мониторинг kube-proxy чарта (ServiceMonitor,
 # дашборд и правила KubeProxyDown/KubeProxyInstanceUnreachable) выключен, иначе
-# KubeProxyDown постоянно firing и шумит в Telegram; при появлении kube-proxy
-# вернуть enabled: true.
+# KubeProxyDown постоянно firing; при появлении kube-proxy вернуть enabled: true.
 kubeProxy:
   enabled: false
 
