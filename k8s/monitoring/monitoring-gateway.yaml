@@ -3,7 +3,7 @@
 #
 # Назначение: доступ к Grafana и Alertmanager из LAN на ОДНОМ LB-IP
 # 192.168.88.212 (пул 192.168.88.200–240) с маршрутизацией по hostname/SNI:
-#   * https://grafana.homelab.lan      → Service grafana:80 (TLS grafana-tls);
+#   * https://grafana.homelab.lan      → Service grafana-service:3000 (TLS grafana-tls);
 #   * https://alertmanager.homelab.lan → Service
 #     monitoring-kube-prometheus-alertmanager:9093 (TLS alertmanager-tls).
 # Оба сертификата — от лабораторного CA homelab-ca (Secret'ы создаются
@@ -17,9 +17,10 @@
 # LB-IP (.213) не выделяются, Gateway один.
 #
 # Предусловия:
-#   1) namespace monitoring и релизы kube-prometheus-stack (Service grafana:80,
-#      Service monitoring-kube-prometheus-alertmanager:9093) — первые шаги
-#      «Установки» в README;
+#   1) namespace monitoring и релизы kube-prometheus-stack (Service
+#      monitoring-kube-prometheus-alertmanager:9093) и grafana-operator
+#      (экземпляр Grafana — Grafana CR monitoring/grafana, Service
+#      grafana-service:3000) — первые шаги «Установки» в README;
 #   2) Secret'ы monitoring/grafana-tls (grafana.homelab.lan) и
 #      monitoring/alertmanager-tls (alertmanager.homelab.lan) от homelab-ca —
 #      см. README, «Установка»;
@@ -181,7 +182,8 @@ spec:
             type: PathPrefix
             value: /
 ---
-# HTTPS-маршрут: grafana.homelab.lan → Service grafana:80.
+# HTTPS-маршрут: grafana.homelab.lan → Service grafana-service:3000 (Grafana
+# Operator, change grafana-operator: раньше был Service grafana:80).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -205,8 +207,8 @@ spec:
       backendRefs:
         - group: ""
           kind: Service
-          name: grafana
-          port: 80
+          name: grafana-service
+          port: 3000
           weight: 1
 ---
 # HTTPS-маршрут: alertmanager.homelab.lan → Service monitoring-kube-prometheus-alertmanager:9093.

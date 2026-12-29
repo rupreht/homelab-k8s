@@ -1,0 +1,84 @@
+# Grafana Operator — Grafana, datasource'ы и дашборды через CRD
+# (Grafana, GrafanaDatasource, GrafanaDashboard).
+#
+# Чарт: grafana/grafana-operator 5.26.0 (app/оператор v5.26.0), релиз
+# `grafana-operator` в namespace `monitoring`. Установка (идемпотентно):
+#   helm repo add grafana https://grafana.github.io/helm-charts
+#   helm repo update
+#   helm upgrade --install grafana-operator grafana/grafana-operator \
+#     --version 5.26.0 --namespace monitoring \
+#     -f k8s/monitoring/grafana-operator-values.yaml
+#
+# В закрытом контуре — локальный tgz без repo add:
+#   helm upgrade --install grafana-operator \
+#     /opt/offline/charts/grafana-operator-5.26.0.tgz \
+#     --version 5.26.0 --namespace monitoring \
+#     -f k8s/monitoring/grafana-operator-values.yaml
+#
+# Почему так (openspec/changes/grafana-operator/design.md, D1):
+#   * namespaceScope: false + watchNamespaces: "monitoring,dev-raspisatr" —
+#     оператор ведёт Grafana-объекты в monitoring (Grafana CR, datasource'ы,
+#     28 штатных + 4 Hubble + 3 кастомных дашборда) и в dev-raspisatr
+#     (GrafanaDashboard CR дашбордов raspisatr с allowCrossNamespaceImport:
+#     true — их манифесты живут в репозитории raspisatr, deploy/k8s). Sidecar'а
+#     Grafana после перевода нет, поэтому метка grafana_dashboard=1 из чужого
+#     namespace больше ничего не доставляет — без dev-raspisatr в
+#     watchNamespaces дашборды raspisatr пропадают из Grafana;
+#   * образ закреплён тегом и дайджестом (manifest list, GHCR API 29.12.2026;
+#     строка в images/common/images.list, пины — docs/versions.md);
+#   * CRD (14 штук группы grafana.integreatly.org, v1beta1) ставятся из crds/
+#     чарта как immutable (crds.immutable: true — дефолт, аннотация
+#     helm.sh/resource-policy: keep). Обновление CRD — вручную:
+#     kubectl apply --server-side --force-conflicts -f \
+#       https://github.com/grafana/grafana-operator/releases/download/v5.26.0/crds.yaml
+#     (в закрытом контуре — files/crds/*.yaml из распакованного чарта);
+#   * ServiceMonitor (release: monitoring) собирает VMAgent `scraper` — метрики
+#     оператора видны рядом с victoria-metrics-operator;
+#   * ресурсы маленькие (50m/96Mi requests): оператор один, следит за двумя
+#     namespace; nodeSelector не задаём — встанет на любую ноду (не на nuc3 по
+#     возможности: там vmstorage и Tempo).
+
+# Область наблюдения: monitoring (свой namespace) + dev-raspisatr (дашборды
+# raspisatr, см. шапку). WATCH_NAMESPACE — список через запятую.
+namespaceScope: false
+watchNamespaces: "monitoring,dev-raspisatr"
+
+# Один оператор: leader election оставляем включённым (дефолт) — при
+# рестарте пода не бывает двух активных контроллеров.
+leaderElect: true
+replicas: 1
+
+# CRD — immutable (ставятся из crds/ при первой установке).
+crds:
+  immutable: true
+
+# Кеш ресурсов: 'safe' (дефолт) — ConfigMap/Secret не кешируются, остальные
+# объекты только с меткой app.kubernetes.io/managed-by: grafana-operator.
+enforceCacheLabels: safe
+
+# Образ оператора: тег + дайджест (см. images/common/images.list).
+image:
+  registry: ghcr.io
+  repository: grafana/grafana-operator
+  pullPolicy: IfNotPresent
+  tag: "v5.26.0@sha256:f7051c56e3e0d3581455c2755d3493d0c308e555e1b8604ce77bf6db7ed6c5df"
+
+logging:
+  level: info
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# Метрики оператора: ServiceMonitor с меткой release=monitoring — его находит
+# VMAgent `scraper` (селектор release: monitoring во всех namespace).
+serviceMonitor:
+  enabled: true
+  additionalLabels:
+    release: monitoring
+  interval: 30s
+  scrapeTimeout: 10s

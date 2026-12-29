@@ -1,0 +1,129 @@
+# Grafana — экземпляр Grafana под управлением Grafana Operator
+# (openspec/changes/grafana-operator, design.md D2/D3).
+#
+# Что здесь: Grafana CR `monitoring/grafana` — оператор создаёт из него
+# Deployment `grafana-deployment`, Service `grafana-service:3000` (ClusterIP),
+# headless Service `grafana-alerting`, ConfigMap `grafana-ini` (файл
+# grafana.ini), PVC `grafana-pvc`, ServiceAccount `grafana-sa` и Secret
+# `grafana-admin-credentials` (если его нет — поэтому Secret создаётся до
+# применения CR, см. README, «Предварительные требования»).
+#
+# Почему так (design.md):
+#   * version — образ Grafana 13.4.0-distroless по дайджесту (пин из
+#     images/common/images.list, docs/versions.md); новых образов Grafana нет;
+#   * config — перенос 1:1 из kube-prometheus-stack-values.yaml (grafana.ini):
+#     root_url (redirect_uri OIDC), Keycloak OIDC (клиент grafana, роли по
+#     группам k8s-admins/grafana-users, role_attribute_strict, CA Let's Encrypt
+#     ISRG Root X1 из /etc/grafana/certs, logout через Keycloak). Секрет
+#     клиента — Secret `grafana-oauth` (envFrom), в git его нет;
+#   * break-glass admin — Secret `grafana-admin-credentials` (создаётся
+#     вручную из прежнего `grafana-admin`, оператор сохраняет записанные
+#     значения: security.admin_password в config НЕ задаём);
+#   * persistentVolumeClaim — 1Gi `topolvm-thin-retain` (как было), но
+#     оператор по умолчанию монтирует в /var/lib/grafana emptyDir, поэтому том
+#     `grafana-data` переопределяется в deployment.spec.template.spec.volumes
+#     на PVC `grafana-pvc` (strategic merge с $retainKeys убирает emptyDir);
+#   * securityContext — 472:472 как в прежнем поде (дефолт оператора
+#     runAsUser 10001 не подходит distroless-образу и PVC), поэтому
+#     disableDefaultSecurityContext: All + свои securityContext;
+#   * nodeSelector nuc2 — данные Grafana (PVC) на той же ноде, что и раньше;
+#   * ingress/httpRoute в CR НЕ задаём: LAN- и публичный маршруты остаются
+#     манифестами репозитория (monitoring-gateway.yaml,
+#     grafana-external-route.yaml, backendRefs → grafana-service:3000).
+#
+# Применение (идемпотентно, после установки оператора и создания Secret):
+#   kubectl apply -f k8s/monitoring/grafana.yaml
+# (Argo CD Application grafana — apps/grafana/application.yaml.)
+apiVersion: grafana.integreatly.org/v1beta1
+kind: Grafana
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+    # Метка, по которой instanceSelector'ы GrafanaDatasource/GrafanaDashboard
+    # (мониторинг и dev-raspisatr) находят этот экземпляр.
+    dashboards: grafana
+spec:
+  # Grafana 13.4.0-distroless по дайджесту (images/common/images.list).
+  version: docker.io/grafana/grafana:13.4.0-distroless@sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
+
+  # Свой securityContext (см. шапку) — дефолтные 10001:10001 не подходят.
+  disableDefaultSecurityContext: All
+
+  # grafana.ini (ключи и значения — строки; секций InnoDB нет).
+  config:
+    server:
+      root_url: https://grafana.homelab.rupreht.ru/
+    auth.generic_oauth:
+      enabled: "true"
+      name: Keycloak
+      client_id: grafana
+      scopes: openid profile email groups
+      auth_url: https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/auth
+      token_url: https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/token
+      api_url: https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/userinfo
+      login_attribute_path: preferred_username
+      email_attribute_path: email
+      name_attribute_path: name
+      role_attribute_path: "contains(groups[*], 'k8s-admins') && 'Admin' || contains(groups[*], 'grafana-users') && 'Viewer' || ''"
+      role_attribute_strict: "true"
+      allow_sign_up: "true"
+      allow_assign_grafana_admin: "false"
+      skip_org_role_sync: "false"
+      use_pkce: "false"
+      signout_redirect_url: "https://sso.homelab.rupreht.ru/realms/homelab/protocol/openid-connect/logout?post_logout_redirect_uri=https%3A%2F%2Fgrafana.homelab.rupreht.ru%2Flogin"
+      tls_client_ca: /etc/grafana/certs/letsencrypt-root-x1.crt
+
+  # База Grafana (пользователи, звёздочки, API-ключи): 1Gi на nuc2, как было.
+  persistentVolumeClaim:
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: topolvm-thin-retain
+      resources:
+        requests:
+          storage: 1Gi
+
+  deployment:
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: nuc2
+          securityContext:
+            fsGroup: 472
+            runAsGroup: 472
+            runAsUser: 472
+            runAsNonRoot: true
+          volumes:
+            # Заменяет дефолтный emptyDir оператора: данные Grafana — на PVC.
+            - name: grafana-data
+              persistentVolumeClaim:
+                claimName: grafana-pvc
+            # CA Let's Encrypt ISRG Root X1 для TLS к Keycloak (tls_client_ca).
+            - name: grafana-oauth-ca
+              configMap:
+                name: grafana-oauth-ca
+          containers:
+            - name: grafana
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              # Секрет клиента OIDC — только в Secret grafana-oauth (envFrom), вне git.
+              envFrom:
+                - secretRef:
+                    name: grafana-oauth
+              volumeMounts:
+                - name: grafana-oauth-ca
+                  mountPath: /etc/grafana/certs
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi

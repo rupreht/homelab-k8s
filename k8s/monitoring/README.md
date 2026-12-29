@@ -4,9 +4,12 @@
 **VictoriaMetrics** (`VMCluster` `metrics`, `VMAgent` `scraper`, `VMAlert`
 `ruler` через оператор `victoria-metrics-operator` 0.69.0 / v0.76.0) —
 хранение, сбор и оценка правил алертов; **kube-prometheus-stack** 96.8.1 без
-Prometheus (`prometheus.enabled: false`) — Grafana, Alertmanager (2 реплики),
-CRD `ServiceMonitor`/`PrometheusRule`, node-exporter, kube-state-metrics,
-prometheus-operator; **OpenTelemetry Collector** (агент логов и шлюз OTLP) +
+Prometheus и Grafana (`prometheus.enabled: false`, `grafana.enabled: false`) —
+Alertmanager (2 реплики), CRD `ServiceMonitor`/`PrometheusRule`, node-exporter,
+kube-state-metrics, prometheus-operator, а сам экземпляр **Grafana** 13.4.0,
+его datasource'ы и дашборды — через **Grafana Operator** 5.26.0 (CRD
+`Grafana`, `GrafanaDatasource`, `GrafanaDashboard`; change
+`grafana-operator`); **OpenTelemetry Collector** (агент логов и шлюз OTLP) +
 **Loki** (логи) + **Tempo** (трейсы). Grafana доступна из LAN по
 `https://grafana.homelab.lan` и интерфейс Alertmanager —
 `https://alertmanager.homelab.lan`; оба LAN-входа — на одном LB-IP
@@ -25,13 +28,22 @@ admin — break-glass).
 → VMAgent → VictoriaMetrics, правила алертов `hubble.rules` → VMAlert →
 Alertmanager → Telegram, UI — LAN `https://hubble.homelab.lan` на общем `.212`;
 change `openspec/changes/hubble-observability/`.
+Change `openspec/changes/grafana-operator/` — перевод Grafana на Grafana
+Operator: `Grafana` CR (образ 13.4.0-distroless по дайджесту, PVC, OIDC,
+break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo),
+`GrafanaDashboard` CR (28 штатных + 4 Hubble + 3 кастомных), маршруты на
+`grafana-service:3000`, офлайн-поставка оператора.
 
 ## Файлы
 
 | Файл | Назначение |
 |---|---|
 | `namespace.yaml` | Namespace `monitoring` с меткой `priority.homelab.io/allow-high-priority=true` |
-| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`, Grafana 1Gi + datasource на VMSelect + Loki/Tempo, вход в Grafana через Keycloak OIDC (`grafana.ini.auth.generic_oauth`: issuer `https://sso.homelab.rupreht.ru`, роли `k8s-admins` → Admin, `grafana-users` → Viewer, `role_attribute_strict`, `allow_sign_up`; `server.root_url: https://grafana.homelab.rupreht.ru/`; `envFromSecret: grafana-oauth`; CA `ISRG Root X1` через `extraConfigmapMounts` → `/etc/grafana/certs`; change `open-external-grafana-sso`), Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, Secret `grafana-admin`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`); RAPL (`permissionInitContainer.fixes.rapl: true` + pinned `busybox:1.38.0`), textfile-sidecar `textfile-collector` (Wi-Fi/NIC/BQL, цикл 30s, CPU limits 1000m — change `fix-monitoring-load-and-cpu-limits`), `extraArgs --collector.textfile.directory=/run/prometheus` (change `network-and-power-monitoring`) |
+| `kube-prometheus-stack-values.yaml` | Values чарта `prometheus-community/kube-prometheus-stack` **96.8.1**: `prometheus.enabled: false`; `grafana.enabled: false` + `forceDeployDashboards`/`forceDeployDatasources` + `grafana.operator.*` (change `grafana-operator`: чарт рендерит 3 `GrafanaDatasource` CR — Prometheus → VMSelect, Loki, Tempo — и 28 `GrafanaDashboard` CR с `configMapRef` на свои ConfigMap; Alertmanager-datasource отключён — плагина нет в Grafana 13), Alertmanager 2 реплики (PVC 1Gi/реплика, anti-affinity, Watchdog → heartbeat-webhook, шаблон Telegram `telegram.bounded.message`), авторизация control-plane ServiceMonitor'ов на `victoriametrics-scrape-token`, `kubeProxy.enabled: false`; `customRules` для `KubeNodePressure` (`for: 2m`, `severity: warning`) и `KubeNodeEviction` (`for: 1m`, `severity: warning`); `prometheus-node-exporter.priorityClassName: high-priority` (защита от первоочередного вытеснения на `nuc3`, change `nuc3-memory-rebalance-and-alerts`); RAPL (`permissionInitContainer.fixes.rapl: true` + pinned `busybox:1.38.0`), textfile-sidecar `textfile-collector` (Wi-Fi/NIC/BQL, цикл 30s, CPU limits 1000m — change `fix-monitoring-load-and-cpu-limits`), `extraArgs --collector.textfile.directory=/run/prometheus` (change `network-and-power-monitoring`) |
+| `grafana-operator-values.yaml` | Values чарта `grafana/grafana-operator` **5.26.0** (app v5.26.0): `namespaceScope: false`, `watchNamespaces: "monitoring,dev-raspisatr"` (в `dev-raspisatr` — `GrafanaDashboard` CR дашбордов raspisatr, `allowCrossNamespaceImport: true`, их манифесты в репозитории raspisatr), CRD из `crds/` (immutable), образ оператора по тегу+дайджесту, `serviceMonitor.enabled: true` (метка `release: monitoring`), requests 50m/96Mi, limits 200m/256Mi (change `grafana-operator`) |
+| `grafana.yaml` | `Grafana` CR `monitoring/grafana` (change `grafana-operator`, design D2): образ `docker.io/grafana/grafana:13.4.0-distroless@sha256:…`, `grafana.ini` (`config`: `server.root_url: https://grafana.homelab.rupreht.ru/`, `auth.generic_oauth` — Keycloak OIDC: issuer `https://sso.homelab.rupreht.ru`, клиент `grafana`, роли `k8s-admins` → Admin, `grafana-users` → Viewer, `role_attribute_strict`, `allow_sign_up`, CA `ISRG Root X1` через `tls_client_ca` и ConfigMap `grafana-oauth-ca` в `/etc/grafana/certs`, `signout_redirect_url`), PVC 1Gi `topolvm-thin-retain` (`grafana-pvc`), том `grafana-data` переопределён на PVC (оператор по умолчанию монтирует `emptyDir`), `securityContext` 472:472, `nodeSelector` `nuc2`, `envFrom` Secret `grafana-oauth`, requests 100m/256Mi; оператор создаёт Deployment `grafana-deployment`, Service `grafana-service:3000`, ConfigMap `grafana-ini` |
+| `grafana-dashboards/hubble.yaml` | 4 `GrafanaDashboard` CR дашбордов Hubble с `configMapRef` на ConfigMap'ы чарта Cilium (`hubble-dashboard`, `hubble-dns-namespace`, `hubble-l7-http-metrics-by-workload`, `hubble-network-overview-namespace`) — JSON не дублируется (change `grafana-operator`, design D6) |
+| `grafana-dashboards/custom.yaml` | 3 `GrafanaDashboard` CR с инлайн JSON: `nuc8-bgp` (BGP Cilium: сессии, анонсы/получения маршрутов, реконсиляция), `nuc8-network-health` (внешние интерфейсы, Wi-Fi, softnet/conntrack/TCP, дропы Cilium), `nuc8-hardware-health` (RAPL, S.M.A.R.T., температуры) — заменили `*-dashboard.json` и `import-dashboard.sh` (changes `network-and-power-monitoring`, `bgp-monitoring`, `monitor-nuc-hardware-metrics`, `grafana-operator`) |
 | `victoria-metrics-operator-values.yaml` | Values чарта `victoria-metrics-operator` **0.69.0** (оператор v0.76.0): CRD из subchart `crds/` (`crds.plain: true`), `enable_converter_ownership: true`, `serviceMonitor.enabled: true` (метка `release: monitoring`), `global.versions.metrics: v1.158.0` |
 | `victoriametrics.yaml` | CR `VMCluster` `metrics` (2× vmstorage по 10Gi на `nuc1`/`nuc2`, `replicationFactor: 2`, retention 15d; 2× vminsert/vmselect, `vmselect` CPU requests 200m/limits 2000m), `VMAgent` `scraper` (2 реплики, scrape 30s), `VMAlert` `ruler` (2 реплики, evaluation 30s, CPU requests 100m/limits 1000m, правила из PrometheusRule, отправка в Alertmanager; `extraArgs` `external.url`/`external.alert.source` — ссылка «Source» алертов ведёт в Grafana Explore), `dedup.minScrapeInterval: 30s`; ServiceMonitor'ы самоконтроля VM и SA/Secret/ClusterRole `victoriametrics-scrape` для скрейпа control-plane (change `fix-monitoring-load-and-cpu-limits`) |
 | `patch-kubeadm-config-metrics.py` | Идемпотентный патч `kube-system/kubeadm-config` (`ClusterConfiguration`): `scheduler.extraArgs`/`controllerManager.extraArgs` `bind-address=0.0.0.0`, `etcd.local.extraArgs` `listen-metrics-urls=http://0.0.0.0:2381` (сохраняется при `kubeadm upgrade`); бэкап в `/tmp/kubeadm-config-<timestamp>.yaml` |
@@ -40,16 +52,13 @@ change `openspec/changes/hubble-observability/`.
 | `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi на `nuc2`, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
 | `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog, `priorityClassName: high-priority` — защита от первоочередного вытеснения) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
-| `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для LAN-входов: listener'ы `http-grafana`/`http-alertmanager`/`http-hubble`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`), `https-hubble` (TLS `hubble-tls`); HTTPRoute'ы `grafana` (→ `grafana:80`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`), редиректы 80→443; HTTPRoute `hubble` и `hubble-http-redirect` — в `hubble-ui-route.yaml` |
+| `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для LAN-входов: listener'ы `http-grafana`/`http-alertmanager`/`http-hubble`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`), `https-hubble` (TLS `hubble-tls`); HTTPRoute'ы `grafana` (→ `grafana-service:3000`, Service Grafana Operator; change `grafana-operator`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`), редиректы 80→443; HTTPRoute `hubble` и `hubble-http-redirect` — в `hubble-ui-route.yaml` |
 | `hubble-ui-route.yaml` | LAN-вход Hubble UI: HTTPRoute `hubble-http-redirect` (301 → https) и `hubble` (`https-hubble` → Service `kube-system/hubble-ui:80`) + `ReferenceGrant` `kube-system/hubble-ui-monitoring` (разрешает HTTPRoute из `monitoring` ссылаться на Service `hubble-ui`) |
 | `hubble-alerts.yaml` | `PrometheusRule` `monitoring/hubble-alerts` (`release: monitoring`, группа `hubble.rules`): `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh` (severity `warning`); метрики Hubble — ServiceMonitor'ы Cilium `kube-system/hubble` (9965) и `kube-system/hubble-relay` (9966) с `release=monitoring` |
 | `node-memory-alerts.yaml` | `PrometheusRule` `monitoring/node-memory-alerts` (`release: monitoring`, группа `node-memory.rules`): `NodeMemoryAvailableLow` (`MemAvailable < 500MiB` 5m, с меткой `node` через `kube_node_info`), `NodePodFailed` (Failed-поды на ноде 2m), `MonitoringDaemonSetDegraded` (`node-exporter`/`otel-agent` не готовы 5m); все `warning` |
 | `node-textfile-collector.yaml` | ConfigMap `monitoring/node-exporter-textfile-scripts` со скриптом `collect.sh` (busybox `sh`+`awk`) для sidecar `textfile-collector` в поде node-exporter: `/proc/net/wireless` → `node_wifi_*` (level/noise/quality, retry/misc, missed beacons), `/host/sys/class/net/*/statistics` → `node_netdev_{rx_crc,rx_length,rx_over,rx_missed,tx_aborted,tx_window,tx_heartbeat}_errors_total`, `byte_queue_limits` → `node_netdev_tx_queue_{inflight,limit}_bytes`/`stall_total`; фильтр устройств `eno*|enp*|eth*|wl*`; цикл обновления `INTERVAL=30` (change `network-and-power-monitoring`) |
 | `network-alerts.yaml` | `PrometheusRule` `monitoring/network-monitoring.rules` (`release: monitoring`): группы `network-interface.rules` (ошибки/дропы внешних интерфейсов, скорость линка ниже 1 Гбит/с — `NetworkLinkSpeedLow`, NIC-счётчики, BQL stall), `network-stack.rules` (softnet dropped/squeezed/backlog, conntrack > 80%, TCP retrans > 5%), `network-wifi.rules` (сигнал < -75 dBm, ретраи, missed beacons, `WifiMetricsAbsent`), `network-cilium.rules` (`CiliumDropRateHigh`, `CiliumAgentMetricsTargetDown`); все `warning` (changes `network-and-power-monitoring`, `alert-link-speed-degradation`) |
-| `network-dashboard.json` | Grafana-дашборд «Network Health (NUC8)» (uid `nuc8-network-health`) — чистый JSON, единственный источник истины: внешние интерфейсы (трафик, ошибки/дропы, NIC-счётчики, BQL-очередь), Wi-Fi (сигнал, качество, ретраи/beacon), softnet/conntrack/TCP, дропы Cilium (change `network-and-power-monitoring`) |
-| `import-dashboard.sh` | Идемпотентный импорт всех дашбордов каталога (`*-dashboard.json`: `nuc8-network-health`, `nuc8-bgp`) в Grafana через HTTP API (`POST /api/dashboards/db`, `overwrite: true`), пароль из Secret `grafana-admin`; можно передать конкретные файлы |
 | `bgp-alerts.yaml` | `PrometheusRule` `monitoring/bgp-monitoring.rules` (`release: monitoring`, группа `bgp.rules`): `CiliumBGPSessionDown` (`session_state == 0`, 2m, critical), `CiliumBGPNoAdvertisedRoutes` (0 анонсов при up-сессии, 10m), `CiliumBGPReconcileSlow` (p99 реконсиляции > 1s, 15m), `CiliumBGPMetricsAbsent` (30m); остальные — `warning` (change `bgp-monitoring`) |
-| `bgp-dashboard.json` | Grafana-дашборд «BGP (Cilium)» (uid `nuc8-bgp`): состояние BGP-сессий по нодам (Up/Down), сводка Up/всего, анонсированные и полученные маршруты, длительность и частота реконсиляции; источник — `cilium_bgp_control_plane_*` с `cilium-agent :9962` (change `bgp-monitoring`) |
 | `alert-delivery/` | Доставка алертов Alertmanager в Telegram через Cloudflare Worker-релей `tg-relay` (`https://tg-relay.rupreht.ru`): Worker (Telegram-прокси + `/heartbeat` dead-man switch на Durable Object), тест, README — [`alert-delivery/README.md`](alert-delivery/README.md) |
 | `tls/issue-cert.sh` | Выпуск сертификата от `homelab-ca` для LAN-входа: аргумент — DNS-имя (`grafana.homelab.lan` по умолчанию, `alertmanager.homelab.lan`, `hubble.homelab.lan`), ключи вне git в `~/.homelab-ca/<имя>/` |
 | `README.md` | этот файл |
@@ -95,7 +104,7 @@ change `openspec/changes/hubble-observability/`.
                       (в кластере — monitoring-kube-prometheus-alertmanager:9093)
 
  LAN-вход мониторинга: один LB-IP 192.168.88.212 → Cilium Gateway
- monitoring-gateway (SNI/Host): grafana.homelab.lan → grafana:80 → datasources
+ monitoring-gateway (SNI/Host): grafana.homelab.lan → grafana-service:3000 → datasources
  Prometheus (VMSelect) / Loki / Tempo (declarative); alertmanager.homelab.lan →
  monitoring-kube-prometheus-alertmanager:9093; hubble.homelab.lan →
  kube-system/hubble-ui:80 (ReferenceGrant hubble-ui-monitoring)
@@ -123,8 +132,20 @@ change `openspec/changes/hubble-observability/`.
 3. Для установки из интернета — `helm repo add` (см. «Установка»); в закрытом
    контуре — чарты `/opt/offline/charts/<чарт>-<версия>.tgz` и образы из
    `images/common/images.list` (или приватный registry `192.168.88.210:5000`).
-4. Созданы Secret'ы `grafana-admin`, `grafana-tls`, `alertmanager-tls` и
-   `alertmanager-telegram` (создаются вручную, в git только команды/placeholder).
+4. Созданы Secret'ы `grafana-admin`, `grafana-admin-credentials` (копия
+   `grafana-admin` с ключами `GF_SECURITY_ADMIN_USER`/`GF_SECURITY_ADMIN_PASSWORD` —
+   break-glass admin для `Grafana` CR, оператор сохраняет записанные значения),
+   `grafana-tls`, `alertmanager-tls` и `alertmanager-telegram` (создаются
+   вручную, в git только команды/placeholder).
+4a. Grafana Operator: на нодах есть образ
+   `ghcr.io/grafana/grafana-operator:v5.26.0` по дайджесту
+   `sha256:f7051c56…` (aliases `repo@sha256:…`, `repo:v5.26.0@sha256:…`),
+   чарт `grafana-operator-5.26.0.tgz` — в `/opt/offline/charts` (или
+   `helm repo add grafana https://grafana.github.io/helm-charts`); для Grafana —
+   образ `docker.io/grafana/grafana:13.4.0-distroless@sha256:c8375d4b…` на
+   `nuc2`. Доставка в закрытом контуре — `crane pull --platform linux/amd64`,
+   `ctr -n k8s.io images import` на каждой ноде (nuc1/nuc2/nuc3) и алиасы
+   дайджеста, см. `images/common/images.list`.
 5. `metrics-server` чарт 3.14.0 (обновляется по values из
    `k8s/metrics-server/values.yaml`).
 6. Для доставки алертов в Telegram — Telegram-бот, добавленный в чат дежурного,
@@ -147,9 +168,12 @@ change `openspec/changes/hubble-observability/`.
 
 ## Установка
 
-Порядок важен: namespace → секреты → kube-prometheus-stack (CRD/Grafana/
-Alertmanager, без Prometheus) → оператор VictoriaMetrics → VMCluster/VMAgent/
-VMAlert → Loki → Tempo → оператор OTel → коллекторы → Gateway → metrics-server →
+Порядок важен: namespace → секреты → оператор Grafana и `Grafana` CR (CRD
+`grafana.integreatly.org` нужны релизу `monitoring`) → kube-prometheus-stack
+(CRD/Alertmanager, без Prometheus и Grafana; рендерит `GrafanaDatasource` и 28
+`GrafanaDashboard` CR) → дашборды Hubble/кастомные (CR) → оператор
+VictoriaMetrics → VMCluster/VMAgent/VMAlert → Loki → Tempo → оператор OTel →
+коллекторы → Gateway (маршруты на `grafana-service:3000`) → metrics-server →
 DNS.
 
 ```bash
@@ -192,14 +216,48 @@ helm repo add grafana-community https://grafana-community.github.io/helm-charts
 helm repo add vm https://victoriametrics.github.io/helm-charts
 helm repo update
 
-# 4.0) ConfigMap со скриптом textfile-коллектора — ОБЯЗАТЕЛЬНО ДО helm upgrade
+# 3.4) ConfigMap со скриптом textfile-коллектора — ОБЯЗАТЕЛЬНО ДО helm upgrade
 #      monitoring: values монтируют его в sidecar node-exporter
 kubectl apply -f k8s/monitoring/node-textfile-collector.yaml
 
+# 3.5) Grafana Operator (change grafana-operator; в закрытом контуре:
+#      /opt/offline/charts/grafana-operator-5.26.0.tgz). Ставится ДО релиза
+#      monitoring: чарт kube-prometheus-stack рендерит CR GrafanaDatasource/
+#      GrafanaDashboard, которым нужны CRD оператора (14 шт.,
+#      grafana.integreatly.org/v1beta1, ставятся из crds/ чарта; immutable).
+helm upgrade --install grafana-operator grafana/grafana-operator \
+  --version 5.26.0 --namespace monitoring \
+  -f k8s/monitoring/grafana-operator-values.yaml
+
+# 3.6) Break-glass admin для Grafana CR — Secret grafana-admin-credentials
+#      (ключи с префиксом GF_, значения — из grafana-admin; оператор сохраняет
+#      записанные значения и не перегенерирует пароль). Обязательно ДО 3.7.
+kubectl -n monitoring create secret generic grafana-admin-credentials \
+  --from-literal=GF_SECURITY_ADMIN_USER="$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-user}' | base64 -d)" \
+  --from-literal=GF_SECURITY_ADMIN_PASSWORD="$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# 3.7) Grafana CR: оператор поднимает grafana-pvc, grafana-deployment,
+#      grafana-service:3000, ConfigMap grafana-ini (OIDC)
+kubectl apply -f k8s/monitoring/grafana.yaml
+kubectl -n monitoring wait --for=condition=GrafanaReady grafana/grafana --timeout=180s
+kubectl -n monitoring rollout status deploy/grafana-deployment --timeout=180s
+
 # 4) kube-prometheus-stack (в закрытом контуре: /opt/offline/charts/kube-prometheus-stack-96.8.1.tgz)
+#    Grafana в этом релизе выключена (grafana.enabled: false): чарт рендерит
+#    GrafanaDatasource CR (3: Prometheus → VMSelect, Loki, Tempo) и
+#    GrafanaDashboard CR (28, configMapRef на ConfigMap'ы дашбордов) — их
+#    подхватывает оператор.
 helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
   --version 96.8.1 --namespace monitoring \
   -f k8s/monitoring/kube-prometheus-stack-values.yaml
+
+# 4.1) Дашборды Hubble (4 CR, configMapRef на ConfigMap'ы чарта Cilium) и
+#      кастомные дашборды (3 CR с инлайн JSON: nuc8-bgp, nuc8-network-health,
+#      nuc8-hardware-health). JSON-файлов и import-dashboard.sh больше нет —
+#      дашборды применяются kubectl/Argo CD (Application grafana,
+#      apps/grafana/application.yaml).
+kubectl apply -f k8s/monitoring/grafana-dashboards/
 
 # 5) Оператор VictoriaMetrics (CRD ставятся из subchart crds/ до шаблонов;
 #    в закрытом контуре: /opt/offline/charts/victoria-metrics-operator-0.69.0.tgz)
@@ -320,21 +378,25 @@ ssh 192.168.88.11 'sudo bash /tmp/enable-control-plane-metrics.sh'
 kubectl -n monitoring get pods -o wide
 kubectl -n monitoring get pvc
 kubectl -n monitoring get opentelemetrycollector
-kubectl -n monitoring get svc | rg 'vm|alertmanager|otel-gateway'
+kubectl -n monitoring get svc | rg 'vm|alertmanager|otel-gateway|grafana'
 ```
 
 Ожидаемо (проверено `19.12.2026`, состав после change
-`nuc3-node-memory-resilience`): все поды `Running`: `vmstorage-metrics-0..1`
+`nuc3-node-memory-resilience`; Grafana — после change `grafana-operator`,
+29.12.2026): все поды `Running`: `vmstorage-metrics-0..1`
 (по одному на `nuc2`/`nuc1`), `vminsert-metrics-*` ×2, `vmselect-metrics-0/1`,
 `vmagent-scraper-*` ×2, `vmalert-ruler-*` ×2 (stateless — на `nuc1`/`nuc2`),
-`alertmanager-...-0/1` (2/2, `nuc1`/`nuc2`), `grafana-0` (3/3, `nuc2`),
+`alertmanager-...-0/1` (2/2, `nuc1`/`nuc2`), `grafana-deployment-...` (1/1,
+`nuc2` — Deployment оператора, StatefulSet `grafana` и поды `grafana-0` с
+sidecar'ами больше нет), `grafana-operator-...` (1/1),
 `loki-0` (2/2, `nuc2`), `tempo-0` (1/1, `nuc2`),
 `victoria-metrics-operator-...`, `opentelemetry-operator-...`,
 `otel-gateway-collector-...`, `otel-agent-collector-...` на каждой ноде,
 `monitoring-kube-prometheus-operator-...`, `monitoring-kube-state-metrics-...`,
 `monitoring-prometheus-node-exporter-...` ×3; подов `prometheus-*` нет.
 PVC `Bound` на `topolvm-thin-retain`: 2×10Gi (`vmstorage`) + 2×1Gi
-(`alertmanager`) + 1Gi `grafana` + 10Gi `loki` + 10Gi `tempo`. Оба
+(`alertmanager`) + 1Gi `grafana-pvc` + 10Gi `loki` + 10Gi `tempo` (старый PVC
+`storage-grafana-0` остаётся `Bound` как точка отката и не монтируется). Оба
 `OpenTelemetryCollector` — `3/3` и `1/1`; `otel-gateway` — `ClusterIP` с
 портами `4317/TCP,4318/TCP,8888/TCP`.
 
@@ -522,12 +584,63 @@ for u in prometheus loki tempo; do
 done
 ```
 
-Ожидаемо (`19.12.2026`): `200` на `/login`, сертификат от `CN=homelab-ca` с
-`CN=grafana.homelab.lan`; datasources типов `prometheus`, `loki`, `tempo` (и
-`alertmanager`); datasource `prometheus` (uid `prometheus`) указывает на
+Ожидаемо (`29.12.2026`, после change `grafana-operator`): `200` на `/login`,
+сертификат от `CN=homelab-ca` с `CN=grafana.homelab.lan`; datasources ровно
+три — `prometheus`, `loki`, `tempo` (datasource `alertmanager` больше не
+создаётся: плагина alertmanager в Grafana 13 нет); datasource `prometheus`
+(uid `prometheus`) указывает на
 `http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, health
-`{"status":"OK", ...}`. `getent hosts grafana.homelab.lan` на ноде →
+`{"status":"OK", ...}` у всех трёх. `getent hosts grafana.homelab.lan` на ноде →
 `192.168.88.212` (после импорта `mikrotik/dns-static-grafana.rsc`).
+
+```bash
+# Grafana Operator: экземпляр, datasource'ы и дашборды — CR (change grafana-operator)
+kubectl -n monitoring get pods -l app.kubernetes.io/name=grafana-operator --no-headers
+#   grafana-operator-...  1/1 Running
+kubectl -n monitoring get grafana grafana \
+  -o jsonpath='{.status.conditions[?(@.type=="GrafanaReady")].status}{" "}{.status.version}{"\n"}'  # True 13.4.0
+kubectl -n monitoring get deploy grafana-deployment \
+  -o jsonpath='{.spec.template.spec.containers[?(@.name=="grafana")].image}{"\n"}'
+#   docker.io/grafana/grafana:13.4.0-distroless@sha256:c8375d4b...
+kubectl -n monitoring get deploy grafana-deployment \
+  -o jsonpath='{range .spec.template.spec.volumes[*]}{.name}:{.emptyDir}{.persistentVolumeClaim.claimName}{"\n"}{end}'
+#   grafana-data:grafana-pvc (emptyDir у тома нет)
+kubectl -n monitoring get pvc grafana-pvc \
+  -o jsonpath='{.spec.resources.requests.storage}{" "}{.spec.storageClassName}{" "}{.status.phase}{"\n"}'  # 1Gi topolvm-thin-retain Bound
+kubectl -n monitoring get svc grafana-service -o jsonpath='{.spec.ports[0].port}{"\n"}'   # 3000
+kubectl -n monitoring get statefulset grafana 2>&1 | tail -1                            # NotFound (сабчарт выключен)
+kubectl -n monitoring get grafanadatasource -o jsonpath='{range .items[*]}{.spec.datasource.uid}{" "}{.spec.datasource.type}{"\n"}{end}' | sort
+#   loki loki / prometheus prometheus / tempo tempo
+kubectl -n monitoring get grafanadashboard --no-headers | wc -l                          # 35
+kubectl -n monitoring get grafanadashboard -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="DashboardSynchronized")].status}{"\n"}{end}' | rg -c 'True'
+kubectl -n monitoring get cm grafana-ini -o jsonpath='{.data.grafana\.ini}' | rg -A3 '\[auth.generic_oauth\]'
+kubectl -n monitoring get secret grafana-admin-credentials \
+  -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d | shasum -a 256
+kubectl -n monitoring get secret grafana-admin \
+  -o jsonpath='{.data.admin-password}' | base64 -d | shasum -a 256   # хеши совпадают (пароль перенесён)
+# дашборды видны в Grafana (port-forward svc/grafana-service 3000:3000)
+curl -s -u admin:<пароль> 'http://localhost:3000/api/search?type=dash-db&limit=200' | jq -r '.[].uid' | rg 'nuc8-|hubble'
+curl -s -u admin:<пароль> 'http://localhost:3000/api/search?query=Hubble' | jq -r '.[].title'   # 4 дашборда
+```
+
+Ожидаемо (`29.12.2026`): оператор `1/1 Running` из офлайн-образа
+`ghcr.io/grafana/grafana-operator:v5.26.0@sha256:f7051c56…` (14 CRD
+`grafana.integreatly.org/v1beta1`); `Grafana` CR `GrafanaReady=True`,
+`version 13.4.0`; том `grafana-data` — PVC `grafana-pvc` (не `emptyDir`),
+PVC `1Gi topolvm-thin-retain Bound`; Service `grafana-service:3000`
+(StatefulSet `grafana` — `NotFound`); 3 `GrafanaDatasource` и 35
+`GrafanaDashboard` (28 штатных `monitoring-kube-prometheus-*` + 4 Hubble + 3
+кастомных), все `DashboardSynchronized=True`; datasource `alertmanager`
+отсутствует; `grafana-ini` содержит `[auth.generic_oauth]` с `enabled = true`,
+`client_id = grafana`, `role_attribute_strict = true`,
+`tls_client_ca = /etc/grafana/certs/letsencrypt-root-x1.crt`; хеши
+break-glass пароля в `grafana-admin-credentials` и `grafana-admin` совпадают;
+в Grafana 35 дашбордов, из них 4 Hubble и `nuc8-bgp`,
+`nuc8-network-health`, `nuc8-hardware-health`; импорт-скриптов и
+`*-dashboard.json` в репозитории нет. Дашборды `dev-raspisatr`
+(`raspisatr-overview`, `raspisatr-webui`) доставляются `GrafanaDashboard` CR в
+`dev-raspisatr` из репозитория raspisatr (`deploy/k8s`) — оператор смотрит оба
+namespace (`WATCH_NAMESPACE=monitoring,dev-raspisatr`).
 
 ```bash
 # LAN-вход мониторинга: один Gateway/один LB-IP 192.168.88.212 на оба hostname
@@ -596,7 +709,7 @@ curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' \
 echo | openssl s_client -connect 192.168.88.212:443 -servername hubble.homelab.lan 2>/dev/null \
   | openssl x509 -noout -subject -issuer   # CN=hubble.homelab.lan, issuer CN=homelab-ca
 getent hosts hubble.homelab.lan            # 192.168.88.212 (LAN DNS MikroTik)
-kubectl -n monitoring get cm -l grafana_dashboard=1 | rg hubble   # 4 дашборда
+kubectl -n monitoring get grafanadashboard -o name | rg hubble       # 4 CR (configMapRef на CM чарта Cilium)
 curl -sk -u admin:<пароль> --resolve grafana.homelab.lan:443:192.168.88.212 \
   'https://grafana.homelab.lan/api/search?query=Hubble' | jq -r '.[].title'  # ≥4
 ```
@@ -758,7 +871,7 @@ Gateway `.220` не менялся.
 ```bash
 # Вход Grafana через Keycloak (SSO, change grafana-sso-keycloak) —
 # конфигурация, редирект и break-glass администратор:
-kubectl -n monitoring get cm grafana -o jsonpath='{.data.grafana\.ini}' | rg -A18 '\[auth.generic_oauth\]'
+kubectl -n monitoring get cm grafana-ini -o jsonpath='{.data.grafana\.ini}' | rg -A18 '\[auth.generic_oauth\]'   # ConfigMap создаёт Grafana Operator (change grafana-operator)
 kubectl -n monitoring get secret grafana-oauth -o jsonpath='{.data.GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET}' | wc -c
 kubectl -n monitoring get cm grafana-oauth-ca -o go-template='{{len (index .data "letsencrypt-root-x1.crt")}}{{"\n"}}'
 # 302 на Keycloak с redirect_uri=https://grafana.homelab.lan/login/generic_oauth
@@ -777,9 +890,11 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
   'https://sso.homelab.lan/admin/realms/homelab/groups?search=grafana-users' | jq -c '[.[].name]'
 ```
 
-Ожидаемо (проверено `24.12.2026`): в `grafana.ini` — `enabled = true`,
+Ожидаемо (проверено `24.12.2026`; после change `grafana-operator` конфигурация
+перенесена 1:1 из values в `Grafana` CR `monitoring/grafana` → ConfigMap
+`grafana-ini`, 29.12.2026): в `grafana.ini` — `enabled = true`,
 `client_id = grafana`, `role_attribute_strict = true`,
-`tls_client_ca = /etc/grafana/certs/homelab-ca.crt`, `allow_sign_up = true`,
+`tls_client_ca = /etc/grafana/certs/letsencrypt-root-x1.crt`, `allow_sign_up = true`,
 `tls_skip_verify_insecure` отсутствует; длина значения Secret `grafana-oauth`
 больше нуля; ConfigMap `grafana-oauth-ca` содержит `homelab-ca.crt` (`1789`
 байт); `/login/generic_oauth` → `302` на
@@ -864,8 +979,12 @@ curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
 # пустой вектор; при любой скорости ниже 1 Гбит/с (100 Мбит/с и ниже) — серия с nodename и device
 
 # 6) дашборды
-k8s/monitoring/import-dashboard.sh     # OK: uid: nuc8-bgp и uid: nuc8-network-health
-k8s/hw-monitoring/import-dashboard.sh  # OK: uid: nuc8-hardware-health (version 2 — + панели RAPL)
+# ВАЖНО (change grafana-operator): import-dashboard.sh и *-dashboard.json удалены —
+# дашборды применяются как GrafanaDashboard CR (kubectl/Argo CD, оператор сам
+# сверяет с Grafana). Проверка:
+kubectl apply --dry-run=client -f k8s/monitoring/grafana-dashboards/custom.yaml   # 3 CR without changes
+curl -s -u admin:<пароль> 'http://grafana-service.monitoring.svc:3000/api/search?type=dash-db&limit=200' \
+  | jq -r '.[].uid' | rg 'nuc8-bgp|nuc8-network-health|nuc8-hardware-health'   # все три (через port-forward)
 ```
 
 ### BGP (Cilium BGP Control Plane)
@@ -894,7 +1013,8 @@ curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
 # 3 серии по 5 (afi=ipv4, safi=unicast)
 
 # 3) Дашборд
-k8s/monitoring/import-dashboard.sh   # OK: uid: nuc8-bgp
+# дашборд nuc8-bgp — GrafanaDashboard CR (k8s/monitoring/grafana-dashboards/custom.yaml),
+# проверка: kubectl -n monitoring get grafanadashboard nuc8-bgp -o jsonpath='{.status.conditions}'
 ```
 
 **Ожидаемо (проверено 27.12.2026):** `bgp-monitoring.rules` — `operational`,
@@ -998,26 +1118,36 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Prometheus | `kube-prometheus-stack-values.yaml` | `prometheus.enabled: false` (Prometheus выведен; CRD, правила, дашборды, ServiceMonitor'ы сохранены) |
 | Alertmanager | `kube-prometheus-stack-values.yaml` | 2 реплики, `podAntiAffinity: hard`, PVC 1Gi на реплику, `podManagementPolicy: Parallel`; Watchdog → `heartbeat` webhook (`group_interval: 20s`, `repeat_interval: 25s`); Telegram-шаблон `telegram.bounded.message` (5+5 алертов, `[namespace/pod/container]` при наличии меток) |
 | Скрейп control-plane | `victoriametrics.yaml` + values чарта | SA/Secret/ClusterRole `victoriametrics-scrape` / `victoriametrics-scrape-token` (kubelet, apiserver, controller-manager, scheduler, etcd, coredns); метрики компонентов слушают `0.0.0.0` (`10257`/`10259`/`2381`) через `kubeadm-config` (`patch-kubeadm-config-metrics.py`) и static-манифесты (`enable-control-plane-metrics.sh`) |
-| Grafana datasource | `kube-prometheus-stack-values.yaml` | `grafana.sidecar.datasources.url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, `defaultDatasourceScrapeInterval: 30s` |
+| Grafana datasource | `kube-prometheus-stack-values.yaml` (`grafana.operator.datasourcesEnabled: true`) | `GrafanaDatasource` CR: `prometheus` (uid `prometheus`, default) → `grafana.sidecar.datasources.url: http://vmselect-metrics.monitoring.svc:8481/select/0/prometheus`, `timeInterval: 30s`; `loki`, `tempo` — из `grafana.additionalDataSources`; `sidecar.datasources.alertmanager.enabled: false` — плагина alertmanager в Grafana 13 нет (change `grafana-operator`) |
 | Textfile-коллектор | `node-textfile-collector.yaml`, `kube-prometheus-stack-values.yaml` | sidecar `textfile-collector` в node-exporter: обновление `node_extra.prom` раз в 30s (`INTERVAL=30`), CPU `requests 10m`/`limits 1000m` (снят `CPUThrottlingHigh` 66–86%, change `fix-monitoring-load-and-cpu-limits`) |
 | Retention логов | `loki-values.yaml` (`loki.limits_config` / `compactor`) | `168h`, compactor `retention_enabled: true`, `delete_request_store: filesystem` |
 | Лимиты Loki | `loki-values.yaml` | `ingestion_rate_mb: 10`, `ingestion_burst_size_mb: 20`, `max_streams_per_user: 5000` |
 | OTLP-маппинг логов | `loki-values.yaml` (`otlp_config.resource_attributes`) | index labels `namespace`, `pod`, `container`, `node`; остальное — structured metadata |
 | Retention трейсов | `tempo-values.yaml` (`tempo.retention`) | `168h` — чарт 3.2.x рендерит в `backend_worker.compaction.block_retention` и `backend_scheduler.provider.compaction.compaction.block_retention` |
 | Tempo 3.x | `tempo-values.yaml` | чарт `grafana-community/tempo` **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (digest в `images.list`), monolithic (live-store + backend worker/scheduler, без Kafka), PVC 10Gi `nuc2`, лимит 512Mi; `memBallastSizeMbs` удалён в Tempo 3.0, `metricsGenerator`/`tempoQuery` выключены |
-| Grafana | `kube-prometheus-stack-values.yaml` | PVC 1Gi `nuc2`, Secret `grafana-admin` (break-glass admin), datasources Loki/Tempo + VMSelect |
-| Вход Grafana (SSO) | `kube-prometheus-stack-values.yaml` | Keycloak OIDC (issuer `https://sso.homelab.rupreht.ru/realms/homelab`, клиент `grafana`), роли: `k8s-admins` → Admin, `grafana-users` → Viewer, без групп — отказ (`role_attribute_strict: true`), автосоздание учётки при первом входе (`allow_sign_up: true`), `role_attribute_path` синхронизируется при каждом входе; секрет клиента — Secret `grafana-oauth` (`envFromSecret`), CA `ISRG Root X1` — ConfigMap `grafana-oauth-ca` в `/etc/grafana/certs` (`tls_client_ca: /etc/grafana/certs/letsencrypt-root-x1.crt`); `server.root_url: https://grafana.homelab.rupreht.ru/`; выход завершает сессию Keycloak (`signout_redirect_url`); публичный вход — HTTPRoute `grafana-external` (`k8s/monitoring/grafana-external-route.yaml`) на Gateway `public-gateway` `.214`, LAN-алиас `grafana.homelab.lan` на `.212` сохранён; `/admin*` снаружи — `403` (политика `keycloak-admin-private-only`), change `open-external-grafana-sso` |
+| Grafana | `grafana.yaml` (`Grafana` CR), `grafana-operator-values.yaml` (чарт **5.26.0**) | оператор создаёт Deployment `grafana-deployment`, Service `grafana-service:3000`, ConfigMap `grafana-ini`, PVC `grafana-pvc` 1Gi `topolvm-thin-retain` на `nuc2`, ServiceAccount `grafana-sa`; образ `docker.io/grafana/grafana:13.4.0-distroless` по дайджесту; том `grafana-data` переопределён на PVC (дефолт оператора — `emptyDir`); `securityContext` 472:472 (`disableDefaultSecurityContext: All`); requests 100m/256Mi; `watchNamespaces: monitoring,dev-raspisatr`; сабчарт `grafana` чарта `monitoring` выключен (`grafana.enabled: false`) |
+| Дашборды Grafana | `grafana-dashboards/{hubble,custom}.yaml`, `kube-prometheus-stack-values.yaml` | 35 `GrafanaDashboard` CR: 28 штатных (`grafana.operator.dashboardsConfigMapRefEnabled: true` → `configMapRef` на ConfigMap'ы чарта), 4 Hubble (`configMapRef` на CM чарта Cilium), 3 кастомных (`nuc8-bgp`, `nuc8-network-health`, `nuc8-hardware-health` — инлайн JSON); `instanceSelector.matchLabels: {dashboards: grafana}`; `resyncPeriod: 10m`; импорт-скрипты и `*-dashboard.json` удалены (change `grafana-operator`) |
+| Вход Grafana (SSO) | `grafana.yaml` (`spec.config`) | Keycloak OIDC (issuer `https://sso.homelab.rupreht.ru/realms/homelab`, клиент `grafana`), роли: `k8s-admins` → Admin, `grafana-users` → Viewer, без групп — отказ (`role_attribute_strict: true`), автосоздание учётки при первом входе (`allow_sign_up: true`), `role_attribute_path` синхронизируется при каждом входе; секрет клиента — Secret `grafana-oauth` (`envFromSecret`), CA `ISRG Root X1` — ConfigMap `grafana-oauth-ca` в `/etc/grafana/certs` (`tls_client_ca: /etc/grafana/certs/letsencrypt-root-x1.crt`); `server.root_url: https://grafana.homelab.rupreht.ru/`; выход завершает сессию Keycloak (`signout_redirect_url`); публичный вход — HTTPRoute `grafana-external` (`k8s/monitoring/grafana-external-route.yaml`) на Gateway `public-gateway` `.214`, LAN-алиас `grafana.homelab.lan` на `.212` сохранён; `/admin*` снаружи — `403` (политика `keycloak-admin-private-only`), change `open-external-grafana-sso` |
 | OTel Collector | `otel-collectors.yaml` | contrib 0.165.0 (digest), агент DaemonSet `otel-agent`, шлюз Deployment `otel-gateway`, `remote_write` → `vminsert-metrics` |
 | LB-IP / DNS | `monitoring-gateway.yaml`, `hubble-ui-route.yaml`, `mikrotik/dns-static-{grafana,alertmanager,hubble}.rsc` | `192.168.88.212` — три hostname (`grafana.homelab.lan`, `alertmanager.homelab.lan`, `hubble.homelab.lan`), `homelab-ca`, Secret'ы `grafana-tls`/`alertmanager-tls`/`hubble-tls`, только LAN |
-| Hubble | `k8s/cilium/values.yaml`, `hubble-alerts.yaml`, `hubble-ui-route.yaml`, `k8s/cilium/dns-visibility-policy.yaml` | relay ×2 (`nuc1`/`nuc2`, PDB `minAvailable: 1`), UI ×1 (`nuc1`/`nuc2`), метрики `dns:query;ignoreAAAA drop tcp flow icmp http` (:9965) и relay (:9966), ServiceMonitor'ы `release: monitoring`, 4 дашборда Hubble (`grafana_dashboard=1`), правила `hubble.rules` (warning), `dns-visibility` — L7 DNS без default-deny |
+| Hubble | `k8s/cilium/values.yaml`, `hubble-alerts.yaml`, `hubble-ui-route.yaml`, `k8s/cilium/dns-visibility-policy.yaml` | relay ×2 (`nuc1`/`nuc2`, PDB `minAvailable: 1`), UI ×1 (`nuc1`/`nuc2`), метрики `dns:query;ignoreAAAA drop tcp flow icmp http` (:9965) и relay (:9966), ServiceMonitor'ы `release: monitoring`, 4 дашборда Hubble (ConfigMap'ы чарта → `GrafanaDashboard` CR `grafana-dashboards/hubble.yaml` с `configMapRef`), правила `hubble.rules` (warning), `dns-visibility` — L7 DNS без default-deny |
 | PVC | все бэкенды | `topolvm-thin-retain`; при переполнении — `allowVolumeExpansion: true` (расширить PVC) или сократить retention |
-| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password), `monitoring/grafana-oauth` (`GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/hubble-tls`, `monitoring/alertmanager-telegram`; ConfigMap `monitoring/grafana-oauth-ca` (публичный `homelab-ca.crt`); в git только команды/placeholder |
+| Секреты | вручную | `monitoring/grafana-admin` (admin-user/admin-password — источник для скриптов), `monitoring/grafana-admin-credentials` (`GF_SECURITY_ADMIN_USER`/`GF_SECURITY_ADMIN_PASSWORD` — break-glass admin `Grafana` CR, оператор сохраняет записанные значения), `monitoring/grafana-oauth` (`GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`), `monitoring/grafana-tls`, `monitoring/alertmanager-tls`, `monitoring/hubble-tls`, `monitoring/alertmanager-telegram`; ConfigMap `monitoring/grafana-oauth-ca` (публичный `homelab-ca.crt`); в git только команды/placeholder |
 | Мониторинг kube-proxy | `kube-prometheus-stack-values.yaml` (`kubeProxy.enabled`) | `false`: в кластере Cilium с `kubeProxyReplacement=true`, kube-proxy нет — правила `KubeProxyDown`/`KubeProxyInstanceUnreachable`, ServiceMonitor и дашборд kube-proxy отключены |
 
 ## Диагностика
 
 | Симптом | Причина и решение |
 |---|---|
+| `helm upgrade monitoring` → `no matches for kind "GrafanaDashboard"/"GrafanaDatasource"` | релиз `monitoring` рендерит CR Grafana Operator, а его CRD ещё не установлены: сначала `helm upgrade --install grafana-operator … -f k8s/monitoring/grafana-operator-values.yaml` (шаг 3.5 «Установки»), затем `monitoring`; CRD 14 шт. (`grafana.integreatly.org/v1beta1`) ставятся из `crds/` чарта оператора |
+| `Grafana` CR не `GrafanaReady` (`stageStatus: failed`, в `lastMessage` `failed to authenticate with instance: … connection refused`) | оператор опрашивает `grafana-service:3000` сразу после создания Deployment — при первом reconcile под мог ещё не подняться; оператор повторяет попытку, проверять `kubectl -n monitoring get grafana grafana -o jsonpath='{.status.conditions[?(@.type=="GrafanaReady")].status}'` → `True`; если долго `False` — `kubectl -n monitoring logs deploy/grafana-operator | rg -i 'grafana|error'` и `kubectl -n monitoring logs deploy/grafana-deployment --tail=50` |
+| Данные Grafana теряются после рестарта пода, `grafana-pvc` пуст | в `Grafana` CR не переопределён том `grafana-data`: оператор по умолчанию монтирует `emptyDir`; проверить `kubectl -n monitoring get deploy grafana-deployment -o jsonpath='{range .spec.template.spec.volumes[*]}{.name}:{.emptyDir}{.persistentVolumeClaim.claimName}{"\n"}{end}'` → `grafana-data:grafana-pvc`; правка — `spec.deployment.spec.template.spec.volumes` в `k8s/monitoring/grafana.yaml` |
+| Под `grafana-deployment` в `CrashLoopBackOff`, в логах `permission denied` на `/var/lib/grafana` | дефолтный `securityContext` оператора — `runAsUser 10001`, а distroless-образ и PVC рассчитаны на `472:472`; в CR должно быть `disableDefaultSecurityContext: All` и `securityContext` `472:472` (pod + контейнер) |
+| Grafana поднялась, но пустая: нет datasource'ов/дашбордов | `instanceSelector` CR должен находить `Grafana` CR: метка `dashboards: grafana` в `k8s/monitoring/grafana.yaml` и `grafana.operator.matchLabels` в values `monitoring`; проверить `kubectl -n monitoring get grafanadatasource,grafanadashboard` и условия `DashboardSynchronized=True`, `DatasourceSynchronized=True`, логи оператора |
+| Дашборд `GrafanaDashboard` в статусе `DashboardSynchronized=False` (`failed to get dashboard from configmap`) | ConfigMap'а с JSON нет: для штатных — `helm upgrade monitoring` должен рендерить ConfigMap'ы (`grafana.forceDeployDashboards: true`), для Hubble — `helm upgrade cilium` с `hubble.metrics.dashboards.enabled: true`; проверить `kubectl -n monitoring get cm <имя>` и ключ `key` в `spec.configMapRef` |
+| Дашборды `raspisatr-overview`/`raspisatr-webui` пропали из Grafana | sidecar'а Grafana больше нет, дашборды `dev-raspisatr` доставляются `GrafanaDashboard` CR в `dev-raspisatr` (репозиторий raspisatr, `deploy/k8s`); оператор должен смотреть этот namespace: `kubectl -n monitoring get deploy grafana-operator -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WATCH_NAMESPACE")].value}'` → `monitoring,dev-raspisatr`; CR — `kubectl -n dev-raspisatr get grafanadashboard` |
+| Импорт дашбордов `k8s/monitoring/import-dashboard.sh` → `No such file` | скрипты и `*-dashboard.json` удалены (change `grafana-operator`): дашборды — `GrafanaDashboard` CR в `k8s/monitoring/grafana-dashboards/` (`kubectl apply -f` или Argo CD `argocd app sync grafana`) |
+| `WATCH_NAMESPACE`/RBAC оператора: CR в чужом namespace не синхронизируются | оператор наблюдает только `monitoring` и `dev-raspisatr` (`watchNamespaces` в `grafana-operator-values.yaml`); новый namespace с дашбордами нужно добавить туда и `helm upgrade grafana-operator`; для CR из чужого namespace — `spec.allowCrossNamespaceImport: true` |
 | `kubectl -n monitoring get pods` — `ContainerCreating` надолго | медленная загрузка образа с docker.io; прогресс — `kubectl -n monitoring describe pod <pod>` (события `Pulling/Pulled`); в закрытом контуре образы должны быть в containerd/приватном registry |
 | `helm upgrade victoria-metrics-operator` → `no matches for kind "VMServiceScrape" ... ensure CRDs are installed first` | CRD ставятся из шаблонов того же релиза раньше CR; в values должно быть `crds.plain: true` (CRD из subchart `crds/` применяются Helm до шаблонов) |
 | `kubectl rollout status statefulset/vmstorage-metrics` → `only available for RollingUpdate` | StatefulSet VictoriaMetrics создаётся с `OnDelete`-стратегией; готовность проверять `kubectl -n monitoring wait --for=condition=Ready pod/vmstorage-metrics-0 --timeout=120s`; после изменения `vmcluster.spec.vmstorage.resources` оператор пересоздаёт поды по одному сам (24.12.2026: `vmstorage-metrics-0` → `-1` с новым лимитом) |
@@ -1068,6 +1198,42 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | `CiliumBGPNoAdvertisedRoutes` | сессия Up, но `advertised_routes = 0`: проверить сервисы с меткой `bgp: advertise` (`kubectl get svc -A -l bgp=advertise`), `CiliumBGPAdvertisement`/`CiliumBGPPeerConfig` (`k8s/cilium/bgp-*.yaml`) и что LB-IP из пула `192.168.88.200–240` |
 
 ## Удаление
+
+### Откат Grafana на сабчарт kube-prometheus-stack (change `grafana-operator`)
+
+**Откат подготовлен по design.md, на живом кластере полностью не выполнялся**
+(причина — риск на время окна остаться без UI Grafana; проверены
+идемпотентность и точечные шаги). Старый PVC `storage-grafana-0` и Secret
+`grafana-admin` не удаляются, поэтому откат возвращает прежнюю Grafana с её
+базой (пользователи, дашборды, API-ключи).
+
+```bash
+# 1) Вернуть прежние values и маршруты (grafana:80) — из git до change
+git checkout <база> -- k8s/monitoring/kube-prometheus-stack-values.yaml \
+  k8s/monitoring/monitoring-gateway.yaml k8s/monitoring/grafana-external-route.yaml
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  --version 96.8.1 --namespace monitoring \
+  -f k8s/monitoring/kube-prometheus-stack-values.yaml
+kubectl apply -f k8s/monitoring/monitoring-gateway.yaml -f k8s/monitoring/grafana-external-route.yaml
+
+# 2) Снять CR дашбордов и Grafana CR (Argo CD: argocd app delete grafana --cascade)
+kubectl delete -f k8s/monitoring/grafana-dashboards/ --ignore-not-found
+kubectl delete grafana grafana -n monitoring --ignore-not-found
+
+# 3) Удалить оператора (CRD остаются: аннотация helm.sh/resource-policy: keep)
+helm -n monitoring uninstall grafana-operator
+
+# 4) Остатки (вручную): PVC grafana-pvc, Secret grafana-admin-credentials,
+#    ConfigMap grafana-ini/grafana-plugins, Service grafana-service, SA grafana-sa
+kubectl -n monitoring delete pvc grafana-pvc secret grafana-admin-credentials --ignore-not-found
+```
+
+Остаётся после отката: CRD `grafana.integreatly.org` (immutable, удалять только
+осознанно — вместе с CR), образ оператора в containerd нод, PVC
+`storage-grafana-0` с данными прежней Grafana; дашборды Hubble и кастомные
+возвращаются через sidecar Grafana после `helm upgrade monitoring`/`cilium`
+(ConfigMap'ы `grafana_dashboard=1` никуда не девались). Секрет `grafana-admin`
+не трогается — прежний StatefulSet читает его напрямую.
 
 ### Откат метрик control-plane на `127.0.0.1`
 
@@ -1164,6 +1330,14 @@ kubectl -n kube-system delete secret hubble-server-certs hubble-relay-client-cer
 
 ### Откат входа Grafana через Keycloak (openspec/changes/grafana-sso-keycloak, design «Migration Plan»)
 
+> После change `grafana-operator` конфигурация SSO живёт не в values
+> `kube-prometheus-stack`, а в `Grafana` CR (`k8s/monitoring/grafana.yaml`,
+> `spec.config.auth.generic_oauth`), секрет клиента — по-прежнему Secret
+> `grafana-oauth` (`envFrom` контейнера), CA — ConfigMap `grafana-oauth-ca`.
+> Откат SSO теперь: удалить блок `auth.generic_oauth` из CR (или
+> `kubectl -n monitoring delete grafana grafana` + применить прежний CR) и
+> удалить Secret/ConfigMap.
+
 Проверено `24.12.2026`: откат на values без SSO + удаление Secret/ConfigMap →
 Grafana пускает только `grafana-admin` (`/api/user` → `200`, `/login/generic_oauth`
 → `302 /login`, блока `[auth.generic_oauth]` в ConfigMap нет); возврат SSO
@@ -1238,11 +1412,15 @@ kubectl delete pod otel-log-smoke --ignore-not-found
 # 2) Удалить коллекторы и релизы (в обратном порядке)
 kubectl delete -f k8s/monitoring/otel-collectors.yaml --ignore-not-found
 kubectl delete -f k8s/monitoring/victoriametrics.yaml --ignore-not-found
-helm -n monitoring uninstall victoria-metrics-operator opentelemetry-operator tempo loki monitoring
+kubectl delete -f k8s/monitoring/grafana-dashboards/ --ignore-not-found
+kubectl delete grafana grafana -n monitoring --ignore-not-found
+helm -n monitoring uninstall victoria-metrics-operator opentelemetry-operator tempo loki monitoring grafana-operator
 
 # 3) Удалить LAN-вход и DNS; Secret'ы удалить вручную
 kubectl delete -f k8s/monitoring/monitoring-gateway.yaml --ignore-not-found
-kubectl -n monitoring delete secret grafana-admin grafana-tls alertmanager-tls alertmanager-telegram --ignore-not-found
+kubectl -n monitoring delete secret grafana-admin grafana-admin-credentials grafana-tls alertmanager-tls alertmanager-telegram --ignore-not-found
+kubectl -n monitoring delete secret grafana-oauth --ignore-not-found
+kubectl -n monitoring delete configmap grafana-oauth-ca grafana-ini grafana-plugins --ignore-not-found
 # на MikroTik: /ip/dns/static/remove [find where name="grafana.homelab.lan"]
 #              /ip/dns/static/remove [find where name="alertmanager.homelab.lan"]
 

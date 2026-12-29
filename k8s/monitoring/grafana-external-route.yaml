@@ -1,4 +1,6 @@
-# Публичный HTTPRoute Grafana: grafana.homelab.rupreht.ru → Service grafana:80.
+# Публичный HTTPRoute Grafana: grafana.homelab.rupreht.ru → Service
+# grafana-service:3000 (Grafana Operator, change grafana-operator: раньше был
+# Service grafana:80).
 #
 # Change open-external-grafana-sso: внешние разработчики работают с Grafana из
 # интернета через публичный Gateway public-gateway (LB-IP
@@ -40,6 +42,6 @@ spec:
       backendRefs:
         - group: ""
           kind: Service
-          name: grafana
-          port: 80
+          name: grafana-service
+          port: 3000
           weight: 1
