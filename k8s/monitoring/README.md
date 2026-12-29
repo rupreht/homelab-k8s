@@ -45,7 +45,7 @@ change `openspec/changes/hubble-observability/`.
 | `hubble-alerts.yaml` | `PrometheusRule` `monitoring/hubble-alerts` (`release: monitoring`, группа `hubble.rules`): `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh` (severity `warning`); метрики Hubble — ServiceMonitor'ы Cilium `kube-system/hubble` (9965) и `kube-system/hubble-relay` (9966) с `release=monitoring` |
 | `node-memory-alerts.yaml` | `PrometheusRule` `monitoring/node-memory-alerts` (`release: monitoring`, группа `node-memory.rules`): `NodeMemoryAvailableLow` (`MemAvailable < 500MiB` 5m, с меткой `node` через `kube_node_info`), `NodePodFailed` (Failed-поды на ноде 2m), `MonitoringDaemonSetDegraded` (`node-exporter`/`otel-agent` не готовы 5m); все `warning` |
 | `node-textfile-collector.yaml` | ConfigMap `monitoring/node-exporter-textfile-scripts` со скриптом `collect.sh` (busybox `sh`+`awk`) для sidecar `textfile-collector` в поде node-exporter: `/proc/net/wireless` → `node_wifi_*` (level/noise/quality, retry/misc, missed beacons), `/host/sys/class/net/*/statistics` → `node_netdev_{rx_crc,rx_length,rx_over,rx_missed,tx_aborted,tx_window,tx_heartbeat}_errors_total`, `byte_queue_limits` → `node_netdev_tx_queue_{inflight,limit}_bytes`/`stall_total`; фильтр устройств `eno*|enp*|eth*|wl*`; цикл обновления `INTERVAL=30` (change `network-and-power-monitoring`) |
-| `network-alerts.yaml` | `PrometheusRule` `monitoring/network-monitoring.rules` (`release: monitoring`): группы `network-interface.rules` (ошибки/дропы внешних интерфейсов, NIC-счётчики, BQL stall), `network-stack.rules` (softnet dropped/squeezed/backlog, conntrack > 80%, TCP retrans > 5%), `network-wifi.rules` (сигнал < -75 dBm, ретраи, missed beacons, `WifiMetricsAbsent`), `network-cilium.rules` (`CiliumDropRateHigh`, `CiliumAgentMetricsTargetDown`); все `warning` (change `network-and-power-monitoring`) |
+| `network-alerts.yaml` | `PrometheusRule` `monitoring/network-monitoring.rules` (`release: monitoring`): группы `network-interface.rules` (ошибки/дропы внешних интерфейсов, скорость линка ниже 1 Гбит/с — `NetworkLinkSpeedLow`, NIC-счётчики, BQL stall), `network-stack.rules` (softnet dropped/squeezed/backlog, conntrack > 80%, TCP retrans > 5%), `network-wifi.rules` (сигнал < -75 dBm, ретраи, missed beacons, `WifiMetricsAbsent`), `network-cilium.rules` (`CiliumDropRateHigh`, `CiliumAgentMetricsTargetDown`); все `warning` (changes `network-and-power-monitoring`, `alert-link-speed-degradation`) |
 | `network-dashboard.json` | Grafana-дашборд «Network Health (NUC8)» (uid `nuc8-network-health`) — чистый JSON, единственный источник истины: внешние интерфейсы (трафик, ошибки/дропы, NIC-счётчики, BQL-очередь), Wi-Fi (сигнал, качество, ретраи/beacon), softnet/conntrack/TCP, дропы Cilium (change `network-and-power-monitoring`) |
 | `import-dashboard.sh` | Идемпотентный импорт всех дашбордов каталога (`*-dashboard.json`: `nuc8-network-health`, `nuc8-bgp`) в Grafana через HTTP API (`POST /api/dashboards/db`, `overwrite: true`), пароль из Secret `grafana-admin`; можно передать конкретные файлы |
 | `bgp-alerts.yaml` | `PrometheusRule` `monitoring/bgp-monitoring.rules` (`release: monitoring`, группа `bgp.rules`): `CiliumBGPSessionDown` (`session_state == 0`, 2m, critical), `CiliumBGPNoAdvertisedRoutes` (0 анонсов при up-сессии, 10m), `CiliumBGPReconcileSlow` (p99 реконсиляции > 1s, 15m), `CiliumBGPMetricsAbsent` (30m); остальные — `warning` (change `bgp-monitoring`) |
@@ -851,7 +851,17 @@ kubectl -n monitoring get vmrule network-monitoring.rules   # STATUS operational
 kubectl -n monitoring port-forward svc/vmalert-ruler 8080:8080 &
 curl -s localhost:8080/api/v1/rules | jq -r '.data.groups[] |
   select(.name | startswith("network-")) | .rules[] | [.name,.health] | @tsv'
-# 18 правил, все health=ok, в штате state=inactive
+# 19 правил, все health=ok, в штате state=inactive
+
+# 5b) скорость линка: все проводные eno1 = 1 Гбит/с (125000000 Б/с),
+#     NetworkLinkSpeedLow не горит (change alert-link-speed-degradation)
+kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481 &
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"}'
+# 3 серии: eno1 на nuc1/nuc2/nuc3, значение 125000000 (1 Гбит/с = 125e6 Б/с)
+curl -s 'http://localhost:8481/select/0/prometheus/api/v1/query' \
+  --data-urlencode 'query=(node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} < 125000000 and node_network_speed_bytes{job="node-exporter",device=~"eno1|enp.*|eth.*"} > 0) * on(instance) group_left(nodename) node_uname_info'
+# пустой вектор; при любой скорости ниже 1 Гбит/с (100 Мбит/с и ниже) — серия с nodename и device
 
 # 6) дашборды
 k8s/monitoring/import-dashboard.sh     # OK: uid: nuc8-bgp и uid: nuc8-network-health
@@ -895,7 +905,9 @@ advertised_routes = 5; дашборд `nuc8-bgp` импортирован.
 `node_wifi_level_dbm` — 3 серии (`-46`/`-45`/`-42`);
 `node_netdev_tx_queue_limit_bytes{device="eno1"}` — 3 серии
 (`15140`/`30634`/`21953`); `count(up{job="cilium-agent"})` = `3`;
-`network-monitoring.rules` — `operational`, все 18 правил `health=ok`.
+`network-monitoring.rules` — `operational`, все 19 правил `health=ok`;
+`node_network_speed_bytes{device="eno1"}` — 3 серии по `125000000`,
+`NetworkLinkSpeedLow` — `ok`, `inactive`.
 
 ## Как приложению отправлять телеметрию (OTLP)
 
