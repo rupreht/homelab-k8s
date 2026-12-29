@@ -2285,6 +2285,50 @@ custom domain `tg-relay.rupreht.ru`. Чарт `kube-prometheus-stack` 96.8.1 и
   `Change 'remove-alertmanager-telegram' is valid`; `openspec validate --all
   --strict` → `0 failed`.
 
+### 2026-12-29 — Доставка алертов Alertmanager в Telegram через под-выход tg-egress (`alertmanager-telegram-tg-egress`)
+
+Доставка алертов в Telegram возвращена после удаления Cloudflare-релея
+(`remove-alertmanager-telegram`), но уже через под-выход `tg-egress`
+(namespace `tg-egress`, репозиторий raspisatr; change `92-tg-egress`,
+`93-tg-egress-namespace`). Новых пинов версий нет: чарт
+`kube-prometheus-stack` 96.8.1, Alertmanager v0.35.1-distroless, образы
+`tg-egress`/`tg-egress-refresh` — прежние.
+
+- `k8s/monitoring/kube-prometheus-stack-values.yaml`:
+  `alertmanager.templateFiles.telegram.tmpl` (`telegram.bounded.message`),
+  receiver `alerts` с `telegram_configs`: `api_url: https://api.telegram.org`,
+  `http_config: {enable_http2: false, proxy_url:
+  http://tg-egress.tg-egress.svc.cluster.local:1080}`,
+  `bot_token_file`/`chat_id_file` — ключи `bot-token`/`chat-id` Secret'а
+  `alertmanager-telegram`; маршрут по умолчанию → `alerts`, `Watchdog` →
+  `null`; `alertmanagerSpec.secrets: [alertmanager-telegram]`;
+- Secret `monitoring/alertmanager-telegram` (`bot-token`, `chat-id`) создан
+  вручную вне git (ADR-0018);
+- `helm -n monitoring upgrade --install monitoring
+  images/onprem/assets/offline/charts/kube-prometheus-stack-96.8.1.tgz
+  --version 96.8.1 --namespace monitoring -f
+  k8s/monitoring/kube-prometheus-stack-values.yaml` → ревизия **36**,
+  `deployed`; `kubectl -n monitoring rollout status
+  sts/alertmanager-monitoring-kube-prometheus-alertmanager` → `partitioned roll
+  out complete: 2 new pods have been updated`, поды `2/2 Running`
+  (`nuc1`/`nuc2`);
+- сгенерированный конфиг `...-generated`: `receiver: alerts`, `telegram_configs`
+  с `api_url: https://api.telegram.org` и `proxy_url:
+  http://tg-egress.tg-egress.svc.cluster.local:1080`, маршрут `Watchdog` →
+  `null`, `spec.secrets: [alertmanager-telegram]`;
+- тестовое правило `ObservabilitySmokeTestAlert` (`expr: vector(1)`):
+  алерт дошёл до Alertmanager, метрики на pod-0 —
+  `alertmanager_notifications_total{integration="telegram"} 1`,
+  `alertmanager_notification_latency_seconds_count{integration="telegram"} 1`
+  (0.42 с), `alertmanager_notification_requests_failed_total{integration="telegram"} 0`,
+  все `alertmanager_notifications_failed_total{integration="telegram",reason=...} 0`,
+  `net_conntrack_dialer_conn_established_total{dialer_name="telegram"} 1`;
+  правило после проверки удалено;
+- `kubectl -n tg-egress get pods,endpoints` — под `tg-egress` `1/1 Running`,
+  `10.42.1.180:1080`; прокси из `tg-egress` отдаёт `302` на
+  `https://api.telegram.org/` (проверено port-forward);
+- `openspec validate --all --strict` → `0 failed`.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
