@@ -1,0 +1,56 @@
+# Application argo-rollouts — контроллер прогрессивного выката (design.md).
+#
+# Что управляется (k8s/argo-rollouts):
+#   * namespace.yaml — Namespace argo-rollouts;
+#   * install.yaml — официальный манифест Argo Rollouts v1.11.0: CRD
+#     (Rollout, AnalysisTemplate, AnalysisRun, Experiment,
+#     ClusterAnalysisTemplate), ServiceAccount, ClusterRole/ClusterRoleBinding,
+#     ConfigMap, Service метрик и Deployment контроллера. Образ заменён на
+#     зеркало в приватном registry 192.168.88.210:5000/argoproj/argo-rollouts:v1.11.0
+#     (закрытый контур), imagePullPolicy IfNotPresent, добавлены requests/limits
+#     и priorityClassName medium-priority; namespaced-ресурсы получили
+#     namespace: argo-rollouts.
+#
+# Почему отдельной аппликацией: Argo CD progressive delivery не умеет — он
+# лишь синхронизирует манифесты. Контроллер с CRD — инфраструктура кластера
+# (как gateway-api, victoriametrics, registry), и приложение raspisatr не
+# должно получать cluster-scoped прав: ему нужны только namespaced
+# Rollout/AnalysisTemplate в dev-raspisatr.
+#
+# Синхронизация ручная: argocd app sync argo-rollouts (syncPolicy.automated не
+# задаётся). PRUNE ЗАПРЕЩЁН (--prune нельзя): prune удалил бы CRD, а вместе с
+# ними — Rollout/AnalysisTemplate'ы приложения raspisatr.
+#
+# ServerSideApply=true — вынужденно: CRD Rollout/AnalysisRun/… из install.yaml
+# больше 256 KiB, и классический client-side `kubectl apply` падает с
+# «metadata.annotations: Too long: may not be more than 262144 bytes»
+# (last-applied-configuration не влезает в аннотацию). Server-side apply
+# аннотации не пишет.
+#
+# Проверка:
+#   kubectl get crd rollouts.argoproj.io analysistemplates.argoproj.io \
+#     analysisruns.argoproj.io experiments.argoproj.io
+#   kubectl -n argo-rollouts get pods
+#   kubectl -n argo-rollouts get deploy argo-rollouts \
+#     -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argo-rollouts
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  project: homelab
+  source:
+    repoURL: https://github.com/rupreht/homelab-k8s.git
+    targetRevision: main
+    path: k8s/argo-rollouts
+    directory:
+      include: '{namespace.yaml,install.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argo-rollouts
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true

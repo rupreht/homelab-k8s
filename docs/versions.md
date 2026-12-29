@@ -18,7 +18,14 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 репозитории» сокращена до одной версии на компонент (у чартов — версия чарта;
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
-**27.12.2026** — пин тега образов — change `raspisatr-webui-own-static-headers`:
+**28.12.2026** — новый пин — change `argo-rollouts`: контроллер Argo
+Rollouts **v1.11.0** (официальный `install.yaml` релиза, образ
+`quay.io/argoproj/argo-rollouts:v1.11.0` скопирован в приватный registry
+`192.168.88.210:5000/argoproj/argo-rollouts:v1.11.0`, manifest list
+`sha256:33929dff…`; подключён в `images/common/images.list`, ставится
+отдельной Argo CD-аппликацией `argo-rollouts`, AppProject `homelab` расширен
+namespaced-destination `argo-rollouts` и CRD в `clusterResourceWhitelist`);
+ранее **27.12.2026** — пин тега образов — change `raspisatr-webui-own-static-headers`:
 образы `raspisatr/*` `v0.9.0-26-g20ee5dd` → `v0.9.0-29-g9ae3535` (ветка
 `raspisatr` `feat/webui-static-delivery`, change `webui-static-delivery`:
 статика без Bulma, `auth.css` инлайном, gzip/ETag/`Cache-Control` в самом
@@ -87,6 +94,7 @@ tempo 1.24.4).
 | kube-prometheus-stack (Grafana, Alertmanager, CRD, экспортёры; Prometheus отключён с 19.12.2026) | **96.8.1** | [`k8s/monitoring/kube-prometheus-stack-values.yaml`](../k8s/monitoring/kube-prometheus-stack-values.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`prometheus-community/helm-charts`](https://github.com/prometheus-community/helm-charts) |
 | smartctl-exporter (S.M.A.R.T. накопителей, DaemonSet) | **v0.15.0** | [`k8s/hw-monitoring/smartctl-exporter.yaml`](../k8s/hw-monitoring/smartctl-exporter.yaml), [`images/common/images.list`](../images/common/images.list) | [`prometheus-community/smartctl_exporter`](https://github.com/prometheus-community/smartctl_exporter/releases/tag/v0.15.0) |
 | VictoriaMetrics (метрики: `VMCluster`/`VMAgent`/`VMAlert`) | **0.69.0** | [`k8s/monitoring/victoria-metrics-operator-values.yaml`](../k8s/monitoring/victoria-metrics-operator-values.yaml), [`k8s/monitoring/victoriametrics.yaml`](../k8s/monitoring/victoriametrics.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`VictoriaMetrics/helm-charts`](https://github.com/VictoriaMetrics/helm-charts), [`operator`](https://github.com/VictoriaMetrics/operator/releases/tag/v0.76.0), [`VictoriaMetrics`](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0) |
+| Argo Rollouts (прогрессивный выкат raspisatr: контроллер + CRD `Rollout`/`AnalysisTemplate`/`AnalysisRun`/`Experiment`) | **v1.11.0** | [`k8s/argo-rollouts/install.yaml`](../k8s/argo-rollouts/install.yaml), [`apps/argo-rollouts/application.yaml`](../apps/argo-rollouts/application.yaml), [`images/common/images.list`](../images/common/images.list) | [`argoproj/argo-rollouts`](https://github.com/argoproj/argo-rollouts/releases/tag/v1.11.0) (`install.yaml` релиза), [`quay.io/argoproj/argo-rollouts`](https://quay.io/repository/argoproj/argo-rollouts) |
 | Argo CD (GitOps-контур) | **10.20.12** | [`k8s/argocd/values.yaml`](../k8s/argocd/values.yaml), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_ARGOCD`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`argoproj/argo-helm`](https://github.com/argoproj/argo-helm); образ v3.6.7 — security-патч ([GHSA-32j2-vqvw-hj3m](https://github.com/advisories/GHSA-32j2-vqvw-hj3m), [GHSA-43vj-mr2c-f2gw](https://github.com/advisories/GHSA-43vj-mr2c-f2gw)); в индексе уже есть 10.20.13/10.20.14 с app v3.6.7 |
 | OpenTelemetry Operator (CRD/Collector) | **0.132.0** | [`k8s/monitoring/`](../k8s/monitoring/), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`open-telemetry/opentelemetry-helm-charts`](https://github.com/open-telemetry/opentelemetry-helm-charts) |
 | Loki (логи, single-binary) | **7.7.0** | [`k8s/monitoring/loki-values.yaml`](../k8s/monitoring/loki-values.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`grafana/helm-charts`](https://github.com/grafana/helm-charts) |
