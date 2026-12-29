@@ -183,7 +183,7 @@ US4 — LAN/публичный доступ; US5 — пины и офлайн-п
   CM `raspisatr-dashboard`) не трогать — живым стендом raspisatr управляет
   репозиторий raspisatr (`deploy/k8s`), см. design «Context» и «Вне области».
   **Выполнено**: удалены `k8s/monitoring/import-dashboard.sh`, `k8s/hw-monitoring/import-dashboard.sh`, `k8s/monitoring/{bgp,network}-dashboard.json`, `k8s/hw-monitoring/hw-dashboard.json`; `rg -n 'api/dashboards/db' k8s/ --glob '!*.md'` → совпадений нет; слепок `k8s/raspisatr/` не трогали (вне области).
-- [ ] 4.7 Кросс-репозиторный шаг (US3, design D7.1, сценарии «Оператор наблюдает
+- [x] 4.7 Кросс-репозиторный шаг (US3, design D7.1, сценарии «Оператор наблюдает
   оба namespace», «Дашборды raspisatr видны в Grafana»): отдельным PR в
   репозитории raspisatr (`git@lab.zaar.be:thefish/raspisatr.git`, `deploy/k8s`)
   добавить по `GrafanaDashboard` CR в `dev-raspisatr` на каждый CM-дашборд
@@ -198,6 +198,25 @@ US4 — LAN/публичный доступ; US5 — пины и офлайн-п
   → `raspisatr-overview`, `raspisatr-webui`;
   `kubectl -n monitoring get deploy grafana-operator -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WATCH_NAMESPACE")].value}'`
   → `monitoring,dev-raspisatr`.
+  **Выполнено**: в репозитории raspisatr (`deploy/k8s`, ветка
+  `deploy/grafana-dashboard-cr`, коммит `3b158158`) добавлен
+  `grafana-dashboards.yaml` — два `GrafanaDashboard` CR в `dev-raspisatr`:
+  `raspisatr-overview` → `configMapRef raspisatr-dashboard/raspisatr-overview.json`,
+  `raspisatr-webui` → `configMapRef raspisatr-webui-dashboard/raspisatr-webui.json`
+  (`allowCrossNamespaceImport: true`, `instanceSelector.matchLabels:
+  {dashboards: grafana}`, `folder: General`, `resyncPeriod: 10m`, JSON не
+  дублируется); файл добавлен в `kustomization.yaml`, обновлены комментарий
+  `monitoring.yaml` и `deploy/k8s/README.md`; `make deploy-k8s-check` → OK;
+  CR применены в кластер `kubectl apply -f deploy/k8s/grafana-dashboards.yaml`
+  (после merge ветки в `feat/proto-contracts` ими управляет Argo CD Application
+  `raspisatr`); оба CR `DashboardSynchronized=True` («Dashboard was
+  successfully applied to 1 instances»); `kubectl -n dev-raspisatr get
+  grafanadashboard -o name | rg -c raspisatr` → `2`; `curl /api/search?query=raspisatr`
+  → `raspisatr-overview` (`raspisatr (dev)`), `raspisatr-webui` (`raspisatr webui
+  (dev)`), оба в папке `General`; всего дашбордов в Grafana `37` (35 + 2
+  raspisatr); `WATCH_NAMESPACE` → `monitoring,dev-raspisatr`. PR в Gogs создаётся
+  из веб-интерфейса (у Gogs 0.11 нет API для pulls):
+  https://lab.zaar.be/thefish/raspisatr/compare/feat/proto-contracts...deploy/grafana-dashboard-cr
 
 ## 5. Сценарии P3: доступ и GitOps (US4)
 
