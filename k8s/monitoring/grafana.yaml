@@ -27,6 +27,12 @@
 #     runAsUser 10001 не подходит distroless-образу и PVC), поэтому
 #     disableDefaultSecurityContext: All + свои securityContext;
 #   * nodeSelector nuc2 — данные Grafana (PVC) на той же ноде, что и раньше;
+#   * strategy Recreate — состояние Grafana (SQLite и bleve-индекс в
+#     /var/lib/grafana) на PVC grafana-pvc допускает только одного писателя:
+#     при RollingUpdate (дефолт оператора) второй под на том же томе падает с
+#     «index is locked by another process» и rollout зависает (change
+#     fix-grafana-rollout-strategy); Recreate останавливает старый под до
+#     старта нового (короткий разрыв доступности UI при обновлении);
 #   * ingress/httpRoute в CR НЕ задаём: LAN- и публичный маршруты остаются
 #     манифестами репозитория (monitoring-gateway.yaml,
 #     grafana-external-route.yaml, backendRefs → grafana-service:3000).
@@ -87,6 +93,10 @@ spec:
 
   deployment:
     spec:
+      # Один писатель на PVC grafana-pvc (SQLite + индекс): старый под
+      # останавливается до старта нового (change fix-grafana-rollout-strategy).
+      strategy:
+        type: Recreate
       template:
         spec:
           nodeSelector:
