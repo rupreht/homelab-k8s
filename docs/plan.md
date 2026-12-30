@@ -245,7 +245,13 @@
 > Keycloak (`grafana.ini` → ConfigMap `grafana-ini`), break-glass admin —
 > Secret `grafana-admin-credentials` (ключи `GF_SECURITY_ADMIN_*`, значения
 > перенесены из `grafana-admin`); оператор создаёт Deployment
-> `grafana-deployment` и Service `grafana-service:3000`. Сабчарт `grafana`
+> `grafana-deployment` и Service `grafana-service:3000`. Стратегия выката
+> Deployment — `Recreate` (`spec.deployment.spec.strategy.type` в CR, change
+> `fix-grafana-rollout-strategy`): SQLite и bleve-индекс на PVC `grafana-pvc`
+> допускают только одного писателя, поэтому старый под останавливается до
+> старта нового (короткий разрыв доступности UI при обновлении; при
+> `RollingUpdate` второй под падал с `index is locked by another process` и
+> rollout зависал). Сабчарт `grafana`
 > чарта `kube-prometheus-stack` 96.8.1 выключен (`grafana.enabled: false`), но
 > рендерит 3 `GrafanaDatasource` (`prometheus` → `vmselect-metrics:8481`,
 > `loki`, `tempo`; Alertmanager-datasource отключён — плагина нет в Grafana 13)
