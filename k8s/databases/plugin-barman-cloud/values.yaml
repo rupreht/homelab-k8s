@@ -1,0 +1,48 @@
+# CNPG-I плагин Barman Cloud — бэкапы/архив WAL кластеров CloudNativePG
+# через плагин вместо deprecated spec.backup.barmanObjectStore.
+#
+# Чарт: cnpg/plugin-barman-cloud, версия 0.9.0 (app v0.16.0) — пины в
+# docs/versions.md. Решение 1 в openspec/changes/keycloak-db-backup-plugin/design.md.
+#
+# Установка/обновление (идемпотентно):
+#   helm repo add cnpg https://cloudnative-pg.github.io/charts
+#   helm repo update
+#   helm upgrade --install plugin-barman-cloud cnpg/plugin-barman-cloud \
+#     --namespace cnpg-system --version 0.9.0 \
+#     -f k8s/databases/plugin-barman-cloud/values.yaml
+#
+# Закрытый контур: на нодах чарт лежит в
+# /opt/offline/charts/plugin-barman-cloud-0.9.0.tgz — вместо cnpg/plugin-barman-cloud
+# указывается путь к файлу чарта.
+#
+# Почему так:
+#   * плагин cluster-wide (namespace cnpg-system): один контроллер обслуживает
+#     ObjectStore'ы кластеров всех namespace (keycloak-db здесь, raspisatr-db
+#     в dev-raspisatr), поэтому в homelab IaC он закреплён как инфраструктура;
+#   * образы контроллера и sidecar закреплены тегом и дайджестом manifest list
+#     (crane digest 01.01.2027, копии в приватном registry 192.168.88.210:5000;
+#     строки в images/common/images.list, пины — docs/versions.md); в закрытом
+#     контуре ghcr.io недоступен, образы тянутся из приватного registry;
+#   * sidecar (SIDECAR_IMAGE в ConfigMap plugin-barman-cloud-config) добавляется
+#     в поды инстансов БД при включении плагина в Cluster.spec.plugins;
+#   * остальные значения — дефолты чарта: CRD objectstores.barmancloud.cnpg.io
+#     (crds.create: true), Service barman-cloud:9090, self-signed Certificate/
+#     Issuer для mTLS CNPG-I (cert-manager установлен), стратегия Recreate.
+
+# Один экземпляр контроллера: кластер маленький, контроллер не в горячем пути
+# обслуживания запросов БД.
+replicaCount: 1
+
+# Образ контроллера: тег + дайджест (см. images/common/images.list).
+image:
+  registry: 192.168.88.210:5000
+  repository: cloudnative-pg/plugin-barman-cloud
+  pullPolicy: IfNotPresent
+  tag: "v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882"
+
+# Образ sidecar'а, который контроллер добавляет в поды инстансов БД
+# (SIDECAR_IMAGE в ConfigMap plugin-barman-cloud-config): тег + дайджест.
+sidecarImage:
+  registry: 192.168.88.210:5000
+  repository: cloudnative-pg/plugin-barman-cloud-sidecar
+  tag: "v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0"

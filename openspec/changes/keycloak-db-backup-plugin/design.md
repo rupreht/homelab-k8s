@@ -111,7 +111,6 @@ spec:
   configuration:
     destinationPath: s3://keycloak-db/
     endpointURL: http://minio.backup.svc.cluster.local:9000
-    serverName: keycloak-db
     s3Credentials:
       accessKeyId:
         name: keycloak-db-backup
@@ -129,8 +128,12 @@ spec:
         memory: 256Mi
 ```
 
-- `serverName: keycloak-db` задан явно (совпадает с прежним нативным
-  `spec.backup.barmanObjectStore.serverName`) — путь в бакете
+- `serverName: keycloak-db` задан явно — но в `Cluster.spec.plugins[0].parameters`
+  (D3), а не в `ObjectStore.spec.configuration`: webhook плагина v0.16.0
+  отклоняет `spec.configuration.serverName` с ошибкой «use the 'serverName'
+  plugin parameter in the Cluster resource» (факт применения 01.01.2027, план
+  скорректирован в ходе apply). Совпадает с прежним нативным
+  `spec.backup.barmanObjectStore.serverName` — путь в бакете
   `keycloak-db/{base,wals}/…` не меняется, существующие бэкапы остаются в том
   же каталоге.
 - `data.compression` / `wal.compression` **не задаются** (пусто = без сжатия —
@@ -154,7 +157,12 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: keycloak-db-s3
+        serverName: keycloak-db
   ```
+
+- `serverName: keycloak-db` в параметрах плагина — требование webhook плагина
+  v0.16.0 (в `ObjectStore.spec.configuration` поле запрещено); задан явно,
+  чтобы путь в бакете не зависел от дефолта «имя кластера».
 
 - Добавление плагина меняет PodSpec инстансов (init-контейнер/sidecar
   `plugin-barman-cloud`), поэтому CNPG пересоздаёт поды инстансов

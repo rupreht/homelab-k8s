@@ -19,13 +19,14 @@ S3-совместимое хранилище через CNPG-I плагин Barm
 
 #### Scenario: Бэкапы выполняются через CNPG-I плагин Barman Cloud
 - **WHEN** выполняют
-  `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{"\n"}'`,
+  `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}'`,
   `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.backup}{"\n"}'`
   и
-  `kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.serverName}{" "}{.spec.retentionPolicy}{"\n"}'`
+  `kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.retentionPolicy}{"\n"}'`
 - **THEN** первая команда выводит `barman-cloud.cloudnative-pg.io true
-  keycloak-db-s3`, вторая — пустую строку (`spec.backup` отсутствует), третья —
-  `s3://keycloak-db/ keycloak-db 30d`
+  keycloak-db-s3 keycloak-db` (`serverName` — в параметрах плагина, webhook
+  плагина не разрешает его в `ObjectStore.spec.configuration`), вторая —
+  пустую строку (`spec.backup` отсутствует), третья — `s3://keycloak-db/ 30d`
 
 #### Scenario: Ежедневный базовый бэкап создаётся
 - **WHEN** проходит расписание базового бэкапа (`ScheduledBackup

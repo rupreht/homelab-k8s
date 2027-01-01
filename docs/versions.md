@@ -18,6 +18,17 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 репозитории» сокращена до одной версии на компонент (у чартов — версия чарта;
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
+**01.01.2027** — новый пин — change `keycloak-db-backup-plugin`: CNPG-I плагин
+Barman Cloud — чарт `cnpg/plugin-barman-cloud` **0.9.0** (app **v0.16.0**), образы
+`ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416…` и
+`...-sidecar:v0.16.0@sha256:c669259e…` (копии в `192.168.88.210:5000/cloudnative-pg/`,
+`images/common/images.list`), чарт — в `/opt/offline/charts/` на всех трёх нодах и
+в офлайн-сборке (`images/onprem/build.sh`, `images/cloud/scripts/05-assets.sh`),
+values — `k8s/databases/plugin-barman-cloud/values.yaml`; `keycloak-db` переведён
+с deprecated `spec.backup.barmanObjectStore` на `ObjectStore keycloak-db-s3` +
+`spec.plugins` + `ScheduledBackup method: plugin`; CNPG 1.32.0 на 01.01.2027
+не выпущен (v1.31.0 — последний релиз, чарт 0.30.0) — апгрейд оператора
+отдельным change; ранее
 **29.12.2026** — новый пин — change `grafana-operator`: Grafana Operator
 **5.26.0** (чарт `grafana/grafana-operator` 5.26.0 / app v5.26.0, образ
 `ghcr.io/grafana/grafana-operator:v5.26.0@sha256:f7051c56…`, manifest list по
@@ -111,7 +122,8 @@ tempo 1.24.4).
 | Tempo (трейсы, monolithic) | **3.2.2** | [`k8s/monitoring/tempo-values.yaml`](../k8s/monitoring/tempo-values.yaml), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/build.sh`](../images/cloud/build.sh), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh), [`images/common/images.list`](../images/common/images.list) | [`grafana-community/helm-charts`](https://github.com/grafana-community/helm-charts), [`grafana/tempo v3.1.2`](https://github.com/grafana/tempo/releases/tag/v3.1.2) |
 | kube-vip | **v1.3.2** | [`k8s/kube-vip/kube-vip.yaml`](../k8s/kube-vip/kube-vip.yaml) | [`kube-vip/kube-vip`](https://github.com/kube-vip/kube-vip/releases) |
 | registry (приватный) | **2.8.3** | [`k8s/registry/registry.yaml`](../k8s/registry/registry.yaml), [`images/common/images.list`](../images/common/images.list) | [`docker.io/library/registry`](https://hub.docker.com/_/registry) |
-| CloudNativePG (оператор БД IdP) | **0.30.0** | [`k8s/databases/README.md`](../k8s/databases/README.md), [`images/common/images.list`](../images/common/images.list) | [`cloudnative-pg/charts`](https://github.com/cloudnative-pg/charts) |
+| CloudNativePG (оператор БД IdP) | **0.30.0** | [`k8s/databases/README.md`](../k8s/databases/README.md), [`images/common/images.list`](../images/common/images.list) | [`cloudnative-pg/charts`](https://github.com/cloudnative-pg/charts) (app 1.31.0; на 01.01.2027 v1.31.0 — последний релиз, CNPG 1.32.0 ещё не выпущен — апгрейд отдельным change) |
+| CNPG-I плагин Barman Cloud (бэкапы `keycloak-db`) | **0.9.0** | [`k8s/databases/plugin-barman-cloud/values.yaml`](../k8s/databases/plugin-barman-cloud/values.yaml), [`k8s/databases/README.md`](../k8s/databases/README.md), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_PLUGIN_BARMAN_CLOUD`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`cloudnative-pg/charts`](https://github.com/cloudnative-pg/charts) (`plugin-barman-cloud-0.9.0.tgz`, sha256 `7fb78e89…`, app v0.16.0); [`plugin-barman-cloud`](https://github.com/cloudnative-pg/plugin-barman-cloud); образы manifest list `sha256:6404a416…` (контроллер) и `sha256:c669259e…` (sidecar) — см. журнал 01.01.2027 |
 | PostgreSQL (образ CNPG для IdP) | **18.7-system-trixie** | [`k8s/keycloak/db-cluster.yaml`](../k8s/keycloak/db-cluster.yaml), [`images/common/images.list`](../images/common/images.list) | [`cloudnative-pg/postgresql`](https://github.com/cloudnative-pg/postgresql) (патч ветки 18, см. журнал 15.12.2026) |
 | MinIO (S3-хранилище бэкапов IdP, community fork `pgsty/minio`) | **RELEASE.2026-08-04T00-00-00Z** | [`k8s/backup/minio.yaml`](../k8s/backup/minio.yaml), [`images/common/images.list`](../images/common/images.list) | [`pgsty/minio`](https://github.com/pgsty/minio) (manifest list `sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372`, UBI9 micro; официальные образы MinIO недоступны, см. журнал 01.01.2027) |
 | Keycloak (IdP, OIDC-вход разработчиков) | **7.4.0** | [`k8s/keycloak/values.yaml`](../k8s/keycloak/values.yaml), [`images/common/images.list`](../images/common/images.list) | [`codecentric/helm-charts`](https://github.com/codecentric/helm-charts), [`keycloak 26.8.1`](https://github.com/keycloak/keycloak/releases/tag/26.8.1) |
@@ -2426,6 +2438,95 @@ https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration` →
 `kubectl apply --dry-run=server -f -` → `cluster.postgresql.cnpg.io/keycloak-db-restore
 created (server dry run)`. Runbook, восстановление (в т.ч. потеря кворума нод)
 и риски — [`../k8s/backup/README.md`](../k8s/backup/README.md).
+
+### 2027-01-01 — Бэкапы keycloak-db через CNPG-I плагин Barman Cloud (`keycloak-db-backup-plugin`)
+
+**Пины:** чарт `cnpg/plugin-barman-cloud` **0.9.0** / app **v0.16.0**
+(`helm pull cnpg/plugin-barman-cloud --version 0.9.0`, sha256
+`7fb78e89f25c18737e5649ae3c5e840065052f89757d541eaf310a1706ebd7dd`; URL
+релиза `plugin-barman-cloud-v0.9.0/plugin-barman-cloud-0.9.0.tgz` — 302 → 200);
+образы manifest list (crane digest 01.01.2027):
+`ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882`,
+`ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0`.
+Образы скопированы `crane copy --insecure` в приватный registry
+`192.168.88.210:5000/cloudnative-pg/plugin-barman-cloud{,-sidecar}:v0.16.0`
+(дайджесты совпадают), добавлены в `images/common/images.list`; чарт — в
+`/opt/offline/charts/plugin-barman-cloud-0.9.0.tgz` на `nuc1`/`nuc2`/`nuc3`
+(`chmod 0444`, sha256 совпадает); в `images/onprem/build.sh` —
+`CHART_PLUGIN_BARMAN_CLOUD` и скачивание в `ASSETS/charts/`, в
+`images/cloud/scripts/05-assets.sh` — `plugin-barman-cloud-0.9.0.tgz` в `CHARTS`
+и памятка `/opt/offline/README.md`. CNPG 1.32.0 на 01.01.2027 не выпущен
+(последний релиз v1.31.0, чарт 0.30.0) — апгрейд оператора отдельным change.
+
+**Факт CRD/плагина:** webhook плагина v0.16.0 отклоняет
+`ObjectStore.spec.configuration.serverName` (`Forbidden: use the 'serverName'
+plugin parameter in the Cluster resource`), поэтому `serverName: keycloak-db`
+перенесён в `Cluster.spec.plugins[0].parameters` рядом с
+`barmanObjectName: keycloak-db-s3`; `destinationPath: s3://keycloak-db/`,
+`retentionPolicy: 30d`, compression не задан (без сжатия) — каталог
+`keycloak-db/{base,wals}/…` сохранён.
+
+```bash
+crane digest ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0
+# sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+crane digest ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0
+# sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+helm template plugin-barman-cloud cnpg/plugin-barman-cloud --version 0.9.0 \
+  -n cnpg-system -f k8s/databases/plugin-barman-cloud/values.yaml | grep -n 'image:\|SIDECAR_IMAGE'
+# 192.168.88.210:5000/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416…
+# 192.168.88.210:5000/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e…
+helm upgrade --install plugin-barman-cloud cnpg/plugin-barman-cloud \
+  --namespace cnpg-system --version 0.9.0 -f k8s/databases/plugin-barman-cloud/values.yaml
+kubectl -n cnpg-system get deploy plugin-barman-cloud \
+  -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+kubectl -n cnpg-system get cm plugin-barman-cloud-config \
+  -o jsonpath='{.data.SIDECAR_IMAGE}{"\n"}'
+kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml
+kubectl apply -f k8s/keycloak/db-cluster.yaml
+kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}[{.spec.backup}]{"\n"}'
+# barman-cloud.cloudnative-pg.io true keycloak-db-s3 keycloak-db
+# []
+kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.retentionPolicy}{"\n"}'
+# s3://keycloak-db/ 30d
+kubectl -n keycloak get backup keycloak-db-plugin-test -o jsonpath='{.status.phase}{" "}{.status.method}{" "}{.status.backupId}{"\n"}'
+# completed plugin 20270101T032648
+mc --config-dir /tmp/mc-minio ls --recursive local/keycloak-db | grep -E '20270101T032648|wals/0000000900000012'
+# keycloak-db/base/20270101T032648/{backup.info,data.tar}; keycloak-db/wals/0000000900000012/000000090000001200000003, …0004
+```
+
+**Проверено 01.01.2027 (живой кластер):** helm-релиз `plugin-barman-cloud`
+обновлён до ревизии 2 (чарт `plugin-barman-cloud-0.9.0` / app `v0.16.0`), под
+`plugin-barman-cloud-846679f6c8-8gjpm` `1/1 Running` на `nuc2`; образ
+контроллера — `192.168.88.210:5000/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416…`,
+`SIDECAR_IMAGE` — `192.168.88.210:5000/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e…`;
+смена sidecar-образа пересоздала поды `dev-raspisatr/raspisatr-db`
+(роллаут завершился, `Cluster in healthy state`, оба пода `2/2 Running`).
+`kubectl apply -f k8s/keycloak/db-cluster.yaml` → `ObjectStore keycloak-db-s3
+created`, `Cluster keycloak-db configured`, `ScheduledBackup keycloak-db-daily
+configured`; поды `keycloak-db-1`/`keycloak-db-2` пересозданы с
+init-контейнером/сайдкаром `plugin-barman-cloud` (образ из приватного registry),
+оба `2/2 Running`, `restarts=0`, `currentPrimary=keycloak-db-2` (оператор
+пересоздал primary in-place: `Primary is missing the WAL-archiver sidecar;
+recreating it in place instead of switching over`); условия `Ready=True`,
+`ContinuousArchiving=True`, `LastBackupSucceeded=True`; `ScheduledBackup` —
+`0 0 0 * * * plugin barman-cloud.cloudnative-pg.io`.
+`Backup keycloak-db-plugin-test` (`method: plugin`) → `phase: completed`
+(`backupId: 20270101T032648`); в бакете — `keycloak-db/base/20270101T032648/
+{backup.info,data.tar}` (в том же префиксе `keycloak-db/`, старые объекты на
+месте) и WAL `keycloak-db/wals/0000000900000012/000000090000001200000003`
+(архивирован сайдкаром); `pg_switch_wal()` на primary → `12/40030D0`, архивирован
+`…0004`; логи CNPG/плагина без ошибок бэкапа/архива; IdP discovery — `200`,
+`SELECT count(*) FROM user_entity` → `2`. Шаблон манифеста восстановления
+`keycloak-db-restore` (`externalClusters[].plugin` — `barmanObjectName:
+keycloak-db-s3`, `serverName: keycloak-db`; `spec.plugins` — `serverName:
+keycloak-db-restore`) проверен `kubectl apply --dry-run=server -f -` →
+`cluster.postgresql.cnpg.io/keycloak-db-restore created (server dry run)`.
+Идемпотентность: повторный `kubectl apply` — `unchanged`/`configured`, повторный
+`helm upgrade` (ревизия 3) — поды плагина и `keycloak-db-*` не пересоздавались
+(`restarts=0`, `startTime` те же). Runbook —
+[`../k8s/databases/README.md`](../k8s/databases/README.md),
+[`../k8s/backup/README.md`](../k8s/backup/README.md),
+[`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
 
 ## 5. Как проверить самому
 
