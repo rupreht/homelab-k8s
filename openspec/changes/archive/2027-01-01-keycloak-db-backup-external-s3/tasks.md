@@ -20,8 +20,8 @@
 ## 2. ObjectStore keycloak-db-s3 → внешний S3 (k8s/keycloak/db-cluster.yaml)
 
 - [x] 2.1 Обновить документ `ObjectStore keycloak-db-s3` (design D1–D3):
-      `destinationPath: s3://s3-user-2938f4-default-bucket/backups`,
-      `endpointURL: https://storage.clo.ru`, `s3AddressingStyle: path`,
+      `destinationPath: ${DESTINATION_PATH}`,
+      `endpointURL: ${ENDPOINT_URL}`, `s3AddressingStyle: path`,
       `s3Credentials` из Secret `keycloak-db-backup-s3` (ключи
       `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`),
       `data.compression: gzip` и `wal.compression: gzip`; `retentionPolicy: "30d"`
@@ -41,7 +41,7 @@
 - [x] 2.2 Применить `kubectl apply -f k8s/keycloak/db-cluster.yaml` (PodSpec
       не меняется — поды БД не должны пересоздаваться). Проверка:
       `kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.endpointURL}{" "}{.spec.configuration.s3AddressingStyle}{" "}{.spec.retentionPolicy}{"\n"}'`
-      → `s3://s3-user-2938f4-default-bucket/backups https://storage.clo.ru path 30d`;
+      → `${DESTINATION_PATH} ${ENDPOINT_URL} path 30d`;
       `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}'`
       → `barman-cloud.cloudnative-pg.io true keycloak-db-s3 keycloak-db`;
       `kubectl -n keycloak get pods -l cnpg.io/cluster=keycloak-db` — оба
@@ -50,7 +50,7 @@
       — `Ready=True`, `ContinuousArchiving=True`; IdP discovery `200`; `SELECT
       count(*) FROM user_entity` → `2`.
       - **Выполнено**: `kubectl apply -f k8s/keycloak/db-cluster.yaml` → все три
-        объекта `configured`. ObjectStore → `s3://s3-user-2938f4-default-bucket/backups https://storage.clo.ru path 30d`
+        объекта `configured`. ObjectStore → `${DESTINATION_PATH} ${ENDPOINT_URL} path 30d`
         (`s3Credentials` — `keycloak-db-backup-s3/ACCESS_KEY_ID`,
         `keycloak-db-backup-s3/ACCESS_SECRET_KEY`, `keycloak-db-backup-s3/REGION`;
         `data=gzip wal=gzip`); plugins →
@@ -96,7 +96,7 @@
         `backups/keycloak-db/`; условие `ContinuousArchiving=True`; логи CNPG
         (`--since=10m`, после успешного бэкапа) и сайдкара `plugin-barman-cloud`
         без ошибок бэкапа/архива. Примечание: команда из спеки была уточнена —
-        `mc ls --recursive clo/s3-user-2938f4-default-bucket` с
+        `mc ls --recursive clo/${BUCKET}` с
         `grep 'backups/keycloak-db/wals/'` (при листинге с префиксом `mc`
         печатает пути относительно него); объект
         `backups/keycloak-db/wals/0000000900000012/00000009000000120000000A.gz`
@@ -130,7 +130,7 @@
 ## 4. Документация (Definition of Done)
 
 - [x] 4.1 Обновить `k8s/keycloak/README.md`: раздел «Бэкапы БД IdP» — внешний
-      S3 (`https://storage.clo.ru`, бакет `s3-user-2938f4-default-bucket`,
+      S3 (`${ENDPOINT_URL}`, бакет `${BUCKET}`,
       префикс `backups/keycloak-db/`, path-style, gzip, retention 30d, креды
       Secret `keycloak-db-backup-s3` — те же, что у `raspisatr-db`); команда
       создания секрета (create-if-missing, placeholders/env); команды проверки
@@ -169,14 +169,14 @@
         в MinIO; после первого планового бэкапа 02.01.2027 проверить покрытие
         WAL / тестовое восстановление до удаления MinIO).
 - [x] 4.3 Обновить `docs/plan.md` (бэкапы БД IdP — внешний S3
-      `storage.clo.ru`, бакет/префикс; MinIO — развёрнут, новые бэкапы не
+      `${ENDPOINT_URL}`, бакет/префикс; MinIO — развёрнут, новые бэкапы не
       пишет) и `docs/versions.md` (запись журнала: новые пины не требуются —
       изменение места хранения бэкапов; фактические выводы проверок). Проверка:
       `openspec validate --all --strict` → passed, 0 failed; `git grep -F` по
       секретам — пусто.
       - **Выполнено**: `docs/plan.md` — добавлен блок change
-        `keycloak-db-backup-external-s3` (внешний S3 `storage.clo.ru`, бакет
-        `s3-user-2938f4-default-bucket`, префикс `backups/keycloak-db/`,
+        `keycloak-db-backup-external-s3` (внешний S3 `${ENDPOINT_URL}`, бакет
+        `${BUCKET}`, префикс `backups/keycloak-db/`,
         path-style, gzip; MinIO — legacy), обновлены строка таблицы «Что
         развёрнуто» и IP-план (MinIO — legacy-копии). `docs/versions.md` —
         запись в шапке («новые пины не требуются») и журнал `2027-01-01`

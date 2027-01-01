@@ -18,7 +18,8 @@ OIDC-провайдер лаборатории: канонический адр�
 | --- | --- |
 | `values.yaml` | values Helm-чарта Keycloak: внешняя БД, TLS, Service LB `.211`, ресурсы (шаг 2.5) |
 | `deployment.yaml` | `Deployment` IdP (одна реплика, `nodeAffinity` только `nuc1`/`nuc2`): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды; ресурсы `requests 250m/512Mi`, `limits 4 CPU/2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с), `readinessProbe.timeoutSeconds: 5` (change `nuc3-node-memory-resilience`, design D8) |
-| `db-cluster.yaml` | `ObjectStore` CloudNativePG (`barmancloud.cnpg.io/v1`, `keycloak-db-s3`), `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`); бэкапы через CNPG-I плагин Barman Cloud (change `keycloak-db-backup-plugin`) во внешний S3 (change `keycloak-db-backup-external-s3`): `spec.plugins` (`barman-cloud.cloudnative-pg.io`, `isWALArchiver: true`, `parameters: {barmanObjectName: keycloak-db-s3, serverName: keycloak-db}`), `ObjectStore` (`endpointURL: https://storage.clo.ru`, `destinationPath: s3://s3-user-2938f4-default-bucket/backups`, `s3AddressingStyle: path`, креды Secret `keycloak-db-backup-s3` — ключи `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`, `data`/`wal` compression `gzip`, `retentionPolicy: "30d"`) и `ScheduledBackup keycloak-db-daily` (cron `0 0 0 * * *`, `method: plugin`, `pluginConfiguration.name: barman-cloud.cloudnative-pg.io`, `backupOwnerReference: cluster`); нативный `spec.backup` удалён |
+| `db-cluster.yaml` | Шаблон `ObjectStore` CloudNativePG (`barmancloud.cnpg.io/v1`, `keycloak-db-s3`), `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`); бэкапы через CNPG-I плагин Barman Cloud (change `keycloak-db-backup-plugin`) во внешний S3 (change `keycloak-db-backup-external-s3`): `spec.plugins` (`barman-cloud.cloudnative-pg.io`, `isWALArchiver: true`, `parameters: {barmanObjectName: keycloak-db-s3, serverName: keycloak-db}`), `ObjectStore` (`endpointURL: ${ENDPOINT_URL}`, `destinationPath: ${DESTINATION_PATH}`, `s3AddressingStyle: path`, креды Secret `keycloak-db-backup-s3` — ключи `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`/`DESTINATION_PATH`/`ENDPOINT_URL`, `data`/`wal` compression `gzip`, `retentionPolicy: "30d"`) и `ScheduledBackup keycloak-db-daily` (cron `0 0 0 * * *`, `method: plugin`, `pluginConfiguration.name: barman-cloud.cloudnative-pg.io`, `backupOwnerReference: cluster`); нативный `spec.backup` удалён; значения `${DESTINATION_PATH}`/`${ENDPOINT_URL}` — placeholders, подставляются скриптом `apply-db-cluster.sh` |
+| `apply-db-cluster.sh` | применение `db-cluster.yaml`: читает `DESTINATION_PATH`/`ENDPOINT_URL` из Secret `keycloak-db-backup-s3`, подставляет в шаблон и выполняет `kubectl apply` (значения не печатаются; поддерживает `--dry-run=server`) |
 | `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
 | `realm-homelab.json` | импорт realm `homelab`: клиенты `kubernetes`/`argocd`/`grafana`, мапперы audience/preferred_username, группы (шаг 2.5; `grafana`/`grafana-users` — change `grafana-sso-keycloak`); с change `open-external-grafana-sso`: `bruteForceProtected: true`, redirect/logout URI клиента `grafana` на `grafana.homelab.rupreht.ru` |
 | `httproute-public.yaml` | HTTPRoute `keycloak-public`: `sso.homelab.rupreht.ru` → `keycloak-http:80` на Gateway `public-gateway` (`gateway-system`, TLS Let's Encrypt); `/admin` снаружи закрыт `ciliumnetworkpolicy-admin-private.yaml` (403) |
@@ -60,13 +61,14 @@ OIDC-провайдер лаборатории: канонический адр�
    MinIO `RELEASE.2026-08-04T00-00-00Z` (community fork `pgsty/minio`).
 9. Для бэкапов БД: CNPG-I плагин Barman Cloud установлен в `cnpg-system`
    ([`../databases/README.md`](../databases/README.md), чарт
-   `cnpg/plugin-barman-cloud` 0.9.0 / app v0.16.0); внешний S3
-   `https://storage.clo.ru` (бакет `s3-user-2938f4-default-bucket`, префикс
-   `backups/`, path-style) доступен с нод — тот же, что у
-   `dev-raspisatr/raspisatr-db` (change `keycloak-db-backup-external-s3`);
-   Secret `keycloak-db-backup-s3` (ns `keycloak`, ключи `ACCESS_KEY_ID`/
-   `ACCESS_SECRET_KEY`/`REGION` — те же значения, что в
-   `dev-raspisatr/raspisatr-db-backup-s3`) создан вручную (в git секрета нет,
+   `cnpg/plugin-barman-cloud` 0.9.0 / app v0.16.0); внешний S3-совместимое
+   хранилище (адрес и бакет/префикс — значения ключей `ENDPOINT_URL` и
+   `DESTINATION_PATH` Secret `keycloak-db-backup-s3`, в git не хранятся;
+   path-style) доступно с нод — то же, что у `dev-raspisatr/raspisatr-db`
+   (change `keycloak-db-backup-external-s3`); Secret `keycloak-db-backup-s3`
+   (ns `keycloak`, ключи `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION` — те же
+   значения, что в `dev-raspisatr/raspisatr-db-backup-s3`, плюс
+   `DESTINATION_PATH`/`ENDPOINT_URL`) создан вручную (в git секрета нет,
    команда — ниже, create-if-missing). MinIO развёрнут по
    [`../backup/README.md`](../backup/README.md) (namespace `backup`, Service
    `minio` → `http://minio.backup.svc.cluster.local:9000`, LB-IP
@@ -137,7 +139,8 @@ kubectl -n keycloak create secret generic keycloak-db-credentials \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # кластер БД IdP: 2 инстанса (nuc1/nuc2), topolvm-thin-retain, анти-аффинити
-kubectl apply -f k8s/keycloak/db-cluster.yaml
+# (параметры внешнего S3 подставляются из Secret скриптом apply-db-cluster.sh)
+k8s/keycloak/apply-db-cluster.sh
 
 # env-файл bootstrap-администратора IdP — вне git (~/.homelab-ca/keycloak-admin.env,
 # имена переменных — в документации Keycloak: KC_BOOTSTRAP_ADMIN_*)
@@ -172,27 +175,30 @@ helm upgrade --install keycloak codecentric/keycloakx \
 - пользователей в git нет: `alice`, `bob`, администратор и членство в группах
   заводятся в консоли IdP (шаг 4.3 `tasks.md`).
 
-### Бэкапы БД IdP (внешний S3 storage.clo.ru + CNPG-I плагин Barman Cloud)
+### Бэкапы БД IdP (внешний S3 + CNPG-I плагин Barman Cloud)
 
 С change `keycloak-db-backup-external-s3` новые базовые бэкапы и WAL-архив
-`keycloak-db` пишутся во внешний S3-совместимый бакет `storage.clo.ru` (RU):
-`endpointURL: https://storage.clo.ru`, `destinationPath:
-s3://s3-user-2938f4-default-bucket/backups`, `s3AddressingStyle: path` (RGW
-отдаёт бакет только path-style), сжатие `data`/`wal` — `gzip`, retention
-`30d`. Это тот же бакет и те же учётные данные, что у
-`dev-raspisatr/raspisatr-db`; barman кладёт объекты под
+`keycloak-db` пишутся во внешний S3-совместимый бакет (параметры —
+`endpointURL`/`destinationPath` — хранятся в Secret, не в git):
+`s3AddressingStyle: path` (RGW отдаёт бакет только path-style), сжатие
+`data`/`wal` — `gzip`, retention `30d`. Это тот же бакет и те же учётные
+данные, что у `dev-raspisatr/raspisatr-db`; barman кладёт объекты под
 `destinationPath/<serverName>/`, поэтому бэкапы `keycloak-db` лежат в
 `backups/keycloak-db/{base,wals}/...` и не пересекаются с
-`backups/raspisatr-db/...`. Креды — Secret `keycloak-db-backup-s3` в namespace
-`keycloak` (ключи `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`; в git только
-placeholders). Старые копии `keycloak-db` (без сжатия, до `20270101T033655`)
-остаются в MinIO (бакет `keycloak-db`, Secret `keycloak-db-backup`): MinIO
-пока развёрнут, но новые бэкапы в него не пишутся.
+`backups/raspisatr-db/...`. Креды и параметры S3 — Secret
+`keycloak-db-backup-s3` в namespace `keycloak` (ключи
+`ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`/`DESTINATION_PATH`/`ENDPOINT_URL`;
+в git только placeholders). Старые копии `keycloak-db` (без сжатия, до
+`20270101T033655`) остаются в MinIO (бакет `keycloak-db`, Secret
+`keycloak-db-backup`): MinIO пока развёрнут, но новые бэкапы в него не
+пишутся.
 
 Порядок важен: CNPG-I плагин Barman Cloud (`k8s/databases/README.md`,
 `cnpg-system`) → Secret `keycloak-db-backup-s3` (ns `keycloak`) →
-`kubectl apply -f k8s/keycloak/db-cluster.yaml` (`ObjectStore
-keycloak-db-s3`, `spec.plugins` и `ScheduledBackup keycloak-db-daily` с
+`k8s/keycloak/apply-db-cluster.sh` (подставляет `DESTINATION_PATH`/
+`ENDPOINT_URL` из Secret в шаблон `db-cluster.yaml` и применяет
+`ObjectStore keycloak-db-s3`, `spec.plugins` и `ScheduledBackup
+keycloak-db-daily` с
 `method: plugin`: ежедневный базовый бэкап в 00:00 + непрерывные бар-роллы
 WAL во внешний S3, retention 30d). С change `keycloak-db-backup-plugin` нативный
 `spec.backup.barmanObjectStore` удалён (deprecated в CNPG 1.31.0, удаляется в
@@ -217,16 +223,26 @@ if ! kubectl -n keycloak get secret keycloak-db-backup-s3 >/dev/null 2>&1; then
 else
   echo "secret keycloak/keycloak-db-backup-s3 уже существует — не перезаписывается"
 fi
+# Дополнить/обновить параметры внешнего S3 (значения задаются из менеджера
+# паролей/текущего ObjectStore, в git не писать и не печатать):
+: "${DESTINATION_PATH:?задайте значение из менеджера паролей}"
+: "${ENDPOINT_URL:?задайте значение из менеджера паролей}"
+kubectl -n keycloak patch secret keycloak-db-backup-s3 --type=merge \
+  -p "$(jq -n --arg d "$DESTINATION_PATH" --arg e "$ENDPOINT_URL" \
+    '{stringData:{DESTINATION_PATH:$d,ENDPOINT_URL:$e}}')"
+unset DESTINATION_PATH ENDPOINT_URL
 # Альтернатива — значения из env/placeholders (в git не писать):
 #   kubectl -n keycloak create secret generic keycloak-db-backup-s3 \
 #     --from-literal=ACCESS_KEY_ID="$ACCESS_KEY_ID" \
 #     --from-literal=ACCESS_SECRET_KEY="$ACCESS_SECRET_KEY" \
 #     --from-literal=REGION=default \
+#     --from-literal=DESTINATION_PATH="$DESTINATION_PATH" \
+#     --from-literal=ENDPOINT_URL="$ENDPOINT_URL" \
 #     --dry-run=client -o yaml | kubectl apply -f -
 
 # 3) кластер БД: ObjectStore + spec.plugins + расписание ScheduledBackup (method plugin)
-kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml
-kubectl apply -f k8s/keycloak/db-cluster.yaml
+k8s/keycloak/apply-db-cluster.sh --dry-run=server
+k8s/keycloak/apply-db-cluster.sh
 ```
 
 Миграция/откат (change `keycloak-db-backup-external-s3`): смена `ObjectStore`
@@ -360,12 +376,16 @@ kubectl -n keycloak get cluster keycloak-db \
   -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}: {.message}){"\n"}{end}'
 kubectl -n cnpg-system get deploy plugin-barman-cloud
 MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z
-# внешний S3 storage.clo.ru (креды — из Secret, в вывод/файлы не печатать)
+# внешний S3 (endpoint/бакет и креды — из Secret, в вывод/файлы не печатать)
+EP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ENDPOINT_URL}' | base64 -d)"
+DP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.DESTINATION_PATH}' | base64 -d)"
+BUCKET="$(printf '%s' "$DP" | sed -E 's#^s3://([^/]+)/.*#\1#')"
+EP_HOST="${EP#https://}"
 AK="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ACCESS_KEY_ID}' | base64 -d)"
 SK="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ACCESS_SECRET_KEY}' | base64 -d)"
-MC_HOST_clo="https://${AK}:${SK}@storage.clo.ru" \
-  $MC ls --recursive clo/s3-user-2938f4-default-bucket/backups/keycloak-db
-unset AK SK
+MC_HOST_clo="https://${AK}:${SK}@${EP_HOST}" \
+  $MC ls --recursive clo/${BUCKET}/backups/keycloak-db
+unset AK SK EP DP BUCKET EP_HOST
 # старые копии (до смены хранилища) остаются в MinIO:
 $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
 ```
@@ -486,15 +506,15 @@ place instead of switching over`), `currentPrimary=keycloak-db-2`; услови�
 discovery — `200`, `SELECT count(*) FROM user_entity` → `2`.
 
 Факт 01.01.2027 (change `keycloak-db-backup-external-s3`, перевод бэкапов на
-внешний S3 `storage.clo.ru`): Secret `keycloak/keycloak-db-backup-s3` создан
+внешний S3): Secret `keycloak/keycloak-db-backup-s3` создан
 create-if-missing копированием значений из `dev-raspisatr/raspisatr-db-backup-s3`
 (ключи `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION`, sha256 значений совпадает,
-`git grep -F` по значениям пуст). `kubectl apply --dry-run=server -f
-k8s/keycloak/db-cluster.yaml` и `kubectl apply` — `configured`;
-`ObjectStore keycloak-db-s3` → `s3://s3-user-2938f4-default-bucket/backups
-https://storage.clo.ru path 30d` (`s3Credentials` —
-`keycloak-db-backup-s3/{ACCESS_KEY_ID,ACCESS_SECRET_KEY,REGION}`, `data=gzip
-wal=gzip`); `spec.plugins[0]` — `barman-cloud.cloudnative-pg.io true
+`git grep -F` по значениям пуст). `k8s/keycloak/apply-db-cluster.sh --dry-run=server` и
+`k8s/keycloak/apply-db-cluster.sh` — `configured`;
+`ObjectStore keycloak-db-s3` → `${DESTINATION_PATH} ${ENDPOINT_URL} path 30d`
+(значения совпадают с ключами Secret `DESTINATION_PATH`/`ENDPOINT_URL`;
+`s3Credentials` — `keycloak-db-backup-s3/{ACCESS_KEY_ID,ACCESS_SECRET_KEY,REGION}`,
+`data=gzip wal=gzip`); `spec.plugins[0]` — `barman-cloud.cloudnative-pg.io true
 keycloak-db-s3 keycloak-db`; `ScheduledBackup` — `0 0 0 * * * plugin
 barman-cloud.cloudnative-pg.io`. Поды `keycloak-db-1`/`keycloak-db-2` не
 пересоздавались (`2/2 Running`, `restarts=0`, `startTime`
@@ -521,6 +541,20 @@ LastBackupFailed`; во время окна IdP discovery — `200`, поды `R
 `LastBackupSucceeded=True`. Откат на MinIO (revert `ObjectStore` из истории
 change `keycloak-db-backup-plugin` + `kubectl apply`) не выполнялся — MinIO и
 `keycloak-db-backup` остаются развёрнутыми, старые копии на месте.
+
+Факт 01.01.2027 (change `keycloak-db-backup-external-s3-secrets`): значения
+`destinationPath`/`endpointURL` убраны из git-файлов в Secret
+`keycloak/keycloak-db-backup-s3` (добавлены ключи `DESTINATION_PATH`/`ENDPOINT_URL`,
+ключи теперь `ACCESS_KEY_ID ACCESS_SECRET_KEY DESTINATION_PATH ENDPOINT_URL
+REGION`; значения не выводились). Манифест `db-cluster.yaml` — с placeholders,
+применён `k8s/keycloak/apply-db-cluster.sh --dry-run=server` → `objectstore ...
+unchanged (server dry run)`, `cluster ... configured (server dry run)`,
+`scheduledbackup ... unchanged (server dry run)`, затем `apply-db-cluster.sh` →
+`unchanged`/`configured`/`unchanged` (повторный запуск — тот же вывод).
+`ObjectStore` совпадает со значениями Secret (`path 30d`) → `objectstore
+matches Secret: ok`; поды `keycloak-db-1`/`keycloak-db-2` — `Running`, `RESTARTS
+0`; условия `Ready=True`, `ContinuousArchiving=True`, `LastBackupSucceeded=True`;
+`Backup keycloak-db-s3-test` — `completed (method: plugin)`.
 
 ## Клиенты и группы realm для SSO (живой realm)
 
@@ -662,7 +696,7 @@ openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
 kubectl -n keycloak exec keycloak-db-1 -- pg_dump -U keycloak -Fc keycloak > /tmp/keycloak-db.dump
 
 # 1) обновить пин и применить
-kubectl apply -f k8s/keycloak/db-cluster.yaml
+k8s/keycloak/apply-db-cluster.sh
 
 # 2) rolling-апгрейд реплик по одной: сначала реплики, затем переключение
 kubectl -n keycloak rollout restart statefulset/keycloak-db
@@ -758,12 +792,13 @@ curl -fsS -H 'Host: sso.homelab.lan' -H "Authorization: Bearer $ADMIN_TOKEN" \
   воспроизводятся из git (`realm-homelab.json`), пользователей пересоздаёт
   администратор в консоли (пароли — вне git). С 01.01.2027 (change
   `keycloak-db-backup-external-s3`) данные БД IdP восстанавливаются из бэкапов
-  внешнего S3 `storage.clo.ru` (бакет `s3-user-2938f4-default-bucket`, префикс
-  `backups/keycloak-db/`; CNPG-I плагин Barman Cloud,
+  внешнего S3 (endpoint и бакет/префикс — из Secret `keycloak-db-backup-s3`,
+  ключи `ENDPOINT_URL`/`DESTINATION_PATH`; префикс `backups/keycloak-db/`;
+  CNPG-I плагин Barman Cloud,
   `externalClusters[].plugin`) по процедуре
   [`../backup/README.md`](../backup/README.md); старые копии до
   `20270101T033655` остаются в MinIO (бакет `keycloak-db`). Риски: внешняя
-  зависимость от `storage.clo.ru`, общие с `raspisatr-db` ключи доступа к S3,
+  зависимость от внешнего S3, общие с `raspisatr-db` ключи доступа к S3,
   данные IdP — во внешнем S3 в РФ, без шифрования бэкапов; MinIO — один том
   TopoLVM на `nuc2`, community fork `pgsty/minio`.
 - **Закрытый контур.** Образы и чарты фичи — в `images/common/images.list` и

@@ -6,7 +6,7 @@
 (`k8s/backup/minio.yaml`, PVC TopoLVM на одной ноде `nuc2`): потеря этой ноды
 или тома означает потерю и БД, и её резервных копий. У `raspisatr-db`
 (`dev-raspisatr`) бэкапы уже вынесены во внешний S3-совместимый бакет
-(`https://storage.clo.ru`, бакет `s3-user-2938f4-default-bucket`, префикс
+(`${ENDPOINT_URL}`, бакет `${BUCKET}`, префикс
 `backups/raspisatr-db/`). Оператор просит хранить бэкапы `keycloak-db` на том же
 S3-бакете и с теми же учётными данными — единая точка хранения резервных копий
 вне кластера.
@@ -14,8 +14,8 @@ S3-бакете и с теми же учётными данными — един
 ## What Changes
 
 - `ObjectStore keycloak-db-s3` (ns `keycloak`, `k8s/keycloak/db-cluster.yaml`)
-  переводится на внешний S3: `endpointURL: https://storage.clo.ru`,
-  `destinationPath: s3://s3-user-2938f4-default-bucket/backups`,
+  переводится на внешний S3: `endpointURL: ${ENDPOINT_URL}`,
+  `destinationPath: ${DESTINATION_PATH}`,
   `s3AddressingStyle: path`; креды — новый Secret `keycloak-db-backup-s3`
   (ключи `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`, те же значения, что у
   `dev-raspisatr/raspisatr-db-backup-s3`; в git — только placeholders);
@@ -35,7 +35,7 @@ S3-бакете и с теми же учётными данными — един
 ### Modified Capabilities
 
 - `database-backup`: бэкапы и WAL-архив `keycloak-db` хранятся во внешнем
-  S3-совместимом хранилище `storage.clo.ru` (бакет `s3-user-2938f4-default-bucket`,
+  S3-совместимом хранилище `${ENDPOINT_URL}` (бакет `${BUCKET}`,
   префикс `backups/keycloak-db/`) с теми же учётными данными, что у
   `raspisatr-db`; расписание, ретенция и процедура восстановления сохраняются.
 

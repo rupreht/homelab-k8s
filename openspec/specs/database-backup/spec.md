@@ -21,13 +21,14 @@ SHALL NOT использоваться.
 - **WHEN** выполняют
   `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}'`,
   `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.backup}{"\n"}'`
-  и
-  `kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.endpointURL}{" "}{.spec.configuration.s3AddressingStyle}{" "}{.spec.retentionPolicy}{"\n"}'`
+  и сравнивают `ObjectStore` со значениями Secret:
+  `DP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.DESTINATION_PATH}' | base64 -d)"; EP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ENDPOINT_URL}' | base64 -d)"; test "$(kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.endpointURL}{" "}{.spec.configuration.s3AddressingStyle}{" "}{.spec.retentionPolicy}')" = "$DP $EP path 30d" && echo ok`
 - **THEN** первая команда выводит `barman-cloud.cloudnative-pg.io true
   keycloak-db-s3 keycloak-db` (`serverName` — в параметрах плагина, webhook
   плагина не разрешает его в `ObjectStore.spec.configuration`), вторая —
-  пустую строку (`spec.backup` отсутствует), третья — `s3://s3-user-2938f4-default-bucket/backups
-  https://storage.clo.ru path 30d`
+  пустую строку (`spec.backup` отсутствует), третья — `ok` (`destinationPath`
+  и `endpointURL` в кластере совпадают со значениями Secret, style `path`,
+  retention `30d`)
 
 #### Scenario: Ежедневный базовый бэкап создаётся
 - **WHEN** проходит расписание базового бэкапа (`ScheduledBackup
@@ -46,10 +47,11 @@ SHALL NOT использоваться.
 #### Scenario: WAL архивируются непрерывно
 - **WHEN** на primary происходит переключение WAL:
   `PRIMARY="$(kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.currentPrimary}')"; kubectl -n keycloak exec "$PRIMARY" -c postgres -- psql -U postgres -d keycloak -tAc "SELECT pg_switch_wal();"`
-  и проверяют условие архивирования и объект во внешнем S3:
+  и проверяют условие архивирования и объект во внешнем S3 (endpoint/бакет —
+  из Secret, не из git):
   `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.status}{end}'`
   и
-  `MC_HOST_clo="https://${ACCESS_KEY_ID}:${ACCESS_SECRET_KEY}@storage.clo.ru" mc ls --recursive clo/s3-user-2938f4-default-bucket | grep 'backups/keycloak-db/wals/'`
+  `EP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ENDPOINT_URL}' | base64 -d)"; DP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.DESTINATION_PATH}' | base64 -d)"; BUCKET="$(printf '%s' "$DP" | sed -E 's#^s3://([^/]+)/.*#\1#')"; EP_HOST="${EP#https://}"; MC_HOST_clo="https://${ACCESS_KEY_ID}:${ACCESS_SECRET_KEY}@${EP_HOST}" mc ls --recursive clo/"$BUCKET" | grep 'backups/keycloak-db/wals/'`
 - **THEN** `pg_switch_wal()` возвращает LSN (например `12/500000A8`), условие
   выводит `True`, а список показывает объект
   `backups/keycloak-db/wals/<timeline>/<segment>.gz` (сегмент архивирован во
@@ -78,11 +80,11 @@ SHALL храниться только в Kubernetes Secret, созданном �
   `kubectl -n keycloak get secret keycloak-db-backup -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
   и `kubectl -n keycloak get secret keycloak-db-backup-s3 -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
 - **THEN** первый вывод — `MINIO_ROOT_PASSWORD MINIO_ROOT_USER`, второй —
-  `ACCESS_KEY SECRET_KEY`, третий — `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION`
-  (секреты существуют в нужных namespace, повторный запуск их не перезаписывает),
-  а
-  `git grep -F -e '<MINIO_ROOT_USER>' -e '<MINIO_ROOT_PASSWORD>' -e '<ACCESS_KEY_ID>' -e '<ACCESS_SECRET_KEY>' -- .`
-  — пусто (в репозитории нет реальных учётных данных)
+  `ACCESS_KEY SECRET_KEY`, третий — `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION
+  DESTINATION_PATH ENDPOINT_URL` (секреты существуют в нужных namespace,
+  повторный запуск их не перезаписывает), а
+  `git grep -F -e '<MINIO_ROOT_USER>' -e '<MINIO_ROOT_PASSWORD>' -e '<ACCESS_KEY_ID>' -e '<ACCESS_SECRET_KEY>' -e '<DESTINATION_PATH>' -e '<ENDPOINT_URL>' -- .`
+  — пусто (в репозитории нет реальных учётных данных и параметров S3)
 
 ### Requirement: Кластер БД IdP остаётся работоспособным при недоступном хранилище
 Добавление конфигурации бэкапа и недоступность хранилища SHALL не влиять на
@@ -120,3 +122,27 @@ Cloud (в том числе сценарий «потеря кворума но�
   created (server dry run)`; статус кластера — `Cluster in healthy state`;
   запрос возвращает `2` (данные Keycloak доступны после восстановления), а
   discovery после переключения IdP — `200`
+
+### Requirement: Параметры внешнего S3 хранятся только в Secret
+Параметры внешнего S3-хранилища `destinationPath` и `endpointURL` SHALL
+храниться в Kubernetes Secret `keycloak/keycloak-db-backup-s3` (ключи
+`DESTINATION_PATH` и `ENDPOINT_URL`); в git SHALL NOT храниться их фактические
+значения (допускаются только placeholders и инструкция применения). Манифест
+`ObjectStore` SHALL применяться после подстановки значений из Secret
+(`k8s/keycloak/apply-db-cluster.sh`).
+
+#### Scenario: Параметры S3 отсутствуют в git
+- **WHEN** проверяют отслеживаемые файлы:
+  `git grep -n -E 'ENDPOINT_URL|DESTINATION_PATH' -- k8s/keycloak/db-cluster.yaml`
+  и сверяют, что в `ObjectStore` стоят placeholders `${DESTINATION_PATH}` и
+  `${ENDPOINT_URL}`
+- **THEN** в манифесте только placeholders, а `k8s/keycloak/apply-db-cluster.sh`
+  читает значения из Secret `keycloak-db-backup-s3` (ключи
+  `DESTINATION_PATH`/`ENDPOINT_URL`) и применяет отрендеренный манифест через
+  `kubectl apply -f -`
+
+#### Scenario: Секрет содержит параметры S3
+- **WHEN** проверяют ключи Secret:
+  `kubectl -n keycloak get secret keycloak-db-backup-s3 -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
+- **THEN** вывод содержит `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION
+  DESTINATION_PATH ENDPOINT_URL` (значения не выводятся)

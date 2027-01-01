@@ -14,8 +14,8 @@
   `topolvm-thin` 10Gi на одной ноде: потеря ноды/тома = потеря БД и её копий.
 - `dev-raspisatr/raspisatr-db` уже бэкапится во внешний S3-совместимый бакет
   (ObjectStore `raspisatr-db-s3`, change raspisatr `82a0df88`):
-  `endpointURL: https://storage.clo.ru`, `destinationPath:
-  s3://s3-user-2938f4-default-bucket/backups`, `s3AddressingStyle: path`,
+  `endpointURL: ${ENDPOINT_URL}`, `destinationPath:
+  ${DESTINATION_PATH}`, `s3AddressingStyle: path`,
   `s3Credentials` — Secret `dev-raspisatr/raspisatr-db-backup-s3` (ключи
   `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION` = `default`), `retentionPolicy:
   14d`, `data`/`wal` compression `gzip`. Объекты лежат под
@@ -27,7 +27,7 @@
 ## Goals / Non-Goals
 
 **Goals:**
-- Перевести `ObjectStore keycloak-db-s3` на внешний S3 `storage.clo.ru` (тот же
+- Перевести `ObjectStore keycloak-db-s3` на внешний S3 `${ENDPOINT_URL}` (тот же
   бакет и креды, что у `raspisatr-db`), сохранив расписание, ретенцию и
   процедуру восстановления.
 - Изолировать бэкапы двух БД в общем бакете по `serverName`
@@ -43,7 +43,7 @@
 
 ## Decisions
 
-### 1. Целевое хранилище: внешний S3 `storage.clo.ru`, тот же бакет, что у `raspisatr-db`
+### 1. Целевое хранилище: внешний S3 `${ENDPOINT_URL}`, тот же бакет, что у `raspisatr-db`
 
 `ObjectStore keycloak-db-s3` (ns `keycloak`, `k8s/keycloak/db-cluster.yaml`):
 
@@ -51,9 +51,9 @@
 spec:
   retentionPolicy: "30d"
   configuration:
-    destinationPath: s3://s3-user-2938f4-default-bucket/backups
-    endpointURL: https://storage.clo.ru
-    # Ceph/RGW отдаёт бакет только path-style (https://storage.clo.ru/<bucket>/...).
+    destinationPath: ${DESTINATION_PATH}
+    endpointURL: ${ENDPOINT_URL}
+    # Ceph/RGW отдаёт бакет только path-style (${ENDPOINT_URL}/<bucket>/...).
     s3AddressingStyle: path
     s3Credentials:
       accessKeyId:
@@ -79,7 +79,7 @@ spec:
   `backups/keycloak-db/{base,wals}/…` — с префиксом `raspisatr-db`
   (`backups/raspisatr-db/…`) не пересекается.
 - `s3AddressingStyle: path` обязателен (как у `raspisatr-db`): RGW на
-  `storage.clo.ru` не принимает виртуальный хост бакета как поддомен.
+  `${ENDPOINT_URL}` не принимает виртуальный хост бакета как поддомен.
 - **Сжатие `gzip` для `data`/`wal`** (как у `raspisatr-db` в этом же бакете):
   история `keycloak-db` во внешнем S3 начинается с нуля (прежние копии — в
   MinIO), несовместимости с прежним форматом нет; gzip уменьшает объём и
@@ -130,8 +130,8 @@ spec:
 
 ### 5. Сеть и закрытый контур
 
-- Внешний S3 `storage.clo.ru` — существующая зависимость кластера (работает для
-  `dev-raspisatr/raspisatr-db`): egress с нод/подов к `https://storage.clo.ru`
+- Внешний S3 `${ENDPOINT_URL}` — существующая зависимость кластера (работает для
+  `dev-raspisatr/raspisatr-db`): egress с нод/подов к `${ENDPOINT_URL}`
   есть. Закрытый контур касается поставки образов/чартов; внешний бэкап-стока
   выбран оператором осознанно (данные — в РФ).
 - Новых образов/чартов/пинов нет (`docs/versions.md`: «новые пины не
@@ -148,7 +148,7 @@ spec:
   применения: новые объекты только в `backups/keycloak-db/`, объекты
   `backups/raspisatr-db/` не изменены (spot-check списка/даты последнего
   raspisatr-бэкапа).
-- [Внешняя зависимость: недоступность `storage.clo.ru` → ошибки архивирования
+- [Внешняя зависимость: недоступность `${ENDPOINT_URL}` → ошибки архивирования
   WAL/бэкапов] → БД продолжает работать (сценарий «Хранилище недоступно»
   проверяется негативным тестом), ошибка видна в статусе `Backup`/
   `LastBackupSucceeded`; повторить попытку/починить доступ — оператору.

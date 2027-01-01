@@ -138,5 +138,6 @@ clusters.postgresql.cnpg.io objectstores.barmancloud.cnpg.io`). Перед
 удалением оператора/плагина удалите кластер БД IdP
 (`kubectl delete -f ../keycloak/db-cluster.yaml`), иначе PVC, ObjectStore и
 данные останутся; старые копии в MinIO остаются, новые бэкапы
-`keycloak-db` — во внешнем S3 `storage.clo.ru` (change
-`keycloak-db-backup-external-s3`).
+`keycloak-db` — во внешнем S3 (endpoint/бакет/префикс — из Secret
+`keycloak/keycloak-db-backup-s3`, ключи `ENDPOINT_URL`/`DESTINATION_PATH`;
+change `keycloak-db-backup-external-s3`).
