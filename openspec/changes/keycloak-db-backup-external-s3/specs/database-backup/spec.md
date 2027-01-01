@@ -1,0 +1,97 @@
+# database-backup
+
+## Purpose
+
+Резервное копирование кластера БД IdP (`keycloak-db`, CloudNativePG) в
+S3-совместимое хранилище: расписания базовых бэкапов и бар-роллы WAL, контроль
+успешности и проверяемость восстановления, чтобы потеря ноды или primary не
+приводила к безвозвратной потере данных Keycloak.
+
+## MODIFIED Requirements
+
+### Requirement: Кластер БД IdP имеет настроенный внешний бэкап
+Кластер `keycloak-db` SHALL иметь включённое резервное копирование через CNPG-I
+плагин Barman Cloud (`barman-cloud.cloudnative-pg.io`) во внешнее
+S3-совместимое хранилище с ежедневным (не реже 1 раза в сутки) расписанием
+базовых бэкапов и непрерывным архивированием WAL, чтобы восстановление сводилось
+к потере не более 24 часов данных; нативный `spec.backup.barmanObjectStore`
+SHALL NOT использоваться.
+
+#### Scenario: Бэкапы выполняются через CNPG-I плагин Barman Cloud
+- **WHEN** выполняют
+  `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}'`,
+  `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.backup}{"\n"}'`
+  и
+  `kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.endpointURL}{" "}{.spec.configuration.s3AddressingStyle}{" "}{.spec.retentionPolicy}{"\n"}'`
+- **THEN** первая команда выводит `barman-cloud.cloudnative-pg.io true
+  keycloak-db-s3 keycloak-db` (`serverName` — в параметрах плагина, webhook
+  плагина не разрешает его в `ObjectStore.spec.configuration`), вторая —
+  пустую строку (`spec.backup` отсутствует), третья — `s3://s3-user-2938f4-default-bucket/backups
+  https://storage.clo.ru path 30d`
+
+#### Scenario: Ежедневный базовый бэкап создаётся
+- **WHEN** проходит расписание базового бэкапа (`ScheduledBackup
+  keycloak-db-daily`, cron `0 0 0 * * *` — ежедневно в 00:00); проверка
+  расписания и бэкапа:
+  `kubectl -n keycloak get scheduledbackup keycloak-db-daily -o jsonpath='{.spec.schedule}{" "}{.spec.method}{" "}{.spec.pluginConfiguration.name}{"\n"}'`
+  и
+  `kubectl -n keycloak get backups -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.method}{" "}{.status.phase}{"\n"}{end}'`
+- **THEN** первая команда выводит `0 0 0 * * * plugin
+  barman-cloud.cloudnative-pg.io`; вторая содержит хотя бы одну строку
+  `keycloak-db-s3-test plugin completed`, а
+  `kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg --since=10m | grep -iE 'Backup failed|backup.*(error|fail)'`
+  — пусто (ошибок бэкапа/архивирования в логах оператора нет; окно 10m
+  проверяется после успешного бэкапа — 24ч содержит намеренные негативные тесты)
+
+#### Scenario: WAL архивируются непрерывно
+- **WHEN** на primary происходит переключение WAL:
+  `PRIMARY="$(kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.currentPrimary}')"; kubectl -n keycloak exec "$PRIMARY" -c postgres -- psql -U postgres -d keycloak -tAc "SELECT pg_switch_wal();"`
+  и проверяют условие архивирования и объект во внешнем S3:
+  `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.status}{end}'`
+  и
+  `MC_HOST_clo="https://${ACCESS_KEY_ID}:${ACCESS_SECRET_KEY}@storage.clo.ru" mc ls --recursive clo/s3-user-2938f4-default-bucket/backups/keycloak-db | grep '/wals/'`
+- **THEN** `pg_switch_wal()` возвращает LSN (например `12/500000A8`), условие
+  выводит `True`, а список показывает объект
+  `backups/keycloak-db/wals/<timeline>/<segment>.gz` (сегмент архивирован во
+  внешнее хранилище плагином, а не удалён)
+
+#### Scenario: Ошибка бэкапа наблюдаема
+- **WHEN** бэкап завершается ошибкой (например, временно неверный `SECRET_KEY`
+  в Secret `keycloak-db-backup-s3`):
+  `kubectl -n keycloak get backup keycloak-db-s3-bad -o jsonpath='{.status.phase}{" "}{.status.error}{"\n"}'`
+  и `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[?(@.type=="LastBackupSucceeded")]}{.status} {.reason}{end}'`
+- **THEN** первый вывод — `failed rpc error: code = Unknown desc = exit status 1`,
+  второй — `False LastBackupFailed` (видно через `kubectl` без чтения логов
+  вручную); `kubectl -n keycloak get backups` содержит строку с `failed`
+
+### Requirement: Учётные данные object store не хранятся в git
+Секретный ключ/пароль доступа к S3-совместимому хранилищу для бэкапов
+SHALL храниться только в Kubernetes Secret, созданном вручную оператором;
+в репозитории допускаются лишь placeholders и инструкция по созданию секрета.
+
+#### Scenario: Секрет создаётся по инструкции
+- **WHEN** оператор выполняет команду создания секрета из документации
+  компонента (`k8s/keycloak/README.md`, «Бэкапы БД IdP» — create-if-missing для
+  `keycloak-db-backup-s3` в namespace `keycloak`):
+  `kubectl -n keycloak get secret keycloak-db-backup-s3 -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
+- **THEN** вывод — `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION` (секрет существует
+  в namespace `keycloak`, повторный запуск его не перезаписывает), а
+  `git grep -F -e '<ACCESS_KEY_ID>' -e '<ACCESS_SECRET_KEY>' -- .`
+  — пусто (в репозитории нет реальных учётных данных)
+
+### Requirement: Кластер БД IdP остаётся работоспособным при недоступном хранилище
+Добавление конфигурации бэкапа и недоступность хранилища SHALL не влиять на
+обслуживание записей Keycloak: primary продолжает принимать соединения, а
+сбой бэкапов фиксируется как ошибка бэкапа, а не как падение БД.
+
+#### Scenario: Хранилище недоступно
+- **WHEN** S3-совместимое хранилище недоступно во время записи Keycloak
+  (имитация: неверный `SECRET_KEY` в `keycloak-db-backup-s3`, создан `Backup
+  keycloak-db-s3-bad` → `failed`); проверка во время окна отказа:
+  `curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration`
+  и `kubectl -n keycloak get pods -o custom-columns='NAME:.metadata.name,STATUS:.status.phase,RESTARTS:.status.containerStatuses[0].restartCount'`
+- **THEN** `curl` возвращает `200` (IdP отвечает), поды `keycloak-*` и
+  `keycloak-db-*` в `STATUS` `Running` с `RESTARTS` `0`, а
+  `kubectl -n keycloak get backups` содержит строку `keycloak-db-s3-bad
+  failed`, условие `LastBackupSucceeded` — `False` (ошибка архивирования/бэкапа
+  отражена в статусе)
