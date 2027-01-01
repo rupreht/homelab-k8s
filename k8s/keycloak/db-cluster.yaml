@@ -1,5 +1,6 @@
-# Кластер БД для IdP (Keycloak): CloudNativePG Cluster, 2 инстанса и
-# ObjectStore для бэкапов через CNPG-I плагин Barman Cloud.
+# Кластер БД для IdP (Keycloak): CloudNativePG Cluster (2 инстанса) и
+# ScheduledBackup. ObjectStore keycloak-db-s3 — отдельный шаблон
+# k8s/keycloak/db-objectstore.yaml (не входит в Argo CD, применяется скриптом).
 #
 # Назначение: пользователи, группы и клиенты Keycloak хранятся в PostgreSQL,
 # реплицированном на две ноды — nuc1 и nuc2 (по одному инстансу на ноду),
@@ -44,8 +45,13 @@
 # Применение (порядок важен: ObjectStore → Cluster → ScheduledBackup):
 #   k8s/keycloak/apply-db-cluster.sh
 # (скрипт читает DESTINATION_PATH/ENDPOINT_URL из Secret keycloak-db-backup-s3,
-# подставляет их в placeholder'ы этого файла и применяет через kubectl apply;
-# применять файл напрямую с placeholder'ами нельзя).
+# подставляет их в placeholder'ы k8s/keycloak/db-objectstore.yaml и применяет
+# его, затем этот файл через kubectl apply. ObjectStore намеренно вне include
+# Argo CD Application keycloak: ручной sync не должен затирать фактические
+# значения S3 placeholder'ами; Cluster/ScheduledBackup — без placeholder'ов).
+# Storage 5Gi: 1Gi не вмещал pg_wal (wal_keep_size 512MB + накопленные
+# сегменты при сбое архивирования) — 01.01.2027 pg_rewind падал с No space left
+# on device (change fix-keycloak-db-objectstore-storage).
 #
 # Почему так:
 #   * 2 инстанса = по одному поду на nuc1 и nuc2; анти-аффинити по
@@ -73,61 +79,6 @@
 #     реплику (короткое окно записи вместо in-place restart);
 #   * креды S3 — из Secret keycloak-db-backup-s3 (в git только имена ключей;
 #     значения общие с dev-raspisatr/raspisatr-db-backup-s3).
-apiVersion: barmancloud.cnpg.io/v1
-kind: ObjectStore
-metadata:
-  name: keycloak-db-s3
-  namespace: keycloak
-  labels:
-    app.kubernetes.io/name: keycloak-db
-    app.kubernetes.io/part-of: homelab
-spec:
-  # Ретенция та же, что была в spec.backup.retentionPolicy.
-  retentionPolicy: "30d"
-  configuration:
-    # Внешний S3-совместимый бакет — общий с dev-raspisatr/raspisatr-db:
-    # barman кладёт объекты под destinationPath/<serverName>/ =
-    # backups/keycloak-db/{base,wals}/…, префикс backups/raspisatr-db/ не
-    # затрагивается. Фактические значения — в Secret keycloak-db-backup-s3
-    # (ключи DESTINATION_PATH/ENDPOINT_URL), подставляются скриптом
-    # k8s/keycloak/apply-db-cluster.sh.
-    destinationPath: ${DESTINATION_PATH}
-    endpointURL: ${ENDPOINT_URL}
-    # Ceph/RGW на внешнем S3 принимает бакет только path-style
-    # (<endpointURL>/<bucket>/...), как у raspisatr-db-s3.
-    s3AddressingStyle: path
-    # serverName не задаётся здесь: webhook плагина v0.16.0 запрещает
-    # spec.configuration.serverName («use the 'serverName' plugin parameter in
-    # the Cluster resource») — serverName: keycloak-db задан в
-    # Cluster.spec.plugins[0].parameters (ниже) и даёт префикс
-    # backups/keycloak-db/.
-    s3Credentials:
-      accessKeyId:
-        name: keycloak-db-backup-s3
-        key: ACCESS_KEY_ID
-      secretAccessKey:
-        name: keycloak-db-backup-s3
-        key: ACCESS_SECRET_KEY
-      region:
-        name: keycloak-db-backup-s3
-        key: REGION
-    # Сжатие gzip для data и WAL (как у raspisatr-db в этом же бакете): история
-    # keycloak-db во внешнем S3 начинается с нуля, прежние копии в MinIO
-    # (без сжатия) остаются как есть.
-    data:
-      compression: gzip
-    wal:
-      compression: gzip
-  # Sidecar плагина в подах БД: скромные ресурсы
-  instanceSidecarConfiguration:
-    resources:
-      requests:
-        cpu: 10m
-        memory: 64Mi
-      limits:
-        cpu: 200m
-        memory: 256Mi
----
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -147,7 +98,9 @@ spec:
 
   storage:
     storageClass: topolvm-thin-retain
-    size: 1Gi
+    # 5Gi (не 1Gi): PostgreSQL + wal_keep_size 512MB и запас WAL-сегментов;
+    # TopoLVM topolvm-thin-retain поддерживает online-расширение PVC.
+    size: 5Gi
 
   # Принудительное анти-размещение: инстансы БД не должны оказаться на одной ноде.
   # nodeAffinity — только nuc1/nuc2 (nuc3 не принимает stateful-нагрузки).
@@ -199,8 +152,8 @@ spec:
       shared_buffers: "128MB"
 
   # Бэкапы — CNPG-I плагин Barman Cloud (barman-cloud.cloudnative-pg.io):
-  # ObjectStore keycloak-db-s3 (выше в этом файле; внешний S3, бакет/префикс —
-  # из DESTINATION_PATH, префикс backups/keycloak-db/) +
+  # ObjectStore keycloak-db-s3 (k8s/keycloak/db-objectstore.yaml; внешний S3,
+  # бакет/префикс — из DESTINATION_PATH, префикс backups/keycloak-db/) +
   # isWALArchiver: true — непрерывный архив WAL и базовые бэкапы через плагин.
   # Нативный spec.backup.barmanObjectStore
   # удалён (deprecated в 1.31.0, удаляется в 1.32.0). Плагин добавляется в поды

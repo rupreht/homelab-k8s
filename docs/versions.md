@@ -2654,6 +2654,28 @@ exit status 1`), условие `LastBackupSucceeded` → `False LastBackupFaile
 [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md),
 [`../k8s/backup/README.md`](../k8s/backup/README.md).
 
+Факт 01.01.2027 (change `fix-keycloak-db-objectstore-storage`): после ручного
+`argocd app sync keycloak` (ревизия `d592baf`) в живой
+`ObjectStore keycloak-db-s3` попали placeholder'ы `${DESTINATION_PATH}`/
+`${ENDPOINT_URL}` → `ContinuousArchiving=False` (`Invalid s3 URL address:
+${DESTINATION_PATH}`), на бывшем primary `keycloak-db-2` накопилось 58
+WAL-сегментов, PVC 1Gi переполнился (`pg_wal` 929M, `pg_rewind`: `FATAL: could
+not write to file "pg_wal/xlogtemp.162": No space left on device`). Лечение:
+`k8s/keycloak/apply-db-cluster.sh` (после выноса ObjectStore в
+`k8s/keycloak/db-objectstore.yaml` вне include Argo CD) вернул фактические
+endpoint/бакет из Secret; `Cluster.spec.storage.size: 5Gi`, PVC
+`keycloak-db-2`/`keycloak-db-1` расширены online до `5Gi` (`df` → `5.0G`,
+занято ~14%; на `nuc2` освобождён orphan LogicalVolume
+`pvc-45052334-4542-4bb1-b5c8-8e2f67cf51e4` 1Gi, capacity `nuc2` 3.8G→4.9G),
+`pg_rewind` завершился, `keycloak-db-2` — `streaming`/`quorum`-реплика,
+`currentPrimary=keycloak-db-1`, условия `Ready=True`,
+`ContinuousArchiving=True`, `LastBackupSucceeded=True`; восстановление из
+бэкапа `20270101T035501` не выполнялось (данные не терялись). Манифесты:
+`db-objectstore.yaml` (шаблон), `db-cluster.yaml` (Cluster/ScheduledBackup,
+storage 5Gi), `apply-db-cluster.sh`, `apps/keycloak/application.yaml` (include
+без ObjectStore), документация `k8s/keycloak/README.md`,
+`k8s/databases/README.md`, `k8s/backup/README.md`, `docs/plan.md`.
+
 ## 5. Как проверить самому
 
 Upstream — версии и их существование:
