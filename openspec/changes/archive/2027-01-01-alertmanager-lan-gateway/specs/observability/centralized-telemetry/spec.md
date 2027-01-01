@@ -55,11 +55,17 @@ hostname/SNI и раздельными TLS-сертификатами; отде�
   `kubectl -n monitoring get httproute` показывает `Accepted=True`
   `ResolvedRefs=True` у `grafana`, `alertmanager` и обоих редиректов
 
-#### Scenario: Отдельный LB-IP не занят
+#### Scenario: Отдельный LB-IP для Alertmanager не выделен
 
 - **WHEN** выполняют
-  `kubectl get svc -A -o json | jq -r '[.items[]|select(.status.loadBalancer.ingress[0].ip=="192.168.88.213")]|length'`
-- **THEN** результат `0` — адрес `.213` в пуле свободен
+  `kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,ADDR:.status.addresses[0].value'`
+  и
+  `kubectl get svc -A -o json | jq -r '.items[]|select(.status.loadBalancer.ingress[0].ip=="192.168.88.213")|"\(.metadata.namespace)/\(.metadata.name)"'`
+- **THEN** Gateway `monitoring`/`monitoring-gateway` имеет адрес `192.168.88.212` и
+  обслуживает оба hostname, а `.213` занят только `argocd`/`argocd-gateway` (по
+  `docs/plan.md`); отдельного LB-IP/Gateway для Alertmanager нет, HTTPRoute
+  `monitoring/alertmanager` и `monitoring/alertmanager-http-redirect` привязаны
+  только к `monitoring-gateway`.
 
 ### Requirement: Доставка алертов не меняется
 

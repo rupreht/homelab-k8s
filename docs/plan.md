@@ -120,7 +120,9 @@
 > редирект HTTP 80 → HTTPS 301; backend'ы — `grafana-service:3000` (Service
 > Grafana Operator, с 29.12.2026; раньше `grafana:80`) и
 > `monitoring-kube-prometheus-alertmanager:9093`. В WAN не публикуется (dst-nat
-> для `.212` нет), отдельные LB-IP не выделяются (`.213` свободен); DNS —
+> для `.212` нет), отдельные LB-IP не выделяются (`.213` с 21.12.2026 закреплён
+> за Gateway `argocd-gateway`, change `gitops-argocd`; своего LB-IP у Alertmanager
+> нет); DNS —
 > A-записи на MikroTik (`mikrotik/dns-static-grafana.rsc`,
 > `mikrotik/dns-static-alertmanager.rsc`), change `alertmanager-lan-gateway`,
 > runbook — [`../k8s/monitoring/README.md`](../k8s/monitoring/README.md).

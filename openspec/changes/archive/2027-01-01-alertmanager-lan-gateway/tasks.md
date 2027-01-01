@@ -60,16 +60,20 @@
   `dns-static-grafana.rsc`): SETTINGS (`dnsName=alertmanager.homelab.lan`,
   `dnsAddress=192.168.88.212`, `dnsTtl=1d`, `lanPrefix=192.168.88.`),
   sanity-проверки, create-if-missing, отчёт (трассировка: D4).
-  **Выполнено**: скрипт создан.
-- [ ] 3.2 Импортировать скрипт на MikroTik (оператор, Winbox:
+  **Выполнено**: скрипт создан; адрес в файле исправлен с `.213` на `192.168.88.212`
+  (`dnsAddress` и шапка комментария — соответствуют D4 и живому состоянию).
+- [x] 3.2 Импортировать скрипт на MikroTik (оператор, Winbox:
   `/import file=dns-static-alertmanager.rsc`); проверка: `getent hosts
   alertmanager.homelab.lan` на ноде → `192.168.88.212`, повторный импорт →
   «already present» (трассировка: D4, спека «UI и API Alertmanager отвечают из LAN»).
-  **Ожидает оператора**: SSH/API роутера с рабочей машины недоступен
-  (`admin@192.168.88.1` — `Permission denied (publickey,password)`,
-  `192.168.88.1:8728` — Connection refused); до импорта
-  `dig +short alertmanager.homelab.lan @192.168.88.1` пуст, доступ проверен
-  через `--resolve`.
+  **Выполнено**: `scp mikrotik/dns-static-alertmanager.rsc 192.168.88.1:dns-static-alertmanager.rsc`
+  и `ssh 192.168.88.1 '/import file=dns-static-alertmanager.rsc'` →
+  `DNS static: alertmanager.homelab.lan already present` (живая A-запись
+  `192.168.88.212`, ttl `15m` не менялась); повторный `scp` + `/import` → снова
+  `already present`; на `nuc1` (`192.168.88.11`): `getent hosts
+  alertmanager.homelab.lan` → `192.168.88.212  alertmanager.homelab.lan`,
+  `curl -sk -o /dev/null -w '%{http_code}' https://alertmanager.homelab.lan/` →
+  `200`, `.../api/v2/status` → `200` (без `--resolve`).
 - [x] 3.3 Проверить LAN-доступ (единый IP `.212`): `curl -sk -o /dev/null -w
   '%{http_code}' --resolve alertmanager.homelab.lan:443:192.168.88.212
   https://alertmanager.homelab.lan/` → `200`, `.../api/v2/status` → `200`,
@@ -88,13 +92,26 @@
   `subject=CN=alertmanager.homelab.lan, issuer=CN=homelab-ca`;
   `grafana.homelab.lan` → `subject=CN=grafana.homelab.lan, issuer=CN=homelab-ca`;
   редирект для обоих — `301 https://<host>:443/`.
-- [ ] 3.5 Проверить закрытость и свободный адрес: чужой Host (`-H 'Host: чужой.example'`)
-  → `400`; `kubectl get svc -A -o json | jq -r '[.items[]|select(.status.loadBalancer.ingress[0].ip=="192.168.88.213")]|length'`
-  → `0`; WAN-проверка `curl -m 5 -o /dev/null https://192.168.88.212/` с внешнего
-  хоста → timeout (трассировка: спеки «Alertmanager недоступен из WAN и по чужому
-  Host», «Отдельный LB-IP не занят»). **Частично выполнено**: чужой Host → `400`;
-  `.213` свободен (`0` сервисов); WAN-проверка ожидает внешний хост/оператора
-  (dst-nat для `.212` в MikroTik не добавлялся).
+- [x] 3.5 Проверить закрытость и отсутствие отдельного LB-IP: чужой Host
+  (`-H 'Host: чужой.example'`) → `400`; `kubectl get gateway -A -o
+  custom-columns='NS:.metadata.namespace,NAME:.metadata.name,ADDR:.status.addresses[0].value'`
+  → `monitoring/monitoring-gateway 192.168.88.212`, `.213` занят только
+  `argocd/argocd-gateway`; отдельного LB-IP/Gateway для Alertmanager нет; WAN-проверка
+  через check-host.net → соединение не устанавливается (timeout) (трассировка: спеки
+  «Alertmanager недоступен из WAN и по чужому Host», «Отдельный LB-IP для
+  Alertmanager не выделен»). **Выполнено**: чужой Host → `400`; `kubectl get gateway
+  -A ...` → `monitoring/monitoring-gateway 192.168.88.212`,
+  `argocd/argocd-gateway 192.168.88.213`; HTTPRoute `monitoring/alertmanager` и
+  `monitoring/alertmanager-http-redirect` → parents: `monitoring-gateway`;
+  `kubectl get svc -A -o json | jq -r '.items[]|select(.status.loadBalancer.ingress[0].ip=="192.168.88.213")|"\(.metadata.namespace)/\(.metadata.name)"'`
+  → `argocd/cilium-gateway-argocd-gateway` (`.213` с 21.12.2026 закреплён за Argo CD,
+  `docs/plan.md`); `ssh 192.168.88.1 '/ip firewall nat print terse'` → dst-nat
+  только `.214:80`/`.214:443` (`public ingress ... raspisatr .214`), правил на
+  `.212` нет; check-host.net `check-http` `https://192.168.88.212/`
+  (`max_nodes=4`, request `65809bafk9eb`): `at1`, `ir5`, `it2`, `vn1` — все
+  `Connection timed out` (соединение с `.212:443` из WAN не устанавливается);
+  первый запрос `max_nodes=2` (`65808eaak44b`): `de4` — `Network is unreachable`,
+  `vn1` — `Connection timed out`.
 - [x] 3.6 Проверить, что доставка алертов не изменилась: тестовое правило
   `ObservabilitySmokeTestAlert` появляется в `https://alertmanager.homelab.lan/api/v2/alerts`;
   `alertmanager_notifications_total{integration="telegram"}` растёт,
@@ -115,7 +132,9 @@
 - [x] 4.2 Обновить `docs/plan.md`: IP-план (`.212` — оба LAN-входа мониторинга),
   «Текущее состояние» и «Что развёрнуто» (трассировка: DoD).
   **Выполнено**: абзац «Текущее состояние», IP-план, строки «Что развёрнуто»
-  (Observability и сводная).
+  (Observability и сводная); при закрытии change (2027-01-01) в абзаце про
+  LAN-вход Alertmanager убрана устаревшая фраза «`.213` свободен» — адрес с
+  21.12.2026 закреплён за `argocd-gateway` (change `gitops-argocd`).
 - [x] 4.3 Обновить `docs/versions.md`: запись о проверке (дата, команды,
   результат), новых пинов нет (трассировка: DoD).
   **Выполнено**: раздел «2026-12-20 — LAN-вход Alertmanager на общем LB-IP
@@ -124,20 +143,26 @@
 - [x] 4.4 Идемпотентность: повторный `kubectl apply -f
   k8s/monitoring/monitoring-gateway.yaml` → `unchanged`, Secret'ы → `unchanged`,
   повторный импорт `.rsc` → «already present» (трассировка: DoD).
-  **Выполнено (кроме .rsc)**: повторный `kubectl apply` → все 5 ресурсов
-  `unchanged`; Secret `alertmanager-tls` → `unchanged`; повторный импорт `.rsc`
-  — после импорта оператором (3.2).
+  **Выполнено**: повторный `kubectl apply` → все 5 ресурсов
+  `unchanged`; Secret `alertmanager-tls` → `unchanged`; повторный
+  `scp` + `/import file=dns-static-alertmanager.rsc` на MikroTik → снова
+  `DNS static: alertmanager.homelab.lan already present`.
 - [x] 4.5 Откат проверить/зафиксировать: delete единого Gateway → `.212` в пуле;
   восстановление прежних манифестов (коммит `70489ff`) возвращает рабочий вход;
   затем вернуть единый Gateway (трассировка: DoD).
   **Выполнено**: `kubectl delete -f k8s/monitoring/monitoring-gateway.yaml` →
   сервисов с LB-IP `.212` не осталось (`0`), затем манифест применён заново:
   Gateway `192.168.88.212`, Grafana `/` → `302`, Alertmanager `/` → `200`.
-- [ ] 4.6 `openspec validate alertmanager-lan-gateway --strict` — чисто; затем
+- [x] 4.6 `openspec validate alertmanager-lan-gateway --strict` — чисто; затем
   архивация change (`openspec archive alertmanager-lan-gateway`) (трассировка: DoD).
-  **Частично выполнено**: `openspec validate alertmanager-lan-gateway --strict` →
-  `Change 'alertmanager-lan-gateway' is valid`, `openspec validate --all --strict`
-  → 9 passed, 0 failed; архивация — после импорта DNS оператором (3.2) и ревью PR.
+  **Выполнено**: `openspec validate alertmanager-lan-gateway --strict` →
+  `Change 'alertmanager-lan-gateway' is valid`; `openspec validate --all --strict`
+  → `Totals: 24 passed, 0 failed (24 items)`; `openspec archive
+  alertmanager-lan-gateway --yes` → change перенесён в
+  `openspec/changes/archive/2027-01-01-alertmanager-lan-gateway/`,
+  `openspec/specs/observability/centralized-telemetry/spec.md` дополнен
+  (+3 требования из дельты); повторный `openspec validate --all --strict` →
+  `Totals: 23 passed, 0 failed (23 items)`.
 
 ## Workflow follow-up
 
