@@ -259,4 +259,8 @@
 ## Workflow follow-up
 
 - Обновить `openspec/specs/` (синк database-backup) и заархивировать change
-  после проверки DoD — по workflow проекта.
+  после проверки DoD — по workflow проекта. **Выполнено**: `openspec archive
+  keycloak-db-backup-s3 --yes` → канон `openspec/specs/database-backup/spec.md`
+  создан (+4 требования из дельты), change перенесён в
+  `openspec/changes/archive/2027-01-01-keycloak-db-backup-s3/`; повторный
+  `openspec validate --all --strict` → `Totals: 24 passed, 0 failed (24 items)`.
