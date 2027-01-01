@@ -49,7 +49,7 @@ SHALL NOT использоваться.
   и проверяют условие архивирования и объект во внешнем S3:
   `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.status}{end}'`
   и
-  `MC_HOST_clo="https://${ACCESS_KEY_ID}:${ACCESS_SECRET_KEY}@storage.clo.ru" mc ls --recursive clo/s3-user-2938f4-default-bucket/backups/keycloak-db | grep '/wals/'`
+  `MC_HOST_clo="https://${ACCESS_KEY_ID}:${ACCESS_SECRET_KEY}@storage.clo.ru" mc ls --recursive clo/s3-user-2938f4-default-bucket | grep 'backups/keycloak-db/wals/'`
 - **THEN** `pg_switch_wal()` возвращает LSN (например `12/500000A8`), условие
   выводит `True`, а список показывает объект
   `backups/keycloak-db/wals/<timeline>/<segment>.gz` (сегмент архивирован во
