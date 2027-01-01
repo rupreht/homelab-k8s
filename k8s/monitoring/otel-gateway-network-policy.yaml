@@ -1,0 +1,61 @@
+# Сетевой доступ к OTLP-приёмнику otel-gateway (change
+# otel-gateway-ingress-policy).
+#
+# CiliumNetworkPolicy выбирает только поды otel-gateway: после применения
+# ingress на них default-deny, разрешено явно:
+#   * OTLP gRPC 4317 — любой под кластера (fromEndpoints: - {} — все
+#     Cilium-endpoints, fromEntities: [cluster]) и host (kubelet
+#     port-forward/probes);
+#   * метрики Collector'а 8888 — только из monitoring (VMAgent, ServiceMonitor
+#     otel-gateway) и host (port-forward для диагностики).
+# Egress не ограничиваем (как и в политиках dev-raspisatr).
+#
+# Почему CiliumNetworkPolicy, а не стандартная NetworkPolicy: репозиторий уже
+# использует CNP (k8s/raspisatr/network-policy.yaml), нужны сущности
+# cluster/host для «любого пода» и kubelet/port-forward без перечисления
+# node-CIDR.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: otel-gateway-ingress
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  description: "otel-gateway: OTLP gRPC 4317 — любой под кластера и host; метрики 8888 — monitoring и host"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: monitoring.otel-gateway
+  ingress:
+    # OTLP gRPC от любого пода кластера (otel-agent на каждой ноде, приложения).
+    # Cilium не поддерживает сочетание FromEntities и FromEndpoints в одном
+    # правиле (валидация CNP: "combining FromEntities and FromEndpoints is not
+    # supported yet"), поэтому правила разделены.
+    - fromEndpoints:
+        - {}
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+    - fromEntities:
+        - cluster
+        - host
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+    # Скрейп метрик Collector'а (ServiceMonitor otel-gateway, job=otel-gateway).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
+    # Диагностика через port-forward с ноды.
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
