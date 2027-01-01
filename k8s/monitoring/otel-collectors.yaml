@@ -17,11 +17,12 @@
 #     namespace/pod/container/node — именно они индексируются как labels в Loki
 #     (loki-values.yaml, otlp_config.attributes_config). Агент шлёт логи OTLP на
 #     otel-gateway (ClusterIP) — единая точка входа;
-#   * otel-gateway — Deployment, 1 реплика: принимает OTLP gRPC 4317 и HTTP 4318
-#     от приложений и агента; метрики → Prometheus (prometheusremotewrite в
+#   * otel-gateway — Deployment, 1 реплика: принимает OTLP только по gRPC 4317
+#     от приложений и агента (OTLP HTTP 4318 не включён — change
+#     fix-otel-otlp-grpc-only); метрики → Prometheus (prometheusremotewrite в
 #     /api/v1/write), логи → Loki OTLP (/otlp/v1/logs), трейсы → Tempo OTLP
 #     :4317;
-#   * Service otel-gateway (ClusterIP) с портами 4317/4318/8888: оператор
+#   * Service otel-gateway (ClusterIP) с портами 4317/8888: оператор
 #     создаёт сервис <имя>-collector, а контракт имени otel-gateway фиксируем
 #     сами; ServiceMonitor otel-gateway/otel-agent (метка release=monitoring —
 #     её выбирает Prometheus kube-prometheus-stack) даёт job'ы OTel Collector;
@@ -178,8 +179,6 @@ spec:
         protocols:
           grpc:
             endpoint: 0.0.0.0:4317
-          http:
-            endpoint: 0.0.0.0:4318
 
     processors:
       memory_limiter:
@@ -225,7 +224,7 @@ spec:
           exporters: [otlp_grpc/tempo]
 ---
 # Контрактный Service приёмника OTLP внутри кластера:
-# otel-gateway.monitoring.svc:4317 (gRPC), :4318 (HTTP), :8888 (метрики).
+# otel-gateway.monitoring.svc:4317 (OTLP gRPC), :8888 (метрики).
 apiVersion: v1
 kind: Service
 metadata:
@@ -245,10 +244,6 @@ spec:
     - name: otlp-grpc
       port: 4317
       targetPort: 4317
-      protocol: TCP
-    - name: otlp-http
-      port: 4318
-      targetPort: 4318
       protocol: TCP
     - name: metrics
       port: 8888

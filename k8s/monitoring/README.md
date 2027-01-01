@@ -51,7 +51,7 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
 | `loki-values.yaml` | Values чарта `grafana/loki` **7.7.0** (single-binary, filesystem, PVC 10Gi, retention 168h, лимиты, OTLP-маппинг labels) |
 | `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi на `nuc2`, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
-| `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog, `priorityClassName: high-priority` — защита от первоочередного вытеснения) и `otel-gateway` (Deployment, OTLP 4317/4318 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы |
+| `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog, `priorityClassName: high-priority` — защита от первоочередного вытеснения) и `otel-gateway` (Deployment, OTLP только gRPC 4317 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы (change `fix-otel-otlp-grpc-only`: OTLP HTTP 4318 и порт `otlp-http` удалены) |
 | `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для LAN-входов: listener'ы `http-grafana`/`http-alertmanager`/`http-hubble`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`), `https-hubble` (TLS `hubble-tls`); HTTPRoute'ы `grafana` (→ `grafana-service:3000`, Service Grafana Operator; change `grafana-operator`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`), редиректы 80→443; HTTPRoute `hubble` и `hubble-http-redirect` — в `hubble-ui-route.yaml` |
 | `hubble-ui-route.yaml` | LAN-вход Hubble UI: HTTPRoute `hubble-http-redirect` (301 → https) и `hubble` (`https-hubble` → Service `kube-system/hubble-ui:80`) + `ReferenceGrant` `kube-system/hubble-ui-monitoring` (разрешает HTTPRoute из `monitoring` ссылаться на Service `hubble-ui`) |
 | `hubble-alerts.yaml` | `PrometheusRule` `monitoring/hubble-alerts` (`release: monitoring`, группа `hubble.rules`): `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh` (severity `warning`); метрики Hubble — ServiceMonitor'ы Cilium `kube-system/hubble` (9965) и `kube-system/hubble-relay` (9966) с `release=monitoring` |
@@ -77,10 +77,10 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
 ## Схема
 
 ```
- приложения (OTLP 4317/4318) ─┐
- /var/log/pods ─ otel-agent ──┤
+ приложения (OTLP gRPC 4317) ─┐
+ /var/log/pods ─ otel-agent ───┤
                                ▼
-                   otel-gateway.monitoring.svc:4317/4318
+                   otel-gateway.monitoring.svc:4317 (OTLP gRPC)
                     ├── metrics → vminsert-metrics:8480 /insert/0/prometheus/api/v1/write
                     ├── logs    → Loki :3100 /otlp/v1/logs
                     └── traces  → Tempo :4317
@@ -400,7 +400,8 @@ PVC `Bound` на `topolvm-thin-retain`: 2×10Gi (`vmstorage`) + 2×1Gi
 (`alertmanager`) + 1Gi `grafana-pvc` + 10Gi `loki` + 10Gi `tempo` (старый PVC
 `storage-grafana-0` остаётся `Bound` как точка отката и не монтируется). Оба
 `OpenTelemetryCollector` — `3/3` и `1/1`; `otel-gateway` — `ClusterIP` с
-портами `4317/TCP,4318/TCP,8888/TCP`.
+портами `4317/TCP,8888/TCP` (OTLP HTTP `4318` не публикуется — change
+`fix-otel-otlp-grpc-only`).
 
 ```bash
 # VictoriaMetrics: состав и репликация
@@ -1023,18 +1024,23 @@ advertised_routes = 5; дашборд `nuc8-bgp` импортирован.
 | Сигнал | Эндпоинт |
 |---|---|
 | OTLP gRPC (метрики/логи/трейсы) | `otel-gateway.monitoring.svc.cluster.local:4317` |
-| OTLP HTTP | `http://otel-gateway.monitoring.svc.cluster.local:4318` (`/v1/metrics`, `/v1/logs`, `/v1/traces`) |
 | Метрики самого Collector'а | `:8888/metrics` (scrape VMAgent) |
+
+Приём OTLP — только по gRPC: протокол `http` в `receivers.otlp.protocols` не
+включён, порт `4318` в Service отсутствует (change `fix-otel-otlp-grpc-only`).
+Экспорт из `otel-gateway`: метрики → `prometheus_remote_write`
+(`vminsert-metrics:8480/insert/0/prometheus/api/v1/write`, VictoriaMetrics),
+логи → `otlp_http/loki` (`loki:3100/otlp`, Loki), трейсы → `otlp_grpc/tempo`
+(`tempo:4317`, Tempo).
 
 Переменные окружения для приложения (OpenTelemetry SDK):
 
 ```yaml
 env:
   - name: OTEL_EXPORTER_OTLP_ENDPOINT
-    value: http://otel-gateway.monitoring.svc.cluster.local:4318   # HTTP
-  # или gRPC: http://otel-gateway.monitoring.svc.cluster.local:4317
+    value: http://otel-gateway.monitoring.svc.cluster.local:4317
   - name: OTEL_EXPORTER_OTLP_PROTOCOL
-    value: http/protobuf
+    value: grpc
   - name: OTEL_SERVICE_NAME
     value: my-app
 ```
@@ -1043,18 +1049,28 @@ env:
 `/var/log/pods` на каждой ноде и шлёт в Loki с метками
 `namespace/pod/container/node`.
 
-Минимальные smoke-проверки (порт-форвард `svc/otel-gateway 4318:4318` и
-`svc/vmselect-metrics 8481:8481`):
+Минимальные smoke-проверки (порт-форварды `svc/otel-gateway 4317:4317`,
+`svc/vmselect-metrics 8481:8481`, `svc/tempo 3200:3200`, `svc/loki 3100:3100`;
+для `grpcurl` нужен каталог `opentelemetry-proto` v1.5.0 на рабочей машине:
+`git clone --depth 1 --branch v1.5.0 https://github.com/open-telemetry/opentelemetry-proto /tmp/opentelemetry-proto`;
+рефлексии у OTLP-приёмника нет, поэтому proto передаётся через `-proto`):
 
 ```bash
+OTEL_PROTO=/tmp/opentelemetry-proto
+
 # Метрика: otel_smoke_metric → vminsert → vmstorage → vmselect
-curl -sS -X POST http://localhost:4318/v1/metrics -H 'Content-Type: application/json' \
-  -d '{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"otel-smoke"}}]},"scopeMetrics":[{"metrics":[{"name":"otel_smoke_metric","gauge":{"dataPoints":[{"timeUnixNano":"'$(date +%s)000000000'","asDouble":1.5}]}}]}]}]}'
+grpcurl -plaintext -import-path "$OTEL_PROTO" \
+  -proto opentelemetry/proto/collector/metrics/v1/metrics_service.proto \
+  -d '{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"otel-smoke"}}]},"scopeMetrics":[{"metrics":[{"name":"otel_smoke_metric","gauge":{"dataPoints":[{"timeUnixNano":"'$(date +%s)000000000'","asDouble":1.5}]}}]}]}]}' \
+  localhost:4317 opentelemetry.proto.collector.metrics.v1.MetricsService/Export   # {"partialSuccess": {}}
 curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=otel_smoke_metric'   # status success, непустой result (≤60 с)
 
-# Трейс: фиксированный trace_id → Tempo
-curl -sS -X POST http://localhost:4318/v1/traces -H 'Content-Type: application/json' \
-  -d '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"otel-smoke"}}]},"scopeSpans":[{"spans":[{"traceId":"0123456789abcdef0123456789abcdef","spanId":"0123456789abcdef","name":"smoke-span","kind":1,"startTimeUnixNano":"'$(date +%s)000000000'","endTimeUnixNano":"'$(date +%s)000000000'"}]}]}]}'
+# Трейс: фиксированный trace_id 0123456789abcdef0123456789abcdef → Tempo
+# (в protobuf-JSON bytes-поля traceId/spanId кодируются base64: ASNFZ4mrze8BI0VniavN7w== / ASNFZ4mrze8=)
+grpcurl -plaintext -import-path "$OTEL_PROTO" \
+  -proto opentelemetry/proto/collector/trace/v1/trace_service.proto \
+  -d '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"otel-smoke"}}]},"scopeSpans":[{"spans":[{"traceId":"ASNFZ4mrze8BI0VniavN7w==","spanId":"ASNFZ4mrze8=","name":"smoke-span","kind":1,"startTimeUnixNano":"'$(date +%s)000000000'","endTimeUnixNano":"'$(date +%s)000000000'"}]}]}]}' \
+  localhost:4317 opentelemetry.proto.collector.trace.v1.TraceService/Export   # {"partialSuccess": {}}
 curl -s -o /dev/null -w '%{http_code}\n' localhost:3200/api/traces/0123456789abcdef0123456789abcdef   # 200
 
 # Лог без изменений приложения: временный под, строка в stdout
@@ -1067,7 +1083,11 @@ kubectl delete pod otel-log-smoke
 
 Проверено `19.12.2026`: `otel_smoke_metric` появилась в VictoriaMetrics
 (`job=otel-smoke`), трейс вернул `200` и спан `smoke-span`; лог `otel-log-smoke`
-найден в Loki с метками namespace/pod/container/node.
+найден в Loki с метками namespace/pod/container/node. Повторно по gRPC
+`01.01.2027` после change `fix-otel-otlp-grpc-only`: `grpcurl` на `:4317`
+вернул `partialSuccess {}` для метрики и трейса, `otel_smoke_metric` в VM
+(значение `1.5`), трейс в Tempo `200`, логи `monitoring` поступают в Loki
+(`otel-agent` → gateway → `/otlp/v1/logs`), порт `4318` в Service отсутствует.
 
 ## Доставка в закрытом контуре
 
