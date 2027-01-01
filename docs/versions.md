@@ -2540,8 +2540,8 @@ error: code = Unknown desc = exit status 1` (jsonpath `{.status.phase}{" "}
 {.status.error}` → `failed rpc error: code = Unknown desc = exit status 1`),
 условие кластера `LastBackupSucceeded` → `False LastBackupFailed`; в
 `kubectl -n keycloak get backups` — строка `keycloak-db-plugin-bad` `plugin`
-`failed`. Secret восстановлен побайтово: sha256 значений `ACCESS_KEY`/
-`SECRET_KEY` до/после совпадают (`89cfbb57…` / `ebe723da…`), `cmp` идентичен,
+`failed`; Secret восстановлен побайтово: sha256 значений `ACCESS_KEY`/
+`SECRET_KEY` до/после совпадают, `cmp` идентичен,
 `resourceVersion` `12258097` → `12321453` (испорчен) → `12321670` (восстановлен).
 После восстановления `Backup keycloak-db-plugin-ok` (`method: plugin`) →
 `phase: completed`, `backupId: 20270101T033655`, `error` пуст, условие

@@ -160,6 +160,13 @@ spec:
   (список до/после изменения/удаления тестовых Backup — в задачах).
 - [Старые бэкапы остаются только в MinIO] → зафиксировано в README и design;
   перенос/удаление — отдельным change; до удаления MinIO старые копии доступны.
+- [Граница переключения хранилища: WAL `…0009` заархивирован ещё в MinIO] →
+  один пограничный WAL-сегмент `000000090000001200000009` остался в MinIO
+  (заархивирован до переключения), новые WAL/бэкапы — во внешнем S3. После
+  первого планового бэкапа (02.01.2027) проверить, что во внешнем S3 есть WAL,
+  покрывающий start LSN каждого base backup, либо выполнить тестовое
+  восстановление — до удаления MinIO; тестовое восстановление сейчас не
+  выполнялось (только dry-run манифеста).
 
 ## Migration Plan
 
@@ -177,12 +184,13 @@ spec:
    `backups/raspisatr-db/` не тронут.
 5. WAL: `pg_switch_wal()` → объект `backups/keycloak-db/wals/…/*.gz`;
    условие `ContinuousArchiving=True`; логи CNPG/плагина без ошибок.
-6. Негативный тест: испортить `SECRET_KEY` в `keycloak-db-backup-s3` →
+6. Негативный тест: испортить `ACCESS_SECRET_KEY` в `keycloak-db-backup-s3` →
    `Backup keycloak-db-s3-bad` → `failed` (зафиксировать фактический
    `status.error`/условие; IdP отвечает, поды без рестартов), восстановить
    секрет побайтово → `Backup keycloak-db-s3-ok` → `completed`.
 7. Документация: `k8s/keycloak/README.md`, `k8s/backup/README.md`,
-   `docs/plan.md`, `docs/versions.md`; validate; архивация change; PR.
+   `k8s/databases/README.md`, `docs/plan.md`, `docs/versions.md`; validate;
+   архивация change; PR.
 
 Откат: вернуть `ObjectStore keycloak-db-s3` на MinIO (revert манифеста из
 истории change `keycloak-db-backup-plugin`) + `kubectl apply`; новые бэкапы во

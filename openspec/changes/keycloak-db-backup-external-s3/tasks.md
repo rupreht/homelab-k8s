@@ -15,9 +15,7 @@
         `dev-raspisatr/raspisatr-db-backup-s3` (без вывода значений);
         `kubectl -n keycloak get secret keycloak-db-backup-s3 -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
         → `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION `; sha256 значений (decoded)
-        совпадают с исходным секретом (`ACCESS_KEY_ID` `78e1e1e8…`,
-        `ACCESS_SECRET_KEY` `edd69af7…`, `REGION` `37a8eec1…`); `git grep -F`
-        по значениям — пусто.
+        до/после совпадают; `git grep -F` по значениям — пусто.
 
 ## 2. ObjectStore keycloak-db-s3 → внешний S3 (k8s/keycloak/db-cluster.yaml)
 
@@ -103,7 +101,7 @@
         печатает пути относительно него); объект
         `backups/keycloak-db/wals/0000000900000012/00000009000000120000000A.gz`
         виден.
-- [x] 3.3 Негативный тест: временно испортить `SECRET_KEY` в Secret
+- [x] 3.3 Негативный тест: временно испортить `ACCESS_SECRET_KEY` в Secret
       `keycloak-db-backup-s3`, создать `Backup keycloak-db-s3-bad` → `failed`;
       зафиксировать фактический `status.phase`/`status.error` и условие
       `LastBackupSucceeded` (`False LastBackupFailed`), во время окна отказа
@@ -123,11 +121,11 @@
         THEN спеки), `LastBackupSucceeded=False LastBackupFailed`; во время окна
         IdP discovery `200`, поды `keycloak-67fb9fd967-dz47l`, `keycloak-db-1`,
         `keycloak-db-2` — `Running`, `RESTARTS 0`. Секрет восстановлен
-        побайтово (sha256 значений до/после совпадают: `78e1e1e8…`,
-        `edd69af7…`, `37a8eec1…`), `Backup keycloak-db-s3-ok` → `phase=completed`
-        (`backupId=20270101T035501`), `LastBackupSucceeded=True`.
-        Спека `specs/database-backup/spec.md` синхронизирована только по
-        команде листинга WAL (см. 3.2); THEN ошибки совпал.
+        побайтово (sha256 значений до/после совпадают), `Backup
+        keycloak-db-s3-ok` → `phase=completed` (`backupId=20270101T035501`),
+        `LastBackupSucceeded=True`. Спека `specs/database-backup/spec.md`
+        синхронизирована: имя ключа `ACCESS_SECRET_KEY`, команда листинга WAL
+        (см. 3.2); THEN ошибки совпал.
 
 ## 4. Документация (Definition of Done)
 
@@ -165,6 +163,11 @@
         манифеста `keycloak-db-restore` из README (отступ снят) →
         `kubectl apply --dry-run=server` →
         `cluster.postgresql.cnpg.io/keycloak-db-restore created (server dry run)`.
+        Также обновлён `k8s/databases/README.md` (раздел «Удаление»: старые
+        копии в MinIO остаются, новые бэкапы `keycloak-db` — во внешнем S3).
+        В «Ограничения» добавлена граница переключения хранилища (WAL `…0009`
+        в MinIO; после первого планового бэкапа 02.01.2027 проверить покрытие
+        WAL / тестовое восстановление до удаления MinIO).
 - [x] 4.3 Обновить `docs/plan.md` (бэкапы БД IdP — внешний S3
       `storage.clo.ru`, бакет/префикс; MinIO — развёрнут, новые бэкапы не
       пишет) и `docs/versions.md` (запись журнала: новые пины не требуются —
@@ -179,7 +182,8 @@
         запись в шапке («новые пины не требуются») и журнал `2027-01-01`
         (фактические выводы проверок). `openspec validate --all --strict` →
         `Totals: 23 passed, 0 failed (23 items)`; `git grep -F` по значениям
-        секретов — пусто.
+        секретов — пусто. Учтён `k8s/databases/README.md` (Impact в
+        `proposal.md`, раздел «Удаление» обновлён — см. 4.2).
 
 ## Workflow follow-up
 

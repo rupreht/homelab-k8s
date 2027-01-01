@@ -42,8 +42,8 @@ S3-бакете и с теми же учётными данными — един
 ## Impact
 
 - `k8s/keycloak/db-cluster.yaml` (`ObjectStore keycloak-db-s3`), `k8s/keycloak/README.md`;
-- `k8s/backup/README.md`, `docs/plan.md`, `docs/versions.md`;
-- живой кластер: новый Secret `keycloak/db-backup-s3` (ручное создание),
+- `k8s/backup/README.md`, `k8s/databases/README.md`, `docs/plan.md`, `docs/versions.md`;
+- живой кластер: новый Secret `keycloak/keycloak-db-backup-s3` (ручное создание),
   обновление `ObjectStore` (поды БД не пересоздаются — PodSpec не меняется);
   старые бэкапы остаются в MinIO (`keycloak-db` бакет), новые — во внешнем S3;
   `dev-raspisatr/raspisatr-db` и его префикс `backups/raspisatr-db/` не

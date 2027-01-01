@@ -137,4 +137,6 @@ CRD оператора и плагина удаляются вручную (`kub
 clusters.postgresql.cnpg.io objectstores.barmancloud.cnpg.io`). Перед
 удалением оператора/плагина удалите кластер БД IdP
 (`kubectl delete -f ../keycloak/db-cluster.yaml`), иначе PVC, ObjectStore и
-данные останутся; бэкапы в MinIO остаются.
+данные останутся; старые копии в MinIO остаются, новые бэкапы
+`keycloak-db` — во внешнем S3 `storage.clo.ru` (change
+`keycloak-db-backup-external-s3`).

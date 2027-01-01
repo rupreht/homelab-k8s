@@ -56,7 +56,7 @@ SHALL NOT использоваться.
   внешнее хранилище плагином, а не удалён)
 
 #### Scenario: Ошибка бэкапа наблюдаема
-- **WHEN** бэкап завершается ошибкой (например, временно неверный `SECRET_KEY`
+- **WHEN** бэкап завершается ошибкой (например, временно неверный `ACCESS_SECRET_KEY`
   в Secret `keycloak-db-backup-s3`):
   `kubectl -n keycloak get backup keycloak-db-s3-bad -o jsonpath='{.status.phase}{" "}{.status.error}{"\n"}'`
   и `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[?(@.type=="LastBackupSucceeded")]}{.status} {.reason}{end}'`
@@ -70,13 +70,18 @@ SHALL храниться только в Kubernetes Secret, созданном �
 в репозитории допускаются лишь placeholders и инструкция по созданию секрета.
 
 #### Scenario: Секрет создаётся по инструкции
-- **WHEN** оператор выполняет команду создания секрета из документации
-  компонента (`k8s/keycloak/README.md`, «Бэкапы БД IdP» — create-if-missing для
-  `keycloak-db-backup-s3` в namespace `keycloak`):
-  `kubectl -n keycloak get secret keycloak-db-backup-s3 -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
-- **THEN** вывод — `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION` (секрет существует
-  в namespace `keycloak`, повторный запуск его не перезаписывает), а
-  `git grep -F -e '<ACCESS_KEY_ID>' -e '<ACCESS_SECRET_KEY>' -- .`
+- **WHEN** оператор выполняет команды создания секретов из документации
+  компонентов (`keycloak-db-backup-s3` — `k8s/keycloak/README.md`, «Бэкапы БД IdP»;
+  `minio-root` и `keycloak-db-backup` — `k8s/backup/README.md`, «Установка»,
+  шаг 3; create-if-missing):
+  `kubectl -n backup get secret minio-root -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`,
+  `kubectl -n keycloak get secret keycloak-db-backup -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
+  и `kubectl -n keycloak get secret keycloak-db-backup-s3 -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}'`
+- **THEN** первый вывод — `MINIO_ROOT_PASSWORD MINIO_ROOT_USER`, второй —
+  `ACCESS_KEY SECRET_KEY`, третий — `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION`
+  (секреты существуют в нужных namespace, повторный запуск их не перезаписывает),
+  а
+  `git grep -F -e '<MINIO_ROOT_USER>' -e '<MINIO_ROOT_PASSWORD>' -e '<ACCESS_KEY_ID>' -e '<ACCESS_SECRET_KEY>' -- .`
   — пусто (в репозитории нет реальных учётных данных)
 
 ### Requirement: Кластер БД IdP остаётся работоспособным при недоступном хранилище
@@ -86,7 +91,7 @@ SHALL храниться только в Kubernetes Secret, созданном �
 
 #### Scenario: Хранилище недоступно
 - **WHEN** S3-совместимое хранилище недоступно во время записи Keycloak
-  (имитация: неверный `SECRET_KEY` в `keycloak-db-backup-s3`, создан `Backup
+  (имитация: неверный `ACCESS_SECRET_KEY` в `keycloak-db-backup-s3`, создан `Backup
   keycloak-db-s3-bad` → `failed`); проверка во время окна отказа:
   `curl -sk -o /dev/null -w '%{http_code}\n' --resolve sso.homelab.lan:443:192.168.88.211 https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration`
   и `kubectl -n keycloak get pods -o custom-columns='NAME:.metadata.name,STATUS:.status.phase,RESTARTS:.status.containerStatuses[0].restartCount'`
