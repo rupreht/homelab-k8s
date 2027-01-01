@@ -184,7 +184,21 @@ spec:
       memory_limiter:
         check_interval: 1s
         limit_mib: 300
-      batch: {}
+        spike_limit_mib: 64   # допустимый всплеск между проверками
+      resource:
+        attributes:
+          - key: deployment.environment
+            value: dev
+            action: insert    # insert — добавить только если атрибут ещё не задан приложением
+      batch:
+        send_batch_size: 1000 # отправить батч при накоплении N элементов (дефолт 8192)
+        timeout: 5s           # или по таймауту, если батч не набрался (дефолт 200ms)
+      # Вероятностное (head-based) семплирование трейсов.
+      # Решение о сохранении/отбрасывании принимается на основе TraceID,
+      # поэтому все спаны одного трейса гарантированно попадают в одну группу.
+      # 100% = все трейсы (для разработки), в продакшене обычно 1-10%.
+      probabilistic_sampler:
+        sampling_percentage: 100
 
     exporters:
       prometheus_remote_write:
@@ -212,15 +226,15 @@ spec:
       pipelines:
         metrics:
           receivers: [otlp]
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter, resource, batch]
           exporters: [prometheus_remote_write]
         logs:
           receivers: [otlp]
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter, resource, batch]
           exporters: [otlp_http/loki]
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter, resource, probabilistic_sampler, batch]
           exporters: [otlp_grpc/tempo]
 ---
 # Контрактный Service приёмника OTLP внутри кластера:
