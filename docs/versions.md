@@ -2523,7 +2523,29 @@ keycloak-db-restore`) проверен `kubectl apply --dry-run=server -f -` →
 `cluster.postgresql.cnpg.io/keycloak-db-restore created (server dry run)`.
 Идемпотентность: повторный `kubectl apply` — `unchanged`/`configured`, повторный
 `helm upgrade` (ревизия 3) — поды плагина и `keycloak-db-*` не пересоздавались
-(`restarts=0`, `startTime` те же). Runbook —
+(`restarts=0`, `startTime` те же).
+
+**Негативный/позитивный тест режима плагина (01.01.2027):** в Secret
+`keycloak-db-backup` временно испорчен `SECRET_KEY` (исходные значения — в
+shell-переменных/файлах с `umask 077`, не печатались), создан `Backup
+keycloak-db-plugin-bad` (`method: plugin`, `pluginConfiguration.name:
+barman-cloud.cloudnative-pg.io`) → `status.phase: failed`, `status.error: rpc
+error: code = Unknown desc = exit status 1` (jsonpath `{.status.phase}{" "}
+{.status.error}` → `failed rpc error: code = Unknown desc = exit status 1`),
+условие кластера `LastBackupSucceeded` → `False LastBackupFailed`; в
+`kubectl -n keycloak get backups` — строка `keycloak-db-plugin-bad` `plugin`
+`failed`. Secret восстановлен побайтово: sha256 значений `ACCESS_KEY`/
+`SECRET_KEY` до/после совпадают (`89cfbb57…` / `ebe723da…`), `cmp` идентичен,
+`resourceVersion` `12258097` → `12321453` (испорчен) → `12321670` (восстановлен).
+После восстановления `Backup keycloak-db-plugin-ok` (`method: plugin`) →
+`phase: completed`, `backupId: 20270101T033655`, `error` пуст, условие
+`LastBackupSucceeded` → `True LastBackupSucceeded`;
+`kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg --since=10m | grep -iE
+'Backup failed|backup.*(error|fail)'` — пусто (окно `24h` содержит намеренные
+негативные тесты `keycloak-db-plugin-bad` и старые `keycloak-db-test-bad`/
+`keycloak-db-test-outage`, поэтому спека проверяет окно `10m` после успешного
+бэкапа). Шаблон восстановления перепроверен `kubectl apply --dry-run=server`:
+`cluster.postgresql.cnpg.io/keycloak-db-restore created (server dry run)`. Runbook —
 [`../k8s/databases/README.md`](../k8s/databases/README.md),
 [`../k8s/backup/README.md`](../k8s/backup/README.md),
 [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).

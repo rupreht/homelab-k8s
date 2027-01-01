@@ -276,7 +276,8 @@
 > `spec.backup.barmanObjectStore` (endpoint `http://minio.backup.svc.cluster.local:9000`,
 > `s3://keycloak-db/`, retention `30d`) и `ScheduledBackup keycloak-db-daily`
 > (cron `0 0 0 * * *`, ежедневно 00:00; в CNPG 1.31.0 расписание задаётся
-> отдельным CRD `ScheduledBackup`). Тестовые `Backup` — `completed`, WAL
+> отдельным CRD `ScheduledBackup`; заменено change `keycloak-db-backup-plugin` —
+> CNPG-I плагин Barman Cloud, см. блок ниже). Тестовые `Backup` — `completed`, WAL
 > `pg_switch_wal()` архивируется; поды БД не перезапускались. Runbook и
 > восстановление — [`../k8s/backup/README.md`](../k8s/backup/README.md),
 > [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).

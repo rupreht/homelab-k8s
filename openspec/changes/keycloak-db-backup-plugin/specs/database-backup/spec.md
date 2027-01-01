@@ -38,8 +38,9 @@ S3-совместимое хранилище через CNPG-I плагин Barm
 - **THEN** первая команда выводит `0 0 0 * * * plugin
   barman-cloud.cloudnative-pg.io`; вторая содержит хотя бы одну строку
   `keycloak-db-plugin-test plugin completed`, а
-  `kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg --since=24h | grep -iE 'Backup failed|backup.*(error|fail)'`
-  — пусто (ошибок бэкапа/архивирования в логах оператора нет)
+  `kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg --since=10m | grep -iE 'Backup failed|backup.*(error|fail)'`
+  — пусто (ошибок бэкапа/архивирования в логах оператора нет; окно 10m
+  проверяется после успешного бэкапа — 24ч содержит намеренные негативные тесты)
 
 #### Scenario: WAL архивируются непрерывно
 - **WHEN** на primary происходит переключение WAL:
@@ -55,11 +56,11 @@ S3-совместимое хранилище через CNPG-I плагин Barm
 #### Scenario: Ошибка бэкапа наблюдаема
 - **WHEN** бэкап завершается ошибкой (например, временно неверный `SECRET_KEY`
   в Secret `keycloak-db-backup`):
-  `kubectl -n keycloak get backup keycloak-db-test-bad -o jsonpath='{.status.phase}{" "}{.status.error}{"\n"}'`
+  `kubectl -n keycloak get backup keycloak-db-plugin-bad -o jsonpath='{.status.phase}{" "}{.status.error}{"\n"}'`
   и `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[?(@.type=="LastBackupSucceeded")]}{.status} {.reason}{end}'`
-- **THEN** первый вывод — `failed exit status 1`, второй —
-  `False LastBackupFailed` (видно через `kubectl` без чтения логов вручную);
-  `kubectl -n keycloak get backups` содержит строку с `failed`
+- **THEN** первый вывод — `failed rpc error: code = Unknown desc = exit status 1`,
+  второй — `False LastBackupFailed` (видно через `kubectl` без чтения логов
+  вручную); `kubectl -n keycloak get backups` содержит строку с `failed`
 
 ### Requirement: Восстановление проверяемо
 Резервные копии SHALL быть проверяемыми: документация компонента описывает

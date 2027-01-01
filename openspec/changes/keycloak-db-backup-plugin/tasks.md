@@ -74,7 +74,12 @@
       rg -n 'image:|SIDECAR_IMAGE'` → образ контроллера
       `192.168.88.210:5000/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416…`
       и `SIDECAR_IMAGE: 192.168.88.210:5000/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e…`,
-      плавающих тегов (`latest`) в образах нет.
+      плавающих тегов (`latest`) в образах нет. `sidecarImage.pullPolicy` чарт
+      0.9.0 не поддерживает (поля в values чарта нет) — не задаётся; sidecar в
+      подах БД наследует `imagePullPolicy: IfNotPresent` из Cluster
+      (`db-cluster.yaml`), факт по поду `keycloak-db-2`: init-контейнер
+      `plugin-barman-cloud` — `imagePullPolicy=IfNotPresent`; в `values.yaml` —
+      комментарий с фактом.
 - [x] 2.2 Обновить `k8s/databases/README.md`: раздел про CNPG-I плагин Barman
       Cloud — зачем (бэкапы БД IdP через плагин; `barmanObjectStore` deprecated и
       удаляется в CNPG 1.32), пины (чарт 0.9.0 / app v0.16.0, образы с дайджестами),
@@ -129,14 +134,16 @@
       добавить документ `ObjectStore keycloak-db-s3` (ns `keycloak`;
       `retentionPolicy: "30d"`; configuration: `destinationPath: s3://keycloak-db/`,
       `endpointURL: http://minio.backup.svc.cluster.local:9000`,
-      `serverName: keycloak-db`, `s3Credentials` из Secret `keycloak-db-backup`
+      `s3Credentials` из Secret `keycloak-db-backup`
       (`ACCESS_KEY`/`SECRET_KEY`), compression не задаётся —
-      без сжатия, как прежние бэкапы; `instanceSidecarConfiguration.resources`
+      без сжатия, как прежние бэкапы; `serverName` в `ObjectStore` НЕ
+      задаётся: webhook плагина v0.16.0 запрещает `spec.configuration.serverName`
+      и требует параметр `serverName` у Cluster; `instanceSidecarConfiguration.resources`
       requests `10m`/`64Mi`, limits `200m`/`256Mi`); в `Cluster`: удалить блок
       `backup` (нативный `barmanObjectStore`), добавить
       `primaryUpdateMethod: switchover` и
       `plugins: [{name: barman-cloud.cloudnative-pg.io, isWALArchiver: true,
-      parameters: {barmanObjectName: keycloak-db-s3}}]`; у `ScheduledBackup
+      parameters: {barmanObjectName: keycloak-db-s3, serverName: keycloak-db}}]`; у `ScheduledBackup
       keycloak-db-daily` — `method: plugin`,
       `pluginConfiguration.name: barman-cloud.cloudnative-pg.io`; обновить
       комментарии-предусловия и «почему так». Проверка:
@@ -164,8 +171,8 @@
       `switchover` primary). Проверка:
       `kubectl -n keycloak get objectstore keycloak-db-s3` — есть;
       `kubectl -n keycloak get cluster keycloak-db -o
-      jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{"\n"}'`
-      → `barman-cloud.cloudnative-pg.io true keycloak-db-s3`;
+      jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}'`
+      → `barman-cloud.cloudnative-pg.io true keycloak-db-s3 keycloak-db`;
       `...jsonpath='{.spec.backup}{"\n"}'` → пусто;
       `kubectl -n keycloak get pods -l cnpg.io/cluster=keycloak-db -o wide` — оба
       `Running`, в контейнерах есть `plugin-barman-cloud` (sidecar/init);
@@ -215,7 +222,21 @@
       `0000000900000011/*`, `0000000900000012/…0000-0002`) на месте; условия
       `ContinuousArchiving=True`, `LastBackupSucceeded=True`; логи CNPG
       (`--since=10m | grep -iE 'Backup failed|backup.*(error|fail)'`) и плагина
-      без ошибок бэкапа/архива.
+      без ошибок бэкапа/архива. Негативный/позитивный тест режима плагина
+      (01.01.2027, окно `SECRET_KEY` временно испорчен, значения не печатались):
+      `Backup keycloak-db-plugin-bad` (`method: plugin`) →
+      `phase: failed`, `error: rpc error: code = Unknown desc = exit status 1`
+      (jsonpath `.status.phase{" "}.status.error` → `failed rpc error: code =
+      Unknown desc = exit status 1`), условие `LastBackupSucceeded` →
+      `False LastBackupFailed`; `kubectl -n keycloak get backups` содержит
+      строку `keycloak-db-plugin-bad` с `failed`; после восстановления Secret
+      побайтово (sha256 `ACCESS_KEY`/`SECRET_KEY` совпадают до/после,
+      `resourceVersion` 12258097 → 12321453 → 12321670) `Backup
+      keycloak-db-plugin-ok` → `phase: completed`, `method: plugin`, `backupId:
+      20270101T033655`, `error` пуст, условие `LastBackupSucceeded` →
+      `True LastBackupSucceeded`; `kubectl -n cnpg-system logs
+      deploy/cnpg-cloudnative-pg --since=10m | grep -iE 'Backup failed|backup.*(error|fail)'`
+      — пусто (rc=1).
 - [x] 3.4 Обновить раздел «Восстановление» в `k8s/backup/README.md` на плагин:
       манифест нового кластера `keycloak-db-restore` использует
       `externalClusters[].plugin` (`name: barman-cloud.cloudnative-pg.io`,
@@ -234,7 +255,10 @@
       `barmanObjectStore`-манифест удалён; актуализированы остальные разделы
       README (объект/плагин, тестовый Backup `method: plugin`, факты 01.01.2027).
       YAML из README (сняв markdown-отступ) → `kubectl apply --dry-run=server -f
-      -` → `cluster.postgresql.cnpg.io/keycloak-db-restore created (server dry run)`.
+      -` → `cluster.postgresql.cnpg.io/keycloak-db-restore created (server dry run)`;
+      повторно проверено после негативного/позитивного plugin-теста и
+      восстановления Secret (01.01.2027) — тот же вывод `cluster… created
+      (server dry run)`.
 
 ## 4. Документация и доводка
 

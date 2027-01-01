@@ -42,6 +42,12 @@ image:
 
 # Образ sidecar'а, который контроллер добавляет в поды инстансов БД
 # (SIDECAR_IMAGE в ConfigMap plugin-barman-cloud-config): тег + дайджест.
+# Факт проверки (01.01.2027): `helm template` чарта 0.9.0 рендерит для
+# контроллера `imagePullPolicy: IfNotPresent`, а поля `sidecarImage.pullPolicy`
+# в values чарта нет (чарт его не поддерживает) — не выдумываем; sidecar в подах
+# БД наследует `imagePullPolicy: IfNotPresent` из Cluster (`db-cluster.yaml`),
+# проверено по pod keycloak-db-2: init-контейнер plugin-barman-cloud —
+# `imagePullPolicy=IfNotPresent`.
 sidecarImage:
   registry: 192.168.88.210:5000
   repository: cloudnative-pg/plugin-barman-cloud-sidecar
