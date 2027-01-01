@@ -111,10 +111,13 @@
 - [x] 4.5 `openspec validate --all --strict` → чистый; коммит в ветке
   `fix/otel-logs-loki-label-fallback`. **Выполнено**: 23 passed, 0 failed;
   коммит — см. `git log` ветки.
-- [ ] 4.6 После подтверждения оператора/мержа PR — архивировать change
+- [x] 4.6 После подтверждения оператора/мержа PR — архивировать change
   (`openspec archive fix-otel-logs-loki-label-fallback`), канон
   `openspec/specs/observability/centralized-telemetry/spec.md` обновлён,
   change перемещён в `openspec/changes/archive/`.
+  **Выполнено** (01.01.2027): оператор подтвердил архивирование; канон
+  обновлён (+1 требование), change в
+  `openspec/changes/archive/2027-01-01-fix-otel-logs-loki-label-fallback/`.
 
 ## Workflow follow-up
 
