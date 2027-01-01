@@ -100,6 +100,19 @@
 - [x] 4.3 `openspec validate --all --strict` чистый; коммит в ветке
   `fix/valkey-exporter-throttling-and-alert-pod`. **Выполнено**: `openspec
   validate --all --strict` — passed, 0 failed; коммит в ветке.
-- [ ] 4.4 Архивировать change (`openspec archive
+- [x] 4.4 Архивировать change (`openspec archive
   fix-valkey-exporter-throttling-and-alert-pod`) после подтверждения
   оператора/мержа PR — обновляет канон `openspec/specs/observability/alerting-resilience/spec.md`.
+  **Выполнено**: PR
+  [#50](https://github.com/rupreht/homelab-k8s/pull/50) влит в `main`
+  (merge commit `908fbd5`, 2026-12-24T16:35:18Z); `openspec archive
+  fix-valkey-exporter-throttling-and-alert-pod --yes` перенёс change в
+  `openspec/changes/archive/2027-01-01-fix-valkey-exporter-throttling-and-alert-pod`,
+  в канон `openspec/specs/observability/alerting-resilience/spec.md` добавлено
+  требование «CPU-лимит vmstorage исключает постоянный throttling»;
+  `openspec validate --all --strict` — `Totals: 23 passed, 0 failed (23 items)`.
+  Требование change про Telegram-шаблон в канон не переносилось — оно исключено
+  change'ом `remove-alertmanager-telegram` (шаблон удалён), в канон перенесено
+  только требование по `vmstorage`. Откат из design.md (`git revert` +
+  `kubectl apply`) отдельной проверкой не проверялся (причина: изменение
+  конфигурационное и обратимое, PR уже влит в `main`).
