@@ -121,6 +121,7 @@ tempo 1.24.4).
 | Debian | **13.8** | [`usb-install-debian.md`](usb-install-debian.md), [`images/onprem/preseed.cfg`](../images/onprem/preseed.cfg), [`images/onprem/build.sh`](../images/onprem/build.sh), [`images/cloud/build.sh`](../images/cloud/build.sh) | [`debian.org`](https://www.debian.org/releases/trixie/) |
 | MikroTik RouterOS | **7.25.3** | [`mikrotik/README.md`](../mikrotik/README.md) | [`mikrotik.com/download`](https://mikrotik.com/download) (проверено на роутере 24.12.2026: `7.25.3` — up to date) |
 | OpenSpec CLI — dev-инструмент, на ноды не ставится | **2.4.1** | [`sdd.md`](sdd.md) | [`@fission-ai/openspec`](https://www.npmjs.com/package/@fission-ai/openspec) |
+| MinIO Client (`mc`) — dev-инструмент, на ноды не ставится | **RELEASE.2025-08-13T08-35-41Z** | [`k8s/backup/README.md`](../k8s/backup/README.md) («Предварительные требования», п. 4), [`k8s/keycloak/README.md`](../k8s/keycloak/README.md), журнал 01.01.2027 | [`dl.min.io/client/mc/release`](https://dl.min.io/client/mc/release/) (официальный источник MinIO; бинарник `mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z`, sha256 `a877fd0c183409da9f20f9d6e1811987298bbbca1aa03428eebdffba79fb9445`) |
 | Valkey-оператор (самообслуживание Valkey; HA без шардирования — `standalone` + `replicas`, operator failover) | **0.7.0** | [`k8s/valkey/operator-values.yaml`](../k8s/valkey/operator-values.yaml), [`k8s/valkey/examples/valkey.yaml`](../k8s/valkey/examples/valkey.yaml), [`k8s/valkey/examples/valkey-ha.yaml`](../k8s/valkey/examples/valkey-ha.yaml), [`images/common/images.list`](../images/common/images.list), [`images/onprem/build.sh`](../images/onprem/build.sh) (`CHART_VALKEY_OPERATOR`), [`images/cloud/scripts/05-assets.sh`](../images/cloud/scripts/05-assets.sh) | [`hyperspike/valkey-operator`](https://github.com/hyperspike/valkey-operator/releases/tag/v0.7.0) |
 
 > **Оформление таблицы.** «Версия в репозитории» — одна версия пина единым
@@ -2404,8 +2405,27 @@ keycloak-db-daily` (`status.lastCheckTime: 2027-01-01T01:53:09Z`); поды
 восстановления секрета `keycloak-db-test-2` → `completed`,
 `LastBackupSucceeded=True`; БД и IdP работают (поды `Running`, `restarts=0`,
 `pg_stat_replication` — `streaming/quorum`, логи Keycloak за 10 мин без ошибок
-соединений). Runbook, восстановление (в т.ч. потеря кворума нод) и риски —
-[`../k8s/backup/README.md`](../k8s/backup/README.md).
+соединений). Плановый запуск по расписанию ещё не наступал: оператор CNPG
+запланировал первый — `next: 2027-01-02T00:00:00Z` (`kubectl -n cnpg-system logs
+deploy/cnpg-cloudnative-pg | grep 'Next backup schedule'`); логи оператора
+CNPG за период проверки (`--since=30m | grep -iE 'error|fail|warn'`) — пусто.
+
+**Повторные проверки по ревью (01.01.2027, 02:05 UTC):** окно сбоя повторено с
+временно испорченным `SECRET_KEY`: во время окна IdP отвечал
+(`curl -sk -o /dev/null -w '%{http_code}' --resolve
+sso.homelab.lan:443:192.168.88.211
+https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration` →
+`200`), поды `keycloak-*`/`keycloak-db-*` `Running`, `restarts=0`, `startTime`
+те же, `currentPrimary=keycloak-db-2`, `SELECT 1` → `1`;
+`Backup keycloak-db-test-outage` → `phase: failed`, `error: exit status 1`,
+`LastBackupSucceeded=False`; после восстановления секрета
+`Backup keycloak-db-test-3` → `completed`, `LastBackupSucceeded=True`;
+данные `minio-root` не изменились (sha256/resourceVersion те же), данные
+`keycloak-db-backup` восстановлены побайтово (sha256 совпадает). Шаблон
+манифеста восстановления `keycloak-db-restore` (`k8s/backup/README.md`) проверен
+`kubectl apply --dry-run=server -f -` → `cluster.postgresql.cnpg.io/keycloak-db-restore
+created (server dry run)`. Runbook, восстановление (в т.ч. потеря кворума нод)
+и риски — [`../k8s/backup/README.md`](../k8s/backup/README.md).
 
 ## 5. Как проверить самому
 

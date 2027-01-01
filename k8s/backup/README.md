@@ -122,28 +122,44 @@ kubectl apply -f k8s/backup/minio.yaml
 ### 3. Секреты MinIO (вне git, только shell-переменные)
 
 Root-креды генерируются случайно и не записываются в файлы/репозиторий;
-`keycloak-db-backup` получает те же значения (design D3):
+`keycloak-db-backup` получает те же значения из существующего `minio-root`
+(design D3). Блоки ниже — **create-if-missing**: существующие секреты не
+перезаписываются, повторный запуск безопасен (ничего не меняет):
 
 ```bash
-export MINIO_ROOT_USER="$(openssl rand -hex 16)"
-export MINIO_ROOT_PASSWORD="$(openssl rand -hex 24)"
+if ! kubectl -n backup get secret minio-root >/dev/null 2>&1; then
+  MINIO_ROOT_USER="$(openssl rand -hex 16)"
+  MINIO_ROOT_PASSWORD="$(openssl rand -hex 24)"
+  kubectl -n backup create secret generic minio-root \
+    --from-literal=MINIO_ROOT_USER="$MINIO_ROOT_USER" \
+    --from-literal=MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  unset MINIO_ROOT_USER MINIO_ROOT_PASSWORD
+else
+  echo "secret backup/minio-root уже существует — не перезаписывается"
+fi
 
-kubectl -n backup create secret generic minio-root \
-  --from-literal=MINIO_ROOT_USER="$MINIO_ROOT_USER" \
-  --from-literal=MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl -n keycloak create secret generic keycloak-db-backup \
-  --from-literal=ACCESS_KEY="$MINIO_ROOT_USER" \
-  --from-literal=SECRET_KEY="$MINIO_ROOT_PASSWORD" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-unset MINIO_ROOT_PASSWORD
+if ! kubectl -n keycloak get secret keycloak-db-backup >/dev/null 2>&1; then
+  MINIO_ROOT_USER="$(kubectl -n backup get secret minio-root \
+    -o jsonpath='{.data.MINIO_ROOT_USER}' | base64 -d)"
+  MINIO_ROOT_PASSWORD="$(kubectl -n backup get secret minio-root \
+    -o jsonpath='{.data.MINIO_ROOT_PASSWORD}' | base64 -d)"
+  kubectl -n keycloak create secret generic keycloak-db-backup \
+    --from-literal=ACCESS_KEY="$MINIO_ROOT_USER" \
+    --from-literal=SECRET_KEY="$MINIO_ROOT_PASSWORD" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  unset MINIO_ROOT_USER MINIO_ROOT_PASSWORD
+else
+  echo "secret keycloak/keycloak-db-backup уже существует — не перезаписывается"
+fi
 ```
 
 Секрет `minio-root` должен существовать до старта пода MinIO (иначе
-`CreateContainerConfigError`). Повторный запуск команд идемпотентен, но
-перегенерирует креды — существующие секреты не перезаписывайте без нужды.
+`CreateContainerConfigError`). **Ротация кредов (только осознанно):**
+`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` передаются в под MinIO как env и не
+перечитываются на лету — после смены кредов выполните
+`kubectl -n backup rollout restart deploy/minio` и обновите значения в
+`keycloak-db-backup`, иначе бэкапы начнут падать с `SignatureDoesNotMatch`.
 
 ### 4. Создать бакет `keycloak-db`
 
@@ -206,8 +222,9 @@ kubectl -n keycloak get backups
 kubectl -n keycloak get cluster keycloak-db \
   -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}: {.message}){"\n"}{end}'
 
-# тестовый Backup вручную (идемпотентно через apply/create)
-kubectl -n keycloak create -f - <<'EOF'
+# тестовый Backup вручную (идемпотентно: apply с фиксированным именем;
+# повторный запуск → unchanged, уже завершённый Backup не перезапускается)
+kubectl -n keycloak apply -f - <<'EOF'
 apiVersion: postgresql.cnpg.io/v1
 kind: Backup
 metadata:
@@ -220,8 +237,9 @@ spec:
 EOF
 
 # WAL: переключение сегмента на primary и появление объекта в бакете
-kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.currentPrimary}{"\n"}'
-kubectl -n keycloak exec keycloak-db-2 -c postgres -- \
+PRIMARY="$(kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.currentPrimary}')"
+echo "$PRIMARY"
+kubectl -n keycloak exec "$PRIMARY" -c postgres -- \
   psql -U postgres -d keycloak -tAc "SELECT pg_switch_wal();"
 $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
 ```
@@ -285,15 +303,38 @@ $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
   `startTime` не изменились (`keycloak-db-2` `2026-12-26T18:00:07Z`,
   `keycloak-db-1` `2026-12-26T19:41:35Z`, `keycloak-67fb9fd967-dz47l`
   `2026-12-26T19:37:33Z`), `currentPrimary=keycloak-db-2`, логи Keycloak за
-  10 минут без ошибок соединений с БД.
+  10 минут без ошибок соединений с БД;
+- плановый запуск по расписанию ещё не наступал (первый — 02.01.2027 00:00
+  UTC): `kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg | grep 'Next
+  backup schedule'` → `next: 2027-01-02T00:00:00Z`; создание расписания
+  подтверждено `kubectl -n keycloak get scheduledbackup keycloak-db-daily`
+  (`schedule: 0 0 0 * * *`, `status.lastCheckTime: 2027-01-01T01:53:09Z`), а
+  работоспособность бэкапа — ручными `Backup` → `completed`; логи оператора
+  CNPG за период проверки (`kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg
+  --since=30m | grep -iE 'error|fail|warn'`) — пусто;
+- повтор окна «хранилище недоступно» (02:05 UTC, временно испорченный
+  `SECRET_KEY`): во время окна IdP отвечал
+  (`curl -sk -o /dev/null -w '%{http_code}' --resolve
+  sso.homelab.lan:443:192.168.88.211
+  https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration` →
+  `200`), поды `keycloak-*`/`keycloak-db-*` `Running`, `restarts=0`,
+  `startTime` те же, `currentPrimary=keycloak-db-2`, `SELECT 1` → `1`;
+  `Backup keycloak-db-test-outage` → `failed` (`error: exit status 1`),
+  `LastBackupSucceeded=False`; после восстановления секрета
+  `Backup keycloak-db-test-3` → `completed`, `LastBackupSucceeded=True`;
+  `minio-root` не изменялся (sha256/resourceVersion те же), данные
+  `keycloak-db-backup` восстановлены побайтово (sha256 совпадает);
+- шаблон манифеста восстановления (`keycloak-db-restore`, см. ниже) проверен
+  `kubectl apply --dry-run=server -f -` (01.01.2027) → `cluster.postgresql.cnpg.io/keycloak-db-restore
+  created (server dry run)`.
 
 ## Восстановление keycloak-db из бэкапа
 
 Бэкапы хранятся в бакете `keycloak-db` (basebackup + WAL). Процедура —
 ручная, выполняется оператором (тестовое восстановление в рамках change не
-выполнялось — только проверка синтаксиса манифеста `--dry-run=server`).
+выполнялось — проверен только синтаксис манифеста `--dry-run=server`).
 
-### Обычное восстановление (потерян/повреждён primary или оба инстанса)
+### Обычное восстановление (в новый кластер keycloak-db-restore)
 
 1. Убедиться, что MinIO и бэкапы доступны:
 
@@ -313,32 +354,25 @@ $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
    kubectl -n keycloak scale deployment/keycloak --replicas=0
    ```
 
-3. Удалить повреждённый кластер и его PVC (тома `topolvm-thin-retain`
-   сохраняют LV до ручной очистки; восстановление идёт в новые тома):
-
-   ```bash
-   kubectl -n keycloak delete cluster keycloak-db
-   kubectl -n keycloak delete pvc -l cnpg.io/cluster=keycloak-db
-   ```
-
-   `ScheduledBackup keycloak-db-daily` и Secret `keycloak-db-backup` не
-   удалять — расписание продолжит работать после восстановления.
-
-4. Применить разовый манифест восстановления (имя кластера — `keycloak-db`,
-   чтобы Keycloak продолжил ходить на `keycloak-db-rw`; `bootstrap.recovery.
-   source` ссылается на `externalClusters` с тем же barman-хранилищем).
-   Манифест проверен `kubectl apply --dry-run=server` (01.01.2027, создаётся
-   `keycloak-db-restore`/аналогичный объект без ошибок):
+3. Восстановить БД в **новый** кластер `keycloak-db-restore` (существующий
+   повреждённый `keycloak-db` и его PVC не трогаем — остаются для разбора и
+   отката). Манифест ниже читает бэкап из старого barman-каталога
+   (`externalClusters.serverName: keycloak-db`), а новые бэкапы восстановленного
+   кластера пишет в отдельный префикс
+   (`spec.backup.barmanObjectStore.serverName: keycloak-db-restore`), чтобы не
+   конфликтовать со старым кластером. Манифест проверен
+   `kubectl apply --dry-run=server` (01.01.2027):
+   `cluster.postgresql.cnpg.io/keycloak-db-restore created (server dry run)`:
 
    ```bash
    cat <<'EOF' > /tmp/keycloak-db-recovery.yaml
    apiVersion: postgresql.cnpg.io/v1
    kind: Cluster
    metadata:
-     name: keycloak-db
+     name: keycloak-db-restore
      namespace: keycloak
      labels:
-       app.kubernetes.io/name: keycloak-db
+       app.kubernetes.io/name: keycloak-db-restore
        app.kubernetes.io/part-of: homelab
    spec:
      instances: 2
@@ -373,7 +407,7 @@ $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
        barmanObjectStore:
          destinationPath: s3://keycloak-db/
          endpointURL: http://minio.backup.svc.cluster.local:9000
-         serverName: keycloak-db
+         serverName: keycloak-db-restore
          s3Credentials:
            accessKeyId:
              name: keycloak-db-backup
@@ -401,21 +435,34 @@ $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
    EOF
    kubectl apply --dry-run=server -f /tmp/keycloak-db-recovery.yaml
    kubectl apply -f /tmp/keycloak-db-recovery.yaml
-   kubectl -n keycloak wait --for=condition=Ready cluster/keycloak-db --timeout=600s
+   kubectl -n keycloak wait --for=condition=Ready cluster/keycloak-db-restore --timeout=600s
    kubectl -n keycloak get pods -o wide
    ```
 
-   Ожидаемо: оба пода `keycloak-db-*` `1/1 Running` (по одному на
+   Ожидаемо: оба пода `keycloak-db-restore-*` `1/1 Running` (по одному на
    `nuc1`/`nuc2`), `Cluster in healthy state`, `currentPrimary` выбран; CNPG
-   восстановил basebackup и догнал WAL из бакета. Точный момент восстановления
-   (PITR) задаётся `spec.bootstrap.recovery.recoveryTarget` (см.
+   восстановил basebackup и догнал WAL из бакета (из `externalClusters`),
+   новые бэкапы пишутся в префикс `keycloak-db-restore/`. Точный момент
+   восстановления (PITR) задаётся `spec.bootstrap.recovery.recoveryTarget` (см.
    `kubectl explain cluster.spec.bootstrap.recovery.recoveryTarget`).
 
-5. Проверить данные и вернуть IdP:
+4. Проверить восстановленные данные:
 
    ```bash
-   kubectl -n keycloak exec keycloak-db-1 -c postgres -- \
+   kubectl -n keycloak get cluster keycloak-db-restore
+   kubectl -n keycloak exec keycloak-db-restore-1 -c postgres -- \
      psql -U postgres -d keycloak -tAc 'SELECT count(*) FROM user_entity'
+   ```
+
+   Ожидаемо: `Cluster in healthy state`, поды `keycloak-db-restore-*`
+   `Running`; `user_entity` возвращает число пользователей (на 01.01.2027 —
+   `2`).
+
+5. Переключить IdP на восстановленный кластер (`keycloak-db-restore-rw`) и
+   вернуть под:
+
+   ```bash
+   kubectl -n keycloak set env deployment/keycloak KC_DB_URL_HOST=keycloak-db-restore-rw
    kubectl -n keycloak scale deployment/keycloak --replicas=1
    kubectl -n keycloak rollout status deployment/keycloak --timeout=180s
    curl -fsS -o /dev/null -w '%{http_code}\n' \
@@ -423,11 +470,25 @@ $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
      https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration
    ```
 
-   Ожидаемо: `user_entity` возвращает число пользователей (на 01.01.2027 —
-   `2`); под IdP `1/1 Running`; discovery — `200`.
+   Ожидаемо: под IdP `1/1 Running`; discovery — `200`. `kubectl set env`
+   меняет живой Deployment; для постоянной работы обновите `KC_DB_URL_HOST` в
+   `k8s/keycloak/deployment.yaml` и `database.hostname` в
+   `k8s/keycloak/values.yaml` (или выполните восстановление под каноническим
+   именем `keycloak-db`, удалив повреждённый кластер и заменив
+   `metadata.name` в манифесте выше). `ScheduledBackup keycloak-db-daily`
+   относится к имени `keycloak-db`: для `keycloak-db-restore` обновите
+   `spec.cluster.name` или создайте отдельный `ScheduledBackup`.
 
-   После восстановления кластер создан с `bootstrap.recovery`; дальнейшие
-   правки — через `kubectl apply` (bootstrap применяется только при создании
+6. После проверки удалить повреждённый `keycloak-db` и его PVC (данные старого
+   тома не нужны; `topolvm-thin-retain` сохраняет LV до ручной очистки):
+
+   ```bash
+   kubectl -n keycloak delete cluster keycloak-db
+   kubectl -n keycloak delete pvc -l cnpg.io/cluster=keycloak-db
+   ```
+
+   Восстановленный кластер создан с `bootstrap.recovery`; дальнейшие правки —
+   через `kubectl apply` (bootstrap применяется только при создании
    кластера) — перед возвратом к штатному `k8s/keycloak/db-cluster.yaml`
    проверьте `kubectl apply --dry-run=server` и статус кластера.
 
@@ -447,13 +508,14 @@ $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
 2. Проверить MinIO: `kubectl -n backup get pods` — под на `nuc2` `1/1 Running`
    (после возврата ноды PVC `minio-data` подхватывается на `nuc2`), health
    `200`, в бакете есть basebackup и WAL.
-3. Выполнить «Обычное восстановление» (шаги 2–5 выше).
+3. Выполнить «Обычное восстановление» (шаги 2–5 выше: остановка IdP,
+   восстановление в `keycloak-db-restore` с переключением IdP).
 4. **Важно:** если `nuc2` потеряна безвозвратно (или повреждён её LV
    `minio-data`), бэкапы в этом хранилище потеряны — восстановление из них
    невозможно (см. «Ограничения и риски»). Если потеряна только одна нода
    (кворум 2/3 сохранён), CNPG сам восстанавливает реплику с primary, MinIO
-   при потере `nuc2` временно недоступен до её возврата, а primary
-   `keycloak-db-2` на `nuc1` продолжает обслуживать IdP.
+   при потере `nuc2` временно недоступен до её возврата, а primary на `nuc1`
+   (на 01.01.2027 — `keycloak-db-2`) продолжает обслуживать IdP.
 
 ## Ограничения и риски
 
@@ -480,7 +542,8 @@ $MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
   возможное улучшение.
 - **Ёмкость.** PVC 10Gi, retention `30d`; бэкапы Keycloak небольшие (<1Gi),
   но при росте объёма следить за заполнением
-  (`mc --config-dir /tmp/mc-minio du local/keycloak-db`).
+  (`$MC --config-dir /tmp/mc-minio du local/keycloak-db`, `MC` — из раздела
+  «Проверка»).
 
 ## Диагностика
 

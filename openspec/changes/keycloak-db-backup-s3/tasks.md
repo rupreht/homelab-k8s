@@ -90,7 +90,10 @@
       по сгенерированным значениям пуст. Факт: `/opt/homebrew/bin/mc` на рабочей
       машине — Midnight Commander, поэтому MinIO Client взят официальным релизом
       `mc RELEASE.2025-08-13T08-35-41Z` (GitHub release, sha256 `a877fd0c…`) во
-      `/tmp/mc-minio-bin/` (вне репозитория).
+      `/tmp/mc-minio-bin/` (вне репозитория). В README команды создания секретов
+      переведены на create-if-missing: повторный запуск выводит «уже
+      существует — не перезаписывается», resourceVersion живых секретов не
+      меняется (проверено 01.01.2027, секреты не перегенерированы).
 
 ## 3. Бэкапы кластера keycloak-db
 
@@ -114,7 +117,10 @@
       k8s/keycloak/db-cluster.yaml` → `cluster.postgresql.cnpg.io/keycloak-db
       configured (server dry run)`, `scheduledbackup.postgresql.cnpg.io/keycloak-db-daily
       created (server dry run)` (с warning оператора о deprecation
-      `barmanObjectStore` до CNPG 1.32.0).
+      `barmanObjectStore` до CNPG 1.32.0). `design.md` D4/D5 актуализированы:
+      `spec.backup` — только `barmanObjectStore` + `retentionPolicy`, расписание —
+      `ScheduledBackup keycloak-db-daily` (с указанием причины — отсутствие
+      `spec.backup.schedule` в CRD CNPG 1.31.0).
 - [x] 3.2 Применить и убедиться, что кластер не рестартует и бэкап запускается:
       `kubectl apply -f k8s/keycloak/db-cluster.yaml`; создать тестовый
       `Backup` (`kubectl -n keycloak create -f` с `method: barmanObjectStore`) или
@@ -133,7 +139,18 @@
       (40MiB); условие кластера `LastBackupSucceeded=True (Backup was
       successful)`; поды `keycloak-db-1`/`keycloak-db-2` — `restarts=0`,
       `startTime` `2026-12-26T19:41:35Z`/`2026-12-26T18:00:07Z` (те же),
-      `currentPrimary=keycloak-db-2` (тот же).
+      `currentPrimary=keycloak-db-2` (тот же). Плановый запуск по расписанию
+      ещё не наступал (первый — 02.01.2027 00:00 UTC): `kubectl -n cnpg-system
+      logs deploy/cnpg-cloudnative-pg | grep 'Next backup schedule'` →
+      `next: 2027-01-02T00:00:00Z`; доказано созданием `ScheduledBackup
+      keycloak-db-daily` (`schedule: 0 0 0 * * *`,
+      `status.lastCheckTime: 2027-01-01T01:53:09Z`) и ручным `Backup
+      keycloak-db-test-1` → `completed`. Логи оператора CNPG за период
+      проверки (`kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg
+      --since=30m | grep -iE 'error|fail|warn'`) — пусто; в логах пода
+      `keycloak-db-1` только ожидаемые `SignatureDoesNotMatch` во время
+      теста с испорченным `SECRET_KEY` и `Completed barman-cloud-backup`
+      после восстановления.
 - [x] 3.3 Проверить архивирование WAL: на primary выполнить
       `SELECT pg_switch_wal();` (`kubectl exec`/`kubectl cnpg psql`), убедиться,
       что сегмент появился в бакете. Проверка: `mc ls --recursive
@@ -162,7 +179,22 @@
       `keycloak-*`, `keycloak-db-*` — `1/1 Running`, `restarts=0`, `startTime`
       не изменились, `currentPrimary=keycloak-db-2`, `SELECT 1` отвечает,
       `pg_stat_replication` — `keycloak-db-1|streaming|quorum`, логи Keycloak за
-      10 минут без ошибок соединений с БД.
+      10 минут без ошибок соединений с БД. Повтор окна «хранилище недоступно»
+      (01.01.2027, 02:05 UTC; временно испорчен `SECRET_KEY`, исходные значения
+      сохранены в shell-переменных): во время окна IdP отвечал
+      (`curl -sk -o /dev/null -w '%{http_code}' --resolve
+      sso.homelab.lan:443:192.168.88.211
+      https://sso.homelab.lan/realms/homelab/.well-known/openid-configuration`
+      → `200`), поды `keycloak-*`/`keycloak-db-*` `Running`, `restarts=0`,
+      `startTime` не изменились, `currentPrimary=keycloak-db-2`, `SELECT 1` →
+      `1`; `Backup keycloak-db-test-outage` (создан 02:05:26Z) → `phase:
+      failed`, `error: exit status 1`, `LastBackupSucceeded=False
+      (LastBackupFailed: exit status 1)`; после восстановления секрета
+      `Backup keycloak-db-test-3` (02:05:30Z) → `phase: completed`,
+      `LastBackupSucceeded=True (Backup was successful)`. Данные секретов:
+      `minio-root` не изменялся (sha256/resourceVersion до/после совпадают),
+      данные `keycloak-db-backup` восстановлены побайтово (sha256 до/после
+      совпадает).
 
 ## 4. Документация (Definition of Done)
 
@@ -185,11 +217,38 @@
       восстановления проверен `kubectl apply --dry-run=server`. Обновлён
       `k8s/keycloak/README.md`: таблица файлов, предусловия (MinIO/секрет/бакет),
       секция «Бэкапы БД IdP», проверки бэкапов и факт 01.01.2027, ограничения.
+      Дополнено по ревью: тестовый `Backup` в README — идемпотентный `apply`
+      с фиксированным именем (повторный `apply` → `unchanged`, backup не
+      перезапускается); создание секретов `minio-root`/`keycloak-db-backup` —
+      create-if-missing (повторный запуск выводит «уже существует — не
+      перезаписывается», resourceVersion секретов не меняется; добавлена
+      заметка о ротации: `kubectl -n backup rollout restart deploy/minio` +
+      обновление `keycloak-db-backup`); проверка WAL в README берёт primary из
+      `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.status.currentPrimary}'`
+      и делает `exec` в него (проверено: `primary=keycloak-db-2`,
+      `pg_switch_wal()` → `11/F3003B48`); `mc` в обоих README — через
+      пинованный бинарник `MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z`
+      (ссылка на шаг установки в `k8s/backup/README.md`). Раздел восстановления
+      переработан: манифест создаёт новый кластер `keycloak-db-restore`
+      (не конфликтует с существующим `keycloak-db`; читает старый barman-каталог
+      `externalClusters.serverName: keycloak-db`, пишет в новый префикс
+      `spec.backup.serverName: keycloak-db-restore`), затем IdP переключается
+      на `keycloak-db-restore-rw`. Точный YAML из README проверен
+      `kubectl apply --dry-run=server -f - < /tmp/readme-recovery.yaml` (YAML
+      извлечён из README) → `cluster.postgresql.cnpg.io/keycloak-db-restore
+      created (server dry run)` (с ожидаемым warning о deprecation
+      `barmanObjectStore` до CNPG 1.32.0).
 - [x] 4.2 Обновить `docs/plan.md` (компонент backup/MinIO, LB-адрес
       `192.168.88.215`, IP-план, «Что развёрнуто») и `docs/versions.md` (пин
       MinIO: версия/тег/дайджест, раздел «Пины» + запись журнала с фактическим
       выводом проверки). Проверка: компоненты и пины отражены в обоих файлах;
       `openspec validate --all --strict` → passed, 0 failed.
+      **Выполнено (ревью)**: в таблицу «Пины» `docs/versions.md` добавлена
+      строка dev-инструмента `MinIO Client (mc)` — `RELEASE.2025-08-13T08-35-41Z`
+      (официальный источник `dl.min.io/client/mc/release`, sha256 бинарника
+      `a877fd0c…`); в журнал `2027-01-01` добавлены повторные проверки
+      (расписание `next: 2027-01-02T00:00:00Z`, логи оператора пусты, повтор окна
+      отказа с IdP `200`, dry-run восстановления, секреты не перегенерированы).
       **Выполнено** (01.01.2027): `docs/plan.md` — абзац в «Текущем состоянии»,
       строка «Бэкапы БД IdP (MinIO)» в «Что развёрнуто», LB-IP `192.168.88.215`
       в IP-плане, `backup/` в структуре репозитория; `docs/versions.md` — пин

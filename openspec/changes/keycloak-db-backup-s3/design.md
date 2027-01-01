@@ -120,27 +120,61 @@ backup:
         name: keycloak-db-backup
         key: SECRET_KEY
   retentionPolicy: "30d"
-  schedule: "0 0 * * *"   # ежедневный базовый бэкап в 00:00
+```
+
+**Причина отсутствия `schedule` в `spec.backup`:** в CRD CNPG 1.31.0
+(`clusters.postgresql.cnpg.io`) поле `spec.backup.schedule` отсутствует —
+`kubectl apply` падает с `strict decoding error: unknown field
+"spec.backup.schedule"` (фактически в `spec.backup` только `barmanObjectStore`,
+`retentionPolicy`, `target`, `volumeSnapshot`). Расписание базовых бэкапов
+задаётся отдельным CRD `ScheduledBackup` (`postgresql.cnpg.io/v1`), документ
+добавляется в тот же `k8s/keycloak/db-cluster.yaml`:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: keycloak-db-daily
+  namespace: keycloak
+spec:
+  schedule: "0 0 0 * * *"   # robfig cron с обязательными секундами: ежедневно 00:00
+  cluster:
+    name: keycloak-db
+  method: barmanObjectStore
+  backupOwnerReference: cluster
 ```
 
 CNPG применяет `backup` динамически — рестарт postgres-подов не требуется
 (проверить: поды `keycloak-db-*` не пересоздавались, `currentPrimary` не
-менялся). `serverName` обязателен для barman-каталога в S3.
+менялся). `serverName` обязателен для barman-каталога в S3. Оператор CNPG
+1.31.0 выдаёт warning о deprecation нативного `barmanObjectStore` (удаление в
+1.32.0); миграция на `plugin-barman-cloud` — отдельный change.
 
 ### 5. Проверка (критерий успеха)
 
+- `kubectl -n keycloak get scheduledbackup keycloak-db-daily -o yaml` —
+  расписание создано (`schedule: 0 0 0 * * *`, `method: barmanObjectStore`,
+  `backupOwnerReference: cluster`, есть `status.lastCheckTime`), оператор
+  запланировал первый запуск (`Next backup schedule`).
 - `kubectl -n keycloak get backups` — объект `Backup` в `phase: completed`
-  (тестовый `Backup` CR + плановый бэкап).
+  (тестовый `Backup` CR; плановый Backup должен появиться после первого
+  запуска `ScheduledBackup` в 00:00).
 - `kubectl -n keycloak get cluster keycloak-db -o yaml` — условие `Backup`
-  без ошибок.
+  без ошибок (`LastBackupSucceeded=True`, `ContinuousArchiving=True`).
+- Логи оператора CNPG (`kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg`)
+  — без ошибок бэкапа/архивирования (`Next backup schedule` показывает
+  ближайший запуск).
 - Объекты в бакете: `mc ls local/keycloak-db` (LAN-адрес MinIO) — префикс
   `keycloak-db/` с basebackup и `wals/`.
 - WAL: `SELECT pg_switch_wal()` на primary → сегмент появляется в бакете.
 - Ошибка: при неверных учётных данных (временная порча секрета
-  `keycloak-db-backup`) `Backup` в `phase: failed` / условие с ошибкой;
-  после восстановления секрета новый `Backup` — `completed`.
+  `keycloak-db-backup`) `Backup` в `phase: failed` / условие с ошибкой, при
+  этом IdP и БД работают; после восстановления секрета новый `Backup` —
+  `completed`.
 - Тестовое восстановление: процедура документируется в `k8s/backup/README.md`
-  (включая «потеря кворума нод»), выполняется оператором вручную.
+  (включая «потеря кворума нод»), манифест восстановления в новый кластер
+  `keycloak-db-restore` проверен `kubectl apply --dry-run=server`, само
+  восстановление выполняется оператором вручную.
 
 ## Risks / Trade-offs
 
@@ -174,9 +208,12 @@ CNPG применяет `backup` динамически — рестарт postg
    Deployment, Service LB `.215`).
 3. Создать секреты `minio-root` (ns `backup`) и `keycloak-db-backup`
    (ns `keycloak`) по инструкции README; создать бакет `keycloak-db`.
-4. `kubectl apply -f k8s/keycloak/db-cluster.yaml` (добавляется `spec.backup`).
-5. Проверка: тестовый `Backup` → `phase: completed`, WAL-сегмент в бакете,
-   ошибка доступа наблюдаема и восстановление секрета возвращает `completed`.
+4. `kubectl apply -f k8s/keycloak/db-cluster.yaml` (добавляются `spec.backup`
+   и `ScheduledBackup keycloak-db-daily`).
+5. Проверка: `ScheduledBackup` создан (первый плановый запуск — 00:00),
+   тестовый `Backup` → `phase: completed`, WAL-сегмент в бакете, ошибка доступа
+   наблюдаема (IdP при этом отвечает) и восстановление секрета возвращает
+   `completed`.
 6. Документация: `k8s/backup/README.md`, `k8s/keycloak/README.md`,
    `docs/plan.md`, `docs/versions.md`.
 

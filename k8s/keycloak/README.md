@@ -64,7 +64,9 @@ OIDC-провайдер лаборатории: канонический адр�
    `192.168.88.215`), бакет `keycloak-db` создан (`mc`), Secret
    `keycloak-db-backup` (ns `keycloak`, ключи `ACCESS_KEY`/`SECRET_KEY` — root-креды
    MinIO) создан вручную (в git секрета нет). Без этого `spec.backup` в
-   `db-cluster.yaml` создаст кластер, но бэкапы будут падать.
+   `db-cluster.yaml` создаст кластер, но бэкапы будут падать. MinIO Client
+   `mc` (пин `RELEASE.2025-08-13T08-35-41Z`, путь/установка — `../backup/README.md`,
+   «Предварительные требования», п. 4; в Homebrew `mc` — Midnight Commander).
 
 ## Установка
 
@@ -176,10 +178,11 @@ kubectl -n keycloak create secret generic keycloak-db-backup \
   --from-literal=SECRET_KEY='<MINIO_ROOT_PASSWORD>' \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# 3) бакет keycloak-db (MinIO Client, временный конфиг вне репозитория)
-mc --config-dir /tmp/mc-minio alias set local http://192.168.88.215:9000 \
+# 3) бакет keycloak-db (MinIO Client из ../backup/README.md, временный конфиг вне репозитория)
+MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z
+$MC --config-dir /tmp/mc-minio alias set local http://192.168.88.215:9000 \
   '<MINIO_ROOT_USER>' '<MINIO_ROOT_PASSWORD>'
-mc --config-dir /tmp/mc-minio mb --ignore-existing local/keycloak-db
+$MC --config-dir /tmp/mc-minio mb --ignore-existing local/keycloak-db
 
 # 4) кластер БД с spec.backup и расписанием ScheduledBackup
 kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml
@@ -296,7 +299,8 @@ kubectl -n keycloak get scheduledbackup keycloak-db-daily
 kubectl -n keycloak get backups
 kubectl -n keycloak get cluster keycloak-db \
   -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}: {.message}){"\n"}{end}'
-mc --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
+MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z
+$MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
 ```
 
 Ожидаемо:
