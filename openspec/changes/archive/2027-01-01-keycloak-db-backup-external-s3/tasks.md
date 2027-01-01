@@ -189,3 +189,7 @@
 
 - Обновить `openspec/specs/` (архивация `database-backup`) и заархивировать
   change после проверки DoD — по workflow проекта; коммит, ветка, PR.
+  **Выполнено**: `openspec archive keycloak-db-backup-external-s3 --yes` → канон
+  `openspec/specs/database-backup/spec.md` обновлён (3 MODIFIED требования);
+  change перенесён в `openspec/changes/archive/2027-01-01-keycloak-db-backup-external-s3/`;
+  `openspec validate --all --strict` → `Totals: 22 passed, 0 failed (22 items)`.
