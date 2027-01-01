@@ -18,6 +18,12 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 репозитории» сокращена до одной версии на компонент (у чартов — версия чарта;
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
+**01.01.2027** — новые пины не требуются — change
+`keycloak-db-backup-external-s3`: бэкапы/WAL `keycloak-db` переведены с MinIO
+на внешний S3 `storage.clo.ru` (бакет `s3-user-2938f4-default-bucket`, префикс
+`backups/keycloak-db/`, path-style, gzip), версии чартов/образов не менялись
+(CNPG 1.31.0 / чарт 0.30.0, `plugin-barman-cloud` 0.9.0 / v0.16.0, PostgreSQL
+18.7-system-trixie, MinIO `pgsty/minio` остаётся legacy); ранее
 **01.01.2027** — новый пин — change `keycloak-db-backup-plugin`: CNPG-I плагин
 Barman Cloud — чарт `cnpg/plugin-barman-cloud` **0.9.0** (app **v0.16.0**), образы
 `ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416…` и
@@ -2534,8 +2540,8 @@ error: code = Unknown desc = exit status 1` (jsonpath `{.status.phase}{" "}
 {.status.error}` → `failed rpc error: code = Unknown desc = exit status 1`),
 условие кластера `LastBackupSucceeded` → `False LastBackupFailed`; в
 `kubectl -n keycloak get backups` — строка `keycloak-db-plugin-bad` `plugin`
-`failed`. Secret восстановлен побайтово: sha256 значений `ACCESS_KEY`/
-`SECRET_KEY` до/после совпадают (`89cfbb57…` / `ebe723da…`), `cmp` идентичен,
+`failed`; Secret восстановлен побайтово: sha256 значений `ACCESS_KEY`/
+`SECRET_KEY` до/после совпадают, `cmp` идентичен,
 `resourceVersion` `12258097` → `12321453` (испорчен) → `12321670` (восстановлен).
 После восстановления `Backup keycloak-db-plugin-ok` (`method: plugin`) →
 `phase: completed`, `backupId: 20270101T033655`, `error` пуст, условие
@@ -2549,6 +2555,86 @@ error: code = Unknown desc = exit status 1` (jsonpath `{.status.phase}{" "}
 [`../k8s/databases/README.md`](../k8s/databases/README.md),
 [`../k8s/backup/README.md`](../k8s/backup/README.md),
 [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
+
+### 2027-01-01 — Бэкапы keycloak-db во внешнем S3 storage.clo.ru (`keycloak-db-backup-external-s3`)
+
+Новые пины не требуются: изменение места хранения бэкапов (тот же бакет и креды,
+что у `dev-raspisatr/raspisatr-db`), версии чартов/образов прежние (CNPG 1.31.0 /
+чарт 0.30.0, `plugin-barman-cloud` 0.9.0 / v0.16.0, PostgreSQL 18.7-system-trixie).
+`ObjectStore keycloak-db-s3` (`k8s/keycloak/db-cluster.yaml`) переведён на
+`endpointURL: https://storage.clo.ru`,
+`destinationPath: s3://s3-user-2938f4-default-bucket/backups`,
+`s3AddressingStyle: path`, `data`/`wal` compression `gzip`, `retentionPolicy:
+"30d"`; креды — Secret `keycloak/keycloak-db-backup-s3`
+(`ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION` — те же значения, что
+`dev-raspisatr/raspisatr-db-backup-s3`, вне git). `serverName: keycloak-db`
+остаётся в `Cluster.spec.plugins[0].parameters` → объекты ложатся в
+`backups/keycloak-db/{base,wals}/…` (с `backups/raspisatr-db/…` не пересекается).
+MinIO (`k8s/backup/minio.yaml`) остаётся развёрнутым — в нём старые копии до
+`20270101T033655` и резерв для отката.
+
+Проверка (факт 01.01.2027):
+
+```bash
+kubectl -n keycloak get secret keycloak-db-backup-s3 \
+  -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}{{"\n"}}'
+# ACCESS_KEY_ID ACCESS_SECRET_KEY REGION  (sha256 значений совпадает с dev-raspisatr/raspisatr-db-backup-s3)
+kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml   # configured ×3
+kubectl apply -f k8s/keycloak/db-cluster.yaml                    # configured ×3
+kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.endpointURL}{" "}{.spec.configuration.s3AddressingStyle}{" "}{.spec.retentionPolicy}{"\n"}'
+# s3://s3-user-2938f4-default-bucket/backups https://storage.clo.ru path 30d
+kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}'
+# barman-cloud.cloudnative-pg.io true keycloak-db-s3 keycloak-db
+MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z
+AK="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ACCESS_KEY_ID}' | base64 -d)"
+SK="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ACCESS_SECRET_KEY}' | base64 -d)"
+MC_HOST_clo="https://${AK}:${SK}@storage.clo.ru" $MC ls --recursive clo/s3-user-2938f4-default-bucket/backups/keycloak-db
+# base/20270101T035304/{backup.info,data.tar.gz}, base/20270101T035501/{backup.info,data.tar.gz}, wals/0000000900000012/00000009000000120000000A.gz
+unset AK SK
+```
+
+**Проверено 01.01.2027 (живой кластер):** Secret `keycloak-db-backup-s3`
+создан create-if-missing копированием из `dev-raspisatr/raspisatr-db-backup-s3`
+(ключи `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION`, sha256 значений совпадает,
+`git grep -F` по значениям пуст). `kubectl apply` → все три объекта `configured`;
+`ObjectStore keycloak-db-s3` → `s3://s3-user-2938f4-default-bucket/backups
+https://storage.clo.ru path 30d` (`s3Credentials` —
+`keycloak-db-backup-s3/{ACCESS_KEY_ID,ACCESS_SECRET_KEY,REGION}`, `data=gzip
+wal=gzip`); `spec.plugins[0]` — `barman-cloud.cloudnative-pg.io true
+keycloak-db-s3 keycloak-db`; `ScheduledBackup` — `0 0 0 * * * plugin
+barman-cloud.cloudnative-pg.io`. Поды `keycloak-db-1`/`keycloak-db-2` не
+пересоздавались (`2/2 Running`, `restarts=0`, `startTime`
+`2027-01-01T03:25:22Z`/`2027-01-01T03:25:55Z` те же; `keycloak-67fb9fd967-dz47l`
+`2026-12-26T19:37:33Z`), `currentPrimary=keycloak-db-2`, условия `Ready=True`,
+`ContinuousArchiving=True`, `LastBackupSucceeded=True`, IdP discovery — `200`,
+`SELECT count(*) FROM user_entity` → `2`.
+`Backup keycloak-db-s3-test` (`method: plugin`) → `phase: completed`
+(`backupId: 20270101T035304`); во внешнем S3 —
+`backups/keycloak-db/base/20270101T035304/{backup.info,data.tar.gz}`
+(1.4KiB/4.5MiB), объекты `backups/raspisatr-db/` не тронуты (последний base
+`raspisatr-db/base/20270101T030001/` на месте, ни один из 53 базовых объектов
+в бакете не исчез), старые объекты в MinIO на месте (в MinIO после смены
+конфигурации добавился один WAL-сегмент `…0009`, заархивированный в момент
+переключения). `pg_switch_wal()` на primary → `12/A000880`, во внешнем S3 —
+`backups/keycloak-db/wals/0000000900000012/00000009000000120000000A.gz`
+(17KiB); `ContinuousArchiving=True`, логи CNPG/сайдкара без ошибок
+бэкапа/архива. Негативный тест: временно испорчен `ACCESS_SECRET_KEY` в
+`keycloak-db-backup-s3` → `Backup keycloak-db-s3-bad` → `phase: failed`,
+`status.error: rpc error: code = Unknown desc = exit status 1` (jsonpath
+`{.status.phase}{" "}{.status.error}` → `failed rpc error: code = Unknown desc =
+exit status 1`), условие `LastBackupSucceeded` → `False LastBackupFailed`;
+во время окна IdP discovery — `200`, поды `keycloak-*`/`keycloak-db-*`
+`Running`, `RESTARTS 0`; секрет восстановлен побайтово (sha256 значений
+совпадают), `Backup keycloak-db-s3-ok` → `phase: completed` (`backupId:
+20270101T035501`), `LastBackupSucceeded=True`. Шаблон восстановления
+`keycloak-db-restore` из `k8s/backup/README.md` перепроверен `kubectl apply
+--dry-run=server -f -` → `cluster.postgresql.cnpg.io/keycloak-db-restore created
+(server dry run)`. Откат на MinIO (revert `ObjectStore` из истории change
+`keycloak-db-backup-plugin` + `kubectl apply`) не выполнялся: MinIO и
+`keycloak-db-backup` остаются развёрнутыми, старые копии на месте.
+`openspec validate --all --strict` → `Totals: 23 passed, 0 failed`. Runbook —
+[`../k8s/keycloak/README.md`](../k8s/keycloak/README.md),
+[`../k8s/backup/README.md`](../k8s/backup/README.md).
 
 ## 5. Как проверить самому
 
