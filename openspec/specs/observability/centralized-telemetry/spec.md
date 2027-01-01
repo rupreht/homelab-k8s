@@ -29,16 +29,18 @@ namespace, pod, container и node; логи доступны для поиска
 ### Requirement: Централизованный приём трейсов
 
 Сервисы SHALL иметь возможность отправлять OTLP-трейсы на внутренний эндпоинт
-OpenTelemetry Collector (`otel-gateway.monitoring.svc:4317` gRPC и `:4318` HTTP);
+OpenTelemetry Collector (`otel-gateway.monitoring.svc:4317`, OTLP gRPC);
 трейсы сохраняются в Tempo не менее 7 дней и доступны для просмотра в Grafana.
 
 #### Scenario: Тестовый трейс найден в Tempo
-- **WHEN** тестовый job из README отправляет трейс через OTLP-эндпоинт Collector'а и известен его `trace_id`
+- **WHEN** тестовый job из README отправляет трейс через OTLP gRPC-эндпоинт
+  Collector'а (`otel-gateway.monitoring.svc:4317`) и известен его `trace_id`
 - **THEN** `curl -s -o /dev/null -w '%{http_code}' localhost:3200/api/traces/<trace_id>` возвращает `200`, а API Tempo отдаёт спаны этого трейса
 
 #### Scenario: OTLP-эндпоинт доступен только внутри кластера
 - **WHEN** проверяют тип Service приёмника OTLP в namespace `monitoring` (`kubectl -n monitoring get svc otel-gateway`)
-- **THEN** тип `ClusterIP`, а снаружи кластера порты `4317`/`4318` не опубликованы
+- **THEN** тип `ClusterIP`, порт `4317` опубликован только внутри кластера, а
+  порта `4318` (OTLP HTTP) в Service нет
 
 ### Requirement: Grafana с datasources и доступом из LAN
 
@@ -127,7 +129,9 @@ Kubernetes и компонентов собираются `VMAgent` по `Servic
 
 #### Scenario: OTLP-метрика приложения доходит до VictoriaMetrics
 
-- **WHEN** приложение или тестовый job из README отправляет метрику на OTLP-эндпоинт Collector'а `otel-gateway.monitoring.svc:4318` и выполняют `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=<имя_метрики>'`
+- **WHEN** приложение или тестовый job из README отправляет метрику по OTLP
+  gRPC на эндпоинт Collector'а `otel-gateway.monitoring.svc:4317` и выполняют
+  `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=<имя_метрики>'`
 - **THEN** запрос возвращает непустой результат `status: success` в течение 60 с
 
 #### Scenario: Метрики переживают перезапуск пода
@@ -139,6 +143,66 @@ Kubernetes и компонентов собираются `VMAgent` по `Servic
 
 - **WHEN** выполняют `kubectl -n monitoring get pods -l app.kubernetes.io/name=prometheus --no-headers | wc -l` и `kubectl get crd prometheusrules.monitoring.coreos.com`
 - **THEN** подов Prometheus `0`, а CRD `prometheusrules.monitoring.coreos.com` и `servicemonitors.monitoring.coreos.com` сохранены
+
+### Requirement: Единый OTLP-эндпоинт приёма — только gRPC
+
+OpenTelemetry Collector `otel-gateway` в namespace `monitoring` SHALL принимать
+OTLP (метрики, логи, трейсы) только по gRPC на порту `4317`; протокол OTLP
+HTTP (`4318`) MUST NOT быть включён в `receivers.otlp.protocols` и MUST NOT
+публиковаться в Service `otel-gateway`.
+
+#### Scenario: Приёмник OTLP настроен только на gRPC
+
+- **WHEN** выполняют
+  `kubectl -n monitoring get opentelemetrycollector otel-gateway -o jsonpath='{.spec.config.receivers.otlp.protocols}'`
+- **THEN** в выводе есть только `grpc` (`0.0.0.0:4317`), ключа `http` нет
+
+#### Scenario: Service публикует только gRPC и метрики
+
+- **WHEN** выполняют `kubectl -n monitoring get svc otel-gateway -o jsonpath='{range .spec.ports[*]}{.name}:{.port} {end}'`
+- **THEN** вывод — `otlp-grpc:4317 metrics:8888` (порта `4318` нет), тип
+  Service — `ClusterIP`
+
+### Requirement: Сетевой доступ к OTLP-приёмнику с любого пода
+
+`otel-gateway` в namespace `monitoring` SHALL принимать OTLP gRPC `4317` от
+любого пода любого namespace кластера; доступ SHALL быть описан
+`CiliumNetworkPolicy` `monitoring/otel-gateway-ingress`, которая также сохраняет
+скрейп метрик Collector'а `8888` из `monitoring` (`VMAgent`) и с ноды
+(`port-forward`), а прочие ingress-порты gateway закрывает.
+
+#### Scenario: Политика выбирает поды otel-gateway
+
+- **WHEN** выполняют
+  `kubectl -n monitoring get cnp otel-gateway-ingress -o jsonpath='{.spec.endpointSelector.matchLabels.app\.kubernetes\.io/instance}'`
+- **THEN** вывод — `monitoring.otel-gateway`, а
+  `kubectl -n monitoring get cnp otel-gateway-ingress -o jsonpath='{.spec.ingress[0].toPorts[0].ports[0].port}'`
+  — `4317`
+
+#### Scenario: Произвольный под подключается к OTLP gRPC
+
+- **WHEN** из временного пода в namespace `default` (не `monitoring`) проверяют
+  TCP-доступ к `otel-gateway.monitoring.svc.cluster.local:4317` (например,
+  `busybox:1.38.0` с `nc -w 2 ... 4317`)
+- **THEN** соединение устанавливается; OTLP-запрос через gRPC `:4317` с ноды
+  (`kubectl -n monitoring port-forward svc/otel-gateway 4317:4317` +
+  `grpcurl`) возвращает `{"partialSuccess": {}}`
+
+#### Scenario: Метрики Collector'а по-прежнему скрейпятся
+
+- **WHEN** выполняют
+  `kubectl -n monitoring port-forward svc/vmselect-metrics 8481:8481` и запрос
+  `curl -s 'localhost:8481/select/0/prometheus/api/v1/query?query=up{job="otel-gateway"}'`
+- **THEN** значение `up` — `1`, а из пода вне `monitoring` порт `8888`
+  недоступен (timeout/refused)
+
+#### Scenario: Логи подов продолжают поступать в Loki
+
+- **WHEN** после применения политики выполняют
+  `curl -sG 'http://localhost:3100/loki/api/v1/query' --data-urlencode 'query=sum(count_over_time({namespace="monitoring"}[5m]))'`
+  (порт-форвард `svc/loki 3100:3100`)
+- **THEN** `status: success` и ненулевое значение (агент `otel-agent` → gRPC
+  `:4317` → Loki), в логах `otel-gateway-collector` нет ошибок доставки
 
 ### Requirement: Tempo 3.x из стабильного чарта grafana-community
 
@@ -611,3 +675,81 @@ Deployment `monitoring/grafana-deployment` SHALL обновляться по с�
 - **THEN** `rollout status` сообщает `successfully rolled out`, вывод второго
   запроса — `1 1` (последнее поле пустое или `0`), а в третьем ровно одна
   строка с фазой `Running`, `true` и без `CrashLoopBackOff`
+
+### Requirement: LAN-доступ к интерфейсу Alertmanager
+
+Интерфейс Alertmanager SHALL быть доступен из LAN по адресу
+`https://alertmanager.homelab.lan` на LB-IP `192.168.88.212` (общий с Grafana) с
+сертификатом `homelab-ca`; HTTP :80 SHALL редиректить на HTTPS (301); в WAN
+Alertmanager SHALL не публиковаться (dst-nat на MikroTik для `.212`
+не настраивается).
+
+#### Scenario: UI и API Alertmanager отвечают из LAN
+
+- **WHEN** из LAN выполняют
+  `curl -sk -o /dev/null -w '%{http_code}' --resolve alertmanager.homelab.lan:443:192.168.88.212 https://alertmanager.homelab.lan/`
+  и `curl -sk -o /dev/null -w '%{http_code}' --resolve alertmanager.homelab.lan:443:192.168.88.212 https://alertmanager.homelab.lan/api/v2/status`
+- **THEN** обе команды печатают `200`, а `getent hosts alertmanager.homelab.lan`
+  на ноде указывает на `192.168.88.212`
+
+#### Scenario: Сертификат выдан лабораторным CA
+
+- **WHEN** выполняют
+  `echo | openssl s_client -connect 192.168.88.212:443 -servername alertmanager.homelab.lan 2>/dev/null | openssl x509 -noout -subject -issuer`
+- **THEN** `subject` содержит `CN=alertmanager.homelab.lan`, а `issuer` — `CN=homelab-ca`
+
+#### Scenario: HTTP перенаправляется на HTTPS
+
+- **WHEN** выполняют
+  `curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --resolve alertmanager.homelab.lan:80:192.168.88.212 http://alertmanager.homelab.lan/`
+- **THEN** ответ начинается с `301`, а `redirect_url` — `https://alertmanager.homelab.lan:443/`
+
+#### Scenario: Alertmanager недоступен из WAN и по чужому Host
+
+- **WHEN** запрашивают Gateway с чужим Host
+  (`curl -sk -o /dev/null -w '%{http_code}' --resolve alertmanager.homelab.lan:443:192.168.88.212 https://alertmanager.homelab.lan/ -H 'Host: чужой.example'`)
+  и проверяют доступ из WAN (на MikroTik нет dst-nat на `.212`)
+- **THEN** запрос с чужим Host возвращает `400` (не `200`), а соединение из WAN
+  к `.212:443` не устанавливается (timeout)
+
+### Requirement: Единый LB-IP для LAN-входов мониторинга
+
+LAN-входы Grafana и Alertmanager SHALL обслуживаться одним Cilium Gateway
+(`monitoring-gateway`) на одном LB-IP `192.168.88.212` с маршрутизацией по
+hostname/SNI и раздельными TLS-сертификатами; отдельные LB-IP для них SHALL не
+выделяться.
+
+#### Scenario: Оба hostname отвечают на одном адресе
+
+- **WHEN** выполняют
+  `kubectl -n monitoring get gateway monitoring-gateway -o jsonpath='{.status.addresses[0].value}'`
+  и запрашивают оба hostname через `--resolve <host>:443:192.168.88.212`
+  (`grafana.homelab.lan/login`, `alertmanager.homelab.lan/`)
+- **THEN** Gateway имеет адрес `192.168.88.212`, оба запроса возвращают `200`, а
+  `kubectl -n monitoring get httproute` показывает `Accepted=True`
+  `ResolvedRefs=True` у `grafana`, `alertmanager` и обоих редиректов
+
+#### Scenario: Отдельный LB-IP для Alertmanager не выделен
+
+- **WHEN** выполняют
+  `kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,ADDR:.status.addresses[0].value'`
+  и
+  `kubectl get svc -A -o json | jq -r '.items[]|select(.status.loadBalancer.ingress[0].ip=="192.168.88.213")|"\(.metadata.namespace)/\(.metadata.name)"'`
+- **THEN** Gateway `monitoring`/`monitoring-gateway` имеет адрес `192.168.88.212` и
+  обслуживает оба hostname, а `.213` занят только `argocd`/`argocd-gateway` (по
+  `docs/plan.md`); отдельного LB-IP/Gateway для Alertmanager нет, HTTPRoute
+  `monitoring/alertmanager` и `monitoring/alertmanager-http-redirect` привязаны
+  только к `monitoring-gateway`.
+
+### Requirement: Доставка алертов не меняется
+
+Публикация интерфейса Alertmanager SHALL не менять конфигурацию Alertmanager и
+доставку алертов.
+
+#### Scenario: Алёрты продолжают доходить до Alertmanager
+
+- **WHEN** применяют тестовое правило `ObservabilitySmokeTestAlert` из README и
+  через ~60–90 с запрашивают
+  `curl -s --resolve alertmanager.homelab.lan:443:192.168.88.212 https://alertmanager.homelab.lan/api/v2/alerts`
+- **THEN** в ответе есть алерт с `alertname=ObservabilitySmokeTestAlert`, а
+  `alertmanager_notifications_failed_total` отсутствует
