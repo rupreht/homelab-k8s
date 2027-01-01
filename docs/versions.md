@@ -113,6 +113,7 @@ tempo 1.24.4).
 | registry (приватный) | **2.8.3** | [`k8s/registry/registry.yaml`](../k8s/registry/registry.yaml), [`images/common/images.list`](../images/common/images.list) | [`docker.io/library/registry`](https://hub.docker.com/_/registry) |
 | CloudNativePG (оператор БД IdP) | **0.30.0** | [`k8s/databases/README.md`](../k8s/databases/README.md), [`images/common/images.list`](../images/common/images.list) | [`cloudnative-pg/charts`](https://github.com/cloudnative-pg/charts) |
 | PostgreSQL (образ CNPG для IdP) | **18.7-system-trixie** | [`k8s/keycloak/db-cluster.yaml`](../k8s/keycloak/db-cluster.yaml), [`images/common/images.list`](../images/common/images.list) | [`cloudnative-pg/postgresql`](https://github.com/cloudnative-pg/postgresql) (патч ветки 18, см. журнал 15.12.2026) |
+| MinIO (S3-хранилище бэкапов IdP, community fork `pgsty/minio`) | **RELEASE.2026-08-04T00-00-00Z** | [`k8s/backup/minio.yaml`](../k8s/backup/minio.yaml), [`images/common/images.list`](../images/common/images.list) | [`pgsty/minio`](https://github.com/pgsty/minio) (manifest list `sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372`, UBI9 micro; официальные образы MinIO недоступны, см. журнал 01.01.2027) |
 | Keycloak (IdP, OIDC-вход разработчиков) | **7.4.0** | [`k8s/keycloak/values.yaml`](../k8s/keycloak/values.yaml), [`images/common/images.list`](../images/common/images.list) | [`codecentric/helm-charts`](https://github.com/codecentric/helm-charts), [`keycloak 26.8.1`](https://github.com/keycloak/keycloak/releases/tag/26.8.1) |
 | cert-manager (TLS Let's Encrypt, DNS-01 через Cloudflare) | **v1.21.3** | [`images/common/images.list`](../images/common/images.list) | [`cert-manager`](https://github.com/cert-manager/cert-manager/releases/tag/v1.21.3) |
 | kubelogin (клиент разработчика, на ноды не ставится) | **v1.36.5** | [`k8s/access/README.md`](../k8s/access/README.md) | [`int128/kubelogin`](https://github.com/int128/kubelogin/releases) |
@@ -2328,6 +2329,83 @@ custom domain `tg-relay.rupreht.ru`. Чарт `kube-prometheus-stack` 96.8.1 и
   `10.42.1.180:1080`; прокси из `tg-egress` отдаёт `302` на
   `https://api.telegram.org/` (проверено port-forward);
 - `openspec validate --all --strict` → `0 failed`.
+
+### 2027-01-01 — Бэкапы кластера keycloak-db в MinIO (`keycloak-db-backup-s3`)
+
+**Пины:** MinIO **RELEASE.2026-08-04T00-00-00Z** — community fork
+`docker.io/pgsty/minio` (официальные образы MinIO недоступны: `quay.io/minio/minio`
+→ `401`, `docker.io/minio/minio` → `not found`), manifest list
+`sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372`
+(linux/amd64 — `sha256:2b36182f3479c58b5cba920f20479738ee85ce218de0596a244f9a1368268db9`);
+образ добавлен в `images/common/images.list` и `docs/versions.md` (таблица
+«Пины»), копия в приватном registry
+`192.168.88.210:5000/minio/minio:RELEASE.2026-08-04T00-00-00Z` и tar в
+`/opt/offline/images/minio-RELEASE.2026-08-04T00-00-00Z.tar` на `nuc1`/`nuc2`/`nuc3`.
+MinIO Client на рабочей машине (в кластер не ставится) — официальный релиз
+`mc` **RELEASE.2025-08-13T08-35-41Z** (`mc.darwin-arm64`, sha256
+`a877fd0c183409da9f20f9d6e1811987298bbbca1aa03428eebdffba79fb9445`).
+
+**Факт CRD:** в CNPG 1.31.0 `spec.backup` содержит только `barmanObjectStore`,
+`retentionPolicy`, `target`, `volumeSnapshot` — поля `spec.backup.schedule`
+нет (`kubectl apply --dry-run=server` → `unknown field "spec.backup.schedule"`).
+Расписание вынесено в `ScheduledBackup keycloak-db-daily`
+(`postgresql.cnpg.io/v1`, `schedule: "0 0 0 * * *"` — 6-польный robfig cron
+с секундами, ежедневно 00:00, `method: barmanObjectStore`,
+`backupOwnerReference: cluster`). Оператор CNPG 1.31.0 возвращает warning:
+нативная поддержка `barmanObjectStore` deprecated и удаляется в CNPG 1.32.0
+(миграция на `plugin-barman-cloud` — отдельный change).
+
+```bash
+crane digest docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+# sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+crane copy --insecure docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z \
+  192.168.88.210:5000/minio/minio:RELEASE.2026-08-04T00-00-00Z
+crane digest --insecure 192.168.88.210:5000/minio/minio:RELEASE.2026-08-04T00-00-00Z
+# sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+crane pull --platform linux/amd64 docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z \
+  /tmp/minio-RELEASE.2026-08-04T00-00-00Z.tar   # 54 526 464 Б
+for ip in 11 12 13; do ssh 192.168.88.$ip 'ls -l /opt/offline/images/minio-RELEASE.2026-08-04T00-00-00Z.tar && sudo -n ctr -n k8s.io images ls -q | grep minio'; done
+# docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z на всех трёх нодах
+kubectl apply -f k8s/backup/minio.yaml          # повторно: все объекты unchanged
+kubectl -n backup get pods -o wide              # minio-9859bcd68-nw6s8 1/1 Running на nuc2
+kubectl -n backup get svc minio -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+# 192.168.88.215
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.88.215:9000/minio/health/live  # 200
+mc --config-dir /tmp/mc-minio mb --ignore-existing local/keycloak-db  # Bucket created successfully
+kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml
+# cluster.postgresql.cnpg.io/keycloak-db configured; scheduledbackup.postgresql.cnpg.io/keycloak-db-daily created
+kubectl apply -f k8s/keycloak/db-cluster.yaml
+kubectl -n keycloak get backups
+# keycloak-db-test-1 completed; keycloak-db-test-2 completed; keycloak-db-test-bad failed (exit status 1)
+kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
+# Ready=True, ContinuousArchiving=True, LastBackupSucceeded=True
+kubectl -n keycloak exec keycloak-db-2 -c postgres -- psql -U postgres -d keycloak -tAc "SELECT pg_switch_wal();"
+# 11/F0000880
+mc --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
+# keycloak-db/base/20270101T015332/backup.info (1.4KiB), data.tar (40MiB),
+# keycloak-db/wals/0000000900000011/0000000900000011000000F0 (16MiB)
+```
+
+**Проверено 01.01.2027 (живой кластер):** MinIO развёрнут (`minio-9859bcd68-nw6s8`
+`1/1 Running` на `nuc2`, PVC `minio-data` 10Gi `topolvm-thin` `Bound`,
+LB-IP `192.168.88.215`, health `200`); секреты `backup/minio-root`
+(`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`) и `keycloak/keycloak-db-backup`
+(`ACCESS_KEY`/`SECRET_KEY`) созданы, значения — только в shell-переменных и
+кластере (git grep по сгенерированным значениям пуст); бакет `keycloak-db`
+есть. `Cluster keycloak-db` применён с `spec.backup` и `ScheduledBackup
+keycloak-db-daily` (`status.lastCheckTime: 2027-01-01T01:53:09Z`); поды
+`keycloak-db-1`/`keycloak-db-2` не перезапускались (`restarts=0`, `startTime`
+`2026-12-26T19:41:35Z`/`2026-12-26T18:00:07Z`), `currentPrimary=keycloak-db-2`;
+тестовый `Backup keycloak-db-test-1` → `phase: completed` (`backupId:
+20270101T015332`); `pg_switch_wal()` → `11/F0000880`, WAL-сегмент
+`0000000900000011000000F0` (16MiB) архивирован в бакет; при временно испорченном
+`SECRET_KEY` `Backup keycloak-db-test-bad` → `phase: failed`, `error: exit status
+1`, условие `LastBackupSucceeded=False (LastBackupFailed: exit status 1)`; после
+восстановления секрета `keycloak-db-test-2` → `completed`,
+`LastBackupSucceeded=True`; БД и IdP работают (поды `Running`, `restarts=0`,
+`pg_stat_replication` — `streaming/quorum`, логи Keycloak за 10 мин без ошибок
+соединений). Runbook, восстановление (в т.ч. потеря кворума нод) и риски —
+[`../k8s/backup/README.md`](../k8s/backup/README.md).
 
 ## 5. Как проверить самому
 

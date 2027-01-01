@@ -14,7 +14,16 @@
 #         --from-literal=password="$(openssl rand -base64 24)" \
 #         --dry-run=client -o yaml | kubectl apply -f -
 #   * StorageClass topolvm-thin-retain (TopoLVM 0.43.0): reclaimPolicy Retain,
-#     чтобы PVC/LV с данными БД не удалялись автоматически при удалении PVC.
+#     чтобы PVC/LV с данными БД не удалялись автоматически при удалении PVC;
+#   * MinIO для бэкапов развёрнут (k8s/backup/README.md): namespace backup,
+#     Service minio → http://minio.backup.svc.cluster.local:9000 (LB-IP
+#     192.168.88.215), бакет keycloak-db создан (mc);
+#   * Secret keycloak-db-backup в namespace keycloak (ключи ACCESS_KEY/SECRET_KEY -
+#     root-креды MinIO) создан вручную, в git секрета нет:
+#       kubectl -n keycloak create secret generic keycloak-db-backup \
+#         --from-literal=ACCESS_KEY='<minio-root-user>' \
+#         --from-literal=SECRET_KEY='<minio-root-password>' \
+#         --dry-run=client -o yaml | kubectl apply -f -
 #
 # Применение: kubectl apply -f k8s/keycloak/db-cluster.yaml
 #
@@ -92,3 +101,46 @@ spec:
     parameters:
       max_connections: "100"
       shared_buffers: "128MB"
+
+  # Бэкапы CNPG: basebackup и бар-роллы WAL в MinIO (k8s/backup/, Service
+  # minio:9000 в namespace backup). CNPG применяет секцию backup динамически —
+  # рестарт инстансов PostgreSQL не требуется. serverName обязателен для
+  # barman-каталога в S3; креды — из Secret keycloak-db-backup (в git секрета нет).
+  backup:
+    barmanObjectStore:
+      destinationPath: s3://keycloak-db/
+      endpointURL: http://minio.backup.svc.cluster.local:9000
+      serverName: keycloak-db
+      s3Credentials:
+        accessKeyId:
+          name: keycloak-db-backup
+          key: ACCESS_KEY
+        secretAccessKey:
+          name: keycloak-db-backup
+          key: SECRET_KEY
+    retentionPolicy: "30d"
+---
+# Ежедневное расписание базовых бэкапов keycloak-db (00:00).
+#
+# Почему отдельный документ ScheduledBackup, а не spec.backup.schedule: в CRD
+# CNPG 1.31.0 поле spec.backup.schedule отсутствует (strict decoding error:)
+# — расписание задаётся CRD ScheduledBackup (postgresql.cnpg.io/v1). Формат
+# cron — robfig с обязательным полем секунд (6 полей): "0 0 0 * * *" — каждый
+# день в 00:00:00. backupOwnerReference: cluster — созданные по расписанию
+# Backup принадлежат кластеру (удаляются вместе с ним).
+#
+# Предусловия и применение — как у Cluster выше (тот же kubectl apply).
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: keycloak-db-daily
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak-db
+    app.kubernetes.io/part-of: homelab
+spec:
+  schedule: "0 0 0 * * *"
+  cluster:
+    name: keycloak-db
+  method: barmanObjectStore
+  backupOwnerReference: cluster
