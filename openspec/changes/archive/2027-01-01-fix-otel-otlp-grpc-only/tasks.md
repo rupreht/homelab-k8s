@@ -85,5 +85,8 @@
   строки 286 и 311.
 - [x] 4.3 `openspec validate --all --strict` чистый; коммит в ветке
   `fix/otel-otlp-grpc-only`.
-- [ ] 4.4 Архивировать change после подтверждения оператора/мержа PR
+- [x] 4.4 Архивировать change после подтверждения оператора/мержа PR
   (обновляет канон `openspec/specs/observability/centralized-telemetry/spec.md`).
+  **Выполнено**: оператор подтвердил архивирование 01.01.2027 (PR #80); канон
+  обновлён, change перемещён в
+  `openspec/changes/archive/2027-01-01-fix-otel-otlp-grpc-only/`.

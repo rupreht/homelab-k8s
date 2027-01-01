@@ -50,4 +50,8 @@
   `rg -n 'otel-gateway-ingress' k8s/monitoring/README.md docs/plan.md` находит
   строку таблицы, раздел и запись в `docs/plan.md`.
 - [x] 4.2 `openspec validate --all --strict` чистый; коммит в ветке.
-- [ ] 4.3 Архивировать change после подтверждения оператора/мержа PR.
+- [x] 4.3 Архивировать change после подтверждения оператора/мержа PR.
+  **Выполнено**: оператор подтвердил архивирование 01.01.2027 (PR #80);
+  delta-спека синхронизирована в
+  `openspec/specs/observability/centralized-telemetry/spec.md`, change
+  перемещён в `openspec/changes/archive/2027-01-01-otel-gateway-ingress-policy/`.
