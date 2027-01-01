@@ -190,6 +190,19 @@ spec:
           - key: deployment.environment
             value: dev
             action: insert    # insert — добавить только если атрибут ещё не задан приложением
+      # Loki индексирует как метки потока только namespace/pod/container/node
+      # (loki-values.yaml, otlp_config.attributes_config): поток без единой метки
+      # он отклоняет (400 at least one label pair is required per stream).
+      # Логи otel-agent приходят с реальными метками и не меняются; логи,
+      # присланные приложением по OTLP напрямую (без namespace), получают
+      # fallback-метку namespace="otlp-direct" (change
+      # fix-otel-logs-loki-label-fallback).
+      transform/loki_labels:
+        error_mode: ignore
+        log_statements:
+          - context: resource
+            statements:
+              - set(attributes["namespace"], "otlp-direct") where attributes["namespace"] == nil or attributes["namespace"] == ""
       batch:
         send_batch_size: 1000 # отправить батч при накоплении N элементов (дефолт 8192)
         timeout: 5s           # или по таймауту, если батч не набрался (дефолт 200ms)
@@ -230,7 +243,7 @@ spec:
           exporters: [prometheus_remote_write]
         logs:
           receivers: [otlp]
-          processors: [memory_limiter, resource, batch]
+          processors: [memory_limiter, resource, transform/loki_labels, batch]
           exporters: [otlp_http/loki]
         traces:
           receivers: [otlp]

@@ -1050,6 +1050,16 @@ env:
 `/var/log/pods` на каждой ноде и шлёт в Loki с метками
 `namespace/pod/container/node`.
 
+Логи, присланные приложением по OTLP **напрямую** в `otel-gateway` (без
+`file_log`, только с `service.name`/`deployment.environment`),
+`transform/loki_labels` шлюза помечает `namespace="otlp-direct"` (change
+`fix-otel-logs-loki-label-fallback`): Loki индексирует только
+`namespace/pod/container/node` и иначе отклоняет поток целиком (`400 at least
+one label pair is required per stream`). Реальное значение `namespace`, если
+приложение его передало, не подменяется; метки `pod`/`container`/`node` у таких
+логов отсутствуют, `service.name` и прочие атрибуты остаются в structured
+metadata: `{namespace="otlp-direct"} | service_name="api"`.
+
 Минимальные smoke-проверки (порт-форварды `svc/otel-gateway 4317:4317`,
 `svc/vmselect-metrics 8481:8481`, `svc/tempo 3200:3200`, `svc/loki 3100:3100`;
 для `grpcurl` нужен каталог `opentelemetry-proto` v1.5.0 на рабочей машине:
@@ -1080,6 +1090,16 @@ kubectl run otel-log-smoke --image=docker.io/library/registry:2.8.3 --restart=Ne
 curl -sG 'http://localhost:3100/loki/api/v1/query_range' \
   --data-urlencode 'query={namespace="default"}' --data-urlencode 'limit=5'   # строка otel-log-smoke ≤60 с
 kubectl delete pod otel-log-smoke
+
+# Лог, присланный приложением напрямую по OTLP (без namespace/pod/container/node):
+# transform/loki_labels шлюза → namespace="otlp-direct" (change fix-otel-logs-loki-label-fallback)
+grpcurl -plaintext -import-path "$OTEL_PROTO" \
+  -proto opentelemetry/proto/collector/logs/v1/logs_service.proto \
+  -d '{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"otel-logs-smoke"}}]},"scopeLogs":[{"scope":{"name":"smoke"},"logRecords":[{"timeUnixNano":"'$(date +%s)000000000'","severityNumber":9,"severityText":"INFO","body":{"stringValue":"smoke: otlp log without namespace label"}}]}]}]}' \
+  localhost:4317 opentelemetry.proto.collector.logs.v1.LogsService/Export   # {"partialSuccess": {}}
+curl -sG 'http://localhost:3100/loki/api/v1/query_range' \
+  --data-urlencode 'query={namespace="otlp-direct"}' --data-urlencode 'limit=5'   # status success, запись тестового лога ≤60 с
+kubectl -n monitoring logs deploy/otel-gateway-collector --since=10m | rg 'at least one label pair|dropped_items'   # пусто (ранее — 400 и дропы)
 ```
 
 Проверено `19.12.2026`: `otel_smoke_metric` появилась в VictoriaMetrics
@@ -1089,6 +1109,19 @@ kubectl delete pod otel-log-smoke
 вернул `partialSuccess {}` для метрики и трейса, `otel_smoke_metric` в VM
 (значение `1.5`), трейс в Tempo `200`, логи `monitoring` поступают в Loki
 (`otel-agent` → gateway → `/otlp/v1/logs`), порт `4318` в Service отсутствует.
+
+Проверено `01.01.2027` (change `fix-otel-logs-loki-label-fallback`):
+`transform/loki_labels` добавлен в пайплайн `logs` `otel-gateway`
+(`processors: [memory_limiter, resource, transform/loki_labels, batch]`).
+`grpcurl` `LogsService/Export` с `service.name=otel-logs-loki-fallback-smoke`
+без `namespace` вернул `partialSuccess {}`, запись найдена в Loki под
+`{namespace="otlp-direct"}` (`sum(count_over_time({namespace="otlp-direct"}[10m]))`
+= `24` — логи `api`/приложений `dev-raspisatr`), в логах
+`otel-gateway-collector` за 15 минут ни одного `at least one label pair is
+required per stream`/`dropped_items`; логи `otel-agent` по-прежнему с
+`namespace/pod/container/node` (`{namespace="monitoring"}` — 3728 записей за
+10 минут, серия `{namespace="otlp-direct"}` — только `namespace`, без
+`container`/`pod`).
 
 ## Сетевая политика OTLP-приёмника
 
@@ -1158,7 +1191,7 @@ crane copy --insecure docker.io/victoriametrics/vmstorage:v1.158.0-cluster \
 | Textfile-коллектор | `node-textfile-collector.yaml`, `kube-prometheus-stack-values.yaml` | sidecar `textfile-collector` в node-exporter: обновление `node_extra.prom` раз в 30s (`INTERVAL=30`), CPU `requests 10m`/`limits 1000m` (снят `CPUThrottlingHigh` 66–86%, change `fix-monitoring-load-and-cpu-limits`) |
 | Retention логов | `loki-values.yaml` (`loki.limits_config` / `compactor`) | `168h`, compactor `retention_enabled: true`, `delete_request_store: filesystem` |
 | Лимиты Loki | `loki-values.yaml` | `ingestion_rate_mb: 10`, `ingestion_burst_size_mb: 20`, `max_streams_per_user: 5000` |
-| OTLP-маппинг логов | `loki-values.yaml` (`otlp_config.resource_attributes`) | index labels `namespace`, `pod`, `container`, `node`; остальное — structured metadata |
+| OTLP-маппинг логов | `loki-values.yaml` (`otlp_config.resource_attributes`), `otel-collectors.yaml` (`transform/loki_labels`) | index labels `namespace`, `pod`, `container`, `node`; остальное — structured metadata; логи, присланные приложением по OTLP напрямую без `namespace`, получают fallback `namespace="otlp-direct"` (change `fix-otel-logs-loki-label-fallback`) |
 | Retention трейсов | `tempo-values.yaml` (`tempo.retention`) | `168h` — чарт 3.2.x рендерит в `backend_worker.compaction.block_retention` и `backend_scheduler.provider.compaction.compaction.block_retention` |
 | Tempo 3.x | `tempo-values.yaml` | чарт `grafana-community/tempo` **3.2.2** / app **3.1.2**, образ `docker.io/grafana/tempo:3.1.2` (digest в `images.list`), monolithic (live-store + backend worker/scheduler, без Kafka), PVC 10Gi `nuc2`, лимит 512Mi; `memBallastSizeMbs` удалён в Tempo 3.0, `metricsGenerator`/`tempoQuery` выключены |
 | Grafana | `grafana.yaml` (`Grafana` CR), `grafana-operator-values.yaml` (чарт **5.26.0**) | оператор создаёт Deployment `grafana-deployment`, Service `grafana-service:3000`, ConfigMap `grafana-ini`, PVC `grafana-pvc` 1Gi `topolvm-thin-retain` на `nuc2`, ServiceAccount `grafana-sa`; образ `docker.io/grafana/grafana:13.4.0-distroless` по дайджесту; том `grafana-data` переопределён на PVC (дефолт оператора — `emptyDir`); `securityContext` 472:472 (`disableDefaultSecurityContext: All`); requests 100m/256Mi; `watchNamespaces: monitoring,dev-raspisatr`; сабчарт `grafana` чарта `monitoring` выключен (`grafana.enabled: false`) |
