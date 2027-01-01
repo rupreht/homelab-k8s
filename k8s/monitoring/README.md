@@ -52,6 +52,7 @@ break-glass admin), `GrafanaDatasource` CR (Prometheus → VMSelect, Loki, Tempo
 | `tempo-values.yaml` | Values чарта `grafana-community/tempo` **3.2.2** / app **3.1.2** (Tempo 3.x monolithic, local, PVC 10Gi на `nuc2`, retention 168h; `memBallastSizeMbs` удалён в Tempo 3.0) |
 | `opentelemetry-operator-values.yaml` | Values чарта `open-telemetry/opentelemetry-operator` **0.132.0** (contrib-образ коллектора, autoGenerateCert, RBAC коллекторов) |
 | `otel-collectors.yaml` | CR `OpenTelemetryCollector` `otel-agent` (DaemonSet, filelog, `priorityClassName: high-priority` — защита от первоочередного вытеснения) и `otel-gateway` (Deployment, OTLP только gRPC 4317 → `remote_write` в `vminsert-metrics`/Loki/Tempo), Service `otel-gateway`/`otel-agent`, ServiceMonitor'ы (change `fix-otel-otlp-grpc-only`: OTLP HTTP 4318 и порт `otlp-http` удалены) |
+| `otel-gateway-network-policy.yaml` | `CiliumNetworkPolicy` `monitoring/otel-gateway-ingress` (change `otel-gateway-ingress-policy`): ingress в поды `otel-gateway` — OTLP gRPC `4317/TCP` от любого пода (отдельные правила `fromEndpoints: [{}]` и `fromEntities: [cluster, host]` — Cilium не поддерживает их сочетание в одном правиле) и метрики `8888/TCP` только из `monitoring` (скрейп `VMAgent`) и с `host` (`port-forward`); egress не ограничивается |
 | `monitoring-gateway.yaml` | Единый Cilium Gateway `monitoring-gateway` на LB-IP `.212` для LAN-входов: listener'ы `http-grafana`/`http-alertmanager`/`http-hubble`, `https-grafana` (TLS `grafana-tls`), `https-alertmanager` (TLS `alertmanager-tls`), `https-hubble` (TLS `hubble-tls`); HTTPRoute'ы `grafana` (→ `grafana-service:3000`, Service Grafana Operator; change `grafana-operator`), `alertmanager` (→ `monitoring-kube-prometheus-alertmanager:9093`), редиректы 80→443; HTTPRoute `hubble` и `hubble-http-redirect` — в `hubble-ui-route.yaml` |
 | `hubble-ui-route.yaml` | LAN-вход Hubble UI: HTTPRoute `hubble-http-redirect` (301 → https) и `hubble` (`https-hubble` → Service `kube-system/hubble-ui:80`) + `ReferenceGrant` `kube-system/hubble-ui-monitoring` (разрешает HTTPRoute из `monitoring` ссылаться на Service `hubble-ui`) |
 | `hubble-alerts.yaml` | `PrometheusRule` `monitoring/hubble-alerts` (`release: monitoring`, группа `hubble.rules`): `HubbleMetricsAbsent`, `HubbleMetricsTargetDown`, `HubbleDNSFailureRateHigh`, `HubbleDropRateHigh`, `HubbleHTTP5xxRateHigh` (severity `warning`); метрики Hubble — ServiceMonitor'ы Cilium `kube-system/hubble` (9965) и `kube-system/hubble-relay` (9966) с `release=monitoring` |
@@ -1088,6 +1089,38 @@ kubectl delete pod otel-log-smoke
 вернул `partialSuccess {}` для метрики и трейса, `otel_smoke_metric` в VM
 (значение `1.5`), трейс в Tempo `200`, логи `monitoring` поступают в Loki
 (`otel-agent` → gateway → `/otlp/v1/logs`), порт `4318` в Service отсутствует.
+
+## Сетевая политика OTLP-приёмника
+
+`k8s/monitoring/otel-gateway-network-policy.yaml` — `CiliumNetworkPolicy`
+`monitoring/otel-gateway-ingress` (change `otel-gateway-ingress-policy`)
+выбирает только поды `otel-gateway` (`app.kubernetes.io/instance:
+monitoring.otel-gateway`). После применения ingress на них default-deny:
+
+- `4317/TCP` (OTLP gRPC) — от любого пода любого namespace
+  (`fromEndpoints: [{}]`) и от `cluster`/`host` (`otel-agent` на каждой ноде,
+  приложения, `kubectl port-forward` с ноды);
+- `8888/TCP` (метрики Collector'а) — только из `monitoring` (`VMAgent`,
+  ServiceMonitor `otel-gateway`) и с `host` (port-forward для диагностики);
+- egress не ограничивается; прочие ingress-порты gateway закрыты.
+
+```bash
+kubectl apply -f k8s/monitoring/otel-gateway-network-policy.yaml
+kubectl -n monitoring get cnp otel-gateway-ingress -o jsonpath='{.status.conditions[?(@.type=="Valid")].status}{"\n"}'   # True
+
+# Из произвольного пода (не monitoring): 4317 доступен, 8888 — нет
+kubectl -n default run netpol-smoke --image=docker.io/library/busybox:1.38.0 --restart=Never --rm -i --command -- sh -c '
+  for p in 4317 8888; do nc -w 2 otel-gateway.monitoring.svc.cluster.local $p </dev/null >/dev/null 2>&1 && echo "$p reachable" || echo "$p blocked"; done'
+
+# Скрейп метрик из monitoring сохранён (порт-форвард svc/vmselect-metrics 8481:8481)
+curl -s 'localhost:8481/select/0/prometheus/api/v1/query' --data-urlencode 'query=up{job="otel-gateway"}'   # значение 1
+```
+
+Проверено `01.01.2027`: `Valid`=`True`, из `default` `4317` reachable, `8888`
+blocked; из `monitoring` оба порта reachable; `up{job="otel-gateway"}` = `1`;
+`grpcurl` на `:4317` (port-forward с ноды) вернул `partialSuccess {}`, метрика
+`otel_smoke_metric` (`2.5`) в VM, логи `monitoring` в Loki продолжают поступать,
+в логах gateway ошибок нет.
 
 ## Доставка в закрытом контуре
 
