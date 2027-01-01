@@ -130,6 +130,10 @@ CHART_VALKEY_OPERATOR="https://github.com/hyperspike/valkey-operator/releases/do
 # дашборды через CRD Grafana/GrafanaDatasource/GrafanaDashboard. Чарт 5.26.0 /
 # app v5.26.0 (совместим с Grafana 13+). Версия — из docs/versions.md.
 CHART_GRAFANA_OPERATOR="https://github.com/grafana/helm-charts/releases/download/grafana-operator-5.26.0/grafana-operator-5.26.0.tgz"
+# CNPG-I плагин Barman Cloud (openspec/changes/keycloak-db-backup-plugin):
+# бэкапы keycloak-db через плагин вместо deprecated spec.backup.barmanObjectStore.
+# Чарт 0.9.0 / app v0.16.0. Версия — из docs/versions.md, не latest.
+CHART_PLUGIN_BARMAN_CLOUD="https://github.com/cloudnative-pg/charts/releases/download/plugin-barman-cloud-v0.9.0/plugin-barman-cloud-0.9.0.tgz"
 
 # Gateway API CRD для Cilium Gateway API (k8s/gateway-api, k8s/cilium).
 # Cilium 1.20.5 поддерживает Gateway API v1.6.3 — версию не поднимать без
@@ -267,7 +271,7 @@ else
   [ -f "${ASSETS}/helm/${HELM_TGZ}" ] || \
     curl -fL -o "${ASSETS}/helm/${HELM_TGZ}" "https://get.helm.sh/${HELM_TGZ}"
 
-  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager/observability/argo-cd/valkey-operator/grafana-operator"
+  say "чарты Cilium/TopoLVM/CNPG/Keycloak/cert-manager/observability/argo-cd/valkey-operator/grafana-operator/plugin-barman-cloud"
   [ -f "${ASSETS}/charts/cilium-1.20.5.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/cilium-1.20.5.tgz" "${CHART_CILIUM}"
   [ -f "${ASSETS}/charts/topolvm-17.4.0.tgz" ] || \
@@ -294,6 +298,8 @@ else
     curl -fL -o "${ASSETS}/charts/valkey-operator-0.7.0.tgz" "${CHART_VALKEY_OPERATOR}"
   [ -f "${ASSETS}/charts/grafana-operator-5.26.0.tgz" ] || \
     curl -fL -o "${ASSETS}/charts/grafana-operator-5.26.0.tgz" "${CHART_GRAFANA_OPERATOR}"
+  [ -f "${ASSETS}/charts/plugin-barman-cloud-0.9.0.tgz" ] || \
+    curl -fL -o "${ASSETS}/charts/plugin-barman-cloud-0.9.0.tgz" "${CHART_PLUGIN_BARMAN_CLOUD}"
 
   say "Gateway API CRD v${GATEWAY_API_VERSION} (${GWAPI_FILE})"
   [ -f "${ASSETS}/gateway-api/${GWAPI_FILE}" ] || \

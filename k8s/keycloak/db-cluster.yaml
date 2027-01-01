@@ -1,12 +1,20 @@
-# Кластер БД для IdP (Keycloak): CloudNativePG Cluster, 2 инстанса.
+# Кластер БД для IdP (Keycloak): CloudNativePG Cluster, 2 инстанса и
+# ObjectStore для бэкапов через CNPG-I плагин Barman Cloud.
 #
 # Назначение: пользователи, группы и клиенты Keycloak хранятся в PostgreSQL,
 # реплицированном на две ноды — nuc1 и nuc2 (по одному инстансу на ноду),
 # с автоматическим выбором primary при потере ноды (change
 # nuc3-node-memory-resilience: третий инстанс на nuc3 убран, 4 CPU / ~3.9GiB).
+# Бэкапы и WAL-архив — через CNPG-I плагин barman-cloud.cloudnative-pg.io
+# (change keycloak-db-backup-plugin: нативный spec.backup.barmanObjectStore в
+# CNPG 1.31.0 deprecated и удаляется в CNPG 1.32.0).
 #
 # Предусловия:
 #   * оператор CNPG установлен (k8s/databases/README.md, namespace cnpg-system);
+#   * CNPG-I плагин Barman Cloud установлен (k8s/databases/README.md, чарт
+#     cnpg/plugin-barman-cloud 0.9.0 / v0.16.0 в cnpg-system, cluster-wide):
+#     CRD objectstores.barmancloud.cnpg.io, Service barman-cloud:9090,
+#     ConfigMap plugin-barman-cloud-config (SIDECAR_IMAGE) и mTLS-сертификаты;
 #   * namespace keycloak и Secret keycloak-db-credentials созданы (в git секретов нет):
 #       kubectl create namespace keycloak --dry-run=client -o yaml | kubectl apply -f -
 #       kubectl -n keycloak create secret generic keycloak-db-credentials \
@@ -25,7 +33,8 @@
 #         --from-literal=SECRET_KEY='<minio-root-password>' \
 #         --dry-run=client -o yaml | kubectl apply -f -
 #
-# Применение: kubectl apply -f k8s/keycloak/db-cluster.yaml
+# Применение (порядок важен: ObjectStore → Cluster → ScheduledBackup):
+#   kubectl apply -f k8s/keycloak/db-cluster.yaml
 #
 # Почему так:
 #   * 2 инстанса = по одному поду на nuc1 и nuc2; анти-аффинити по
@@ -35,7 +44,57 @@
 #     (один PVC на инстанс, том живёт на ноде пода);
 #   * образ закреплён тегом и дайджестом (docs/versions.md: PostgreSQL
 #     18.7-system-trixie), latest запрещён;
-#   * requests скромные: 2 инстанса + IdP + оператор помещаются на nuc1/nuc2.
+#   * requests скромные: 2 инстанса + IdP + оператор помещаются на nuc1/nuc2;
+#   * бэкапы — CNPG-I плагин barman-cloud:spec.plugins (isWALArchiver: true)
+#     + ObjectStore keycloak-db-s3. Нативный spec.backup не используется:
+#     CRD запрещает plugins.isWALArchiver вместе с backup.barmanObjectStore,
+#     а сам barmanObjectStore удаляется в CNPG 1.32.0. serverName: keycloak-db и
+#     destinationPath: s3://keycloak-db/ сохранены — путь в бакете
+#     keycloak-db/{base,wals}/… и формат (без сжатия: data.tar, WAL без .gz)
+#     те же, старые бэкапы остаются пригодными для восстановления;
+#   * primaryUpdateMethod: switchover — добавление плагина меняет PodSpec
+#     инстансов (init-контейнер/сайдкар plugin-barman-cloud): реплика
+#     пересоздаётся первой, затем оператор переключает primary на обновлённую
+#     реплику (короткое окно записи вместо in-place restart);
+#   * креды S3 — из Secret keycloak-db-backup (в git только имена ключей).
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: keycloak-db-s3
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak-db
+    app.kubernetes.io/part-of: homelab
+spec:
+  # Ретенция та же, что была в spec.backup.retentionPolicy.
+  retentionPolicy: "30d"
+  configuration:
+    destinationPath: s3://keycloak-db/
+    endpointURL: http://minio.backup.svc.cluster.local:9000
+    # serverName не задаётся здесь: webhook плагина v0.16.0 запрещает
+    # spec.configuration.serverName («use the 'serverName' plugin parameter in
+    # the Cluster resource») — serverName: keycloak-db задан в
+    # Cluster.spec.plugins[0].parameters (ниже). Каталог keycloak-db/ в бакете
+    # остаётся тем же для старых и новых бэкапов.
+    s3Credentials:
+      accessKeyId:
+        name: keycloak-db-backup
+        key: ACCESS_KEY
+      secretAccessKey:
+        name: keycloak-db-backup
+        key: SECRET_KEY
+  # data.compression / wal.compression не задаются: без сжатия (как писались
+  # прежние data.tar и WAL-сегменты без .gz).
+  # Sidecar плагина в подах БД: скромные ресурсы
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+---
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -48,6 +107,10 @@ spec:
   instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5
   imagePullPolicy: IfNotPresent
+  # Роллаут подов при изменении PodSpec (добавление плагина → init-контейнер
+  # plugin-barman-cloud): сначала пересоздаётся реплика, затем switchover
+  # primary на обновлённую реплику — короткое окно записи (design D3).
+  primaryUpdateMethod: switchover
 
   storage:
     storageClass: topolvm-thin-retain
@@ -102,34 +165,34 @@ spec:
       max_connections: "100"
       shared_buffers: "128MB"
 
-  # Бэкапы CNPG: basebackup и бар-роллы WAL в MinIO (k8s/backup/, Service
-  # minio:9000 в namespace backup). CNPG применяет секцию backup динамически —
-  # рестарт инстансов PostgreSQL не требуется. serverName обязателен для
-  # barman-каталога в S3; креды — из Secret keycloak-db-backup (в git секрета нет).
-  backup:
-    barmanObjectStore:
-      destinationPath: s3://keycloak-db/
-      endpointURL: http://minio.backup.svc.cluster.local:9000
-      serverName: keycloak-db
-      s3Credentials:
-        accessKeyId:
-          name: keycloak-db-backup
-          key: ACCESS_KEY
-        secretAccessKey:
-          name: keycloak-db-backup
-          key: SECRET_KEY
-    retentionPolicy: "30d"
+  # Бэкапы — CNPG-I плагин Barman Cloud (barman-cloud.cloudnative-pg.io):
+  # ObjectStore keycloak-db-s3 (выше в этом файле; MinIO в k8s/backup/, Service
+  # minio:9000 в namespace backup) + isWALArchiver: true — непрерывный архив
+  # WAL и базовые бэкапы через плагин. Нативный spec.backup.barmanObjectStore
+  # удалён (deprecated в 1.31.0, удаляется в 1.32.0). Плагин добавляется в поды
+  # инстансов как init-контейнер/sidecar plugin-barman-cloud (образ из
+  # ConfigMap plugin-barman-cloud-config в cnpg-system): оператор пересоздаёт поды.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: keycloak-db-s3
+        # serverName обязателен в parameters (webhook плагина v0.16.0 запрещает
+        # его в ObjectStore.spec.configuration); совпадает с прежним нативным
+        # serverName — путь в бакете keycloak-db/{base,wals}/… не меняется.
+        serverName: keycloak-db
 ---
-# Ежедневное расписание базовых бэкапов keycloak-db (00:00).
+# Расписание базовых бэкапов keycloak-db через CNPG-I плагин (ежедневно 00:00).
 #
-# Почему отдельный документ ScheduledBackup, а не spec.backup.schedule: в CRD
-# CNPG 1.31.0 поле spec.backup.schedule отсутствует (strict decoding error:)
-# — расписание задаётся CRD ScheduledBackup (postgresql.cnpg.io/v1). Формат
-# cron — robfig с обязательным полем секунд (6 полей): "0 0 0 * * *" — каждый
-# день в 00:00:00. backupOwnerReference: cluster — созданные по расписанию
+# Почему отдельный документ ScheduledBackup: в CRD CNPG 1.31.0 поле
+# spec.backup.schedule отсутствует (strict decoding error:) — расписание задаётся CRD
+# ScheduledBackup (postgresql.cnpg.io/v1), теперь с method: plugin и ссылкой на
+# плагин barman-cloud.cloudnative-pg.io (ObjectStore keycloak-db-s3 — в Cluster).
+# Формат cron — robfig с обязательным полем секунд (6 полей): "0 0 0 * * *" —
+# каждый день в 00:00:00. backupOwnerReference: cluster — созданные по расписанию
 # Backup принадлежат кластеру (удаляются вместе с ним).
 #
-# Предусловия и применение — как у Cluster выше (тот же kubectl apply).
+# Предусловия и применение — как у ObjectStore/Cluster выше (тот же kubectl apply).
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
 metadata:
@@ -142,5 +205,7 @@ spec:
   schedule: "0 0 0 * * *"
   cluster:
     name: keycloak-db
-  method: barmanObjectStore
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   backupOwnerReference: cluster
