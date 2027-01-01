@@ -135,3 +135,13 @@ ghcr.io/hyperspike/valkey:9.2.1@sha256:5c0083798a591b1bd33440465684207e9bd4d370a
 # Пины — docs/versions.md.
 ghcr.io/grafana/grafana-operator:v5.26.0@sha256:f7051c56e3e0d3581455c2755d3493d0c308e555e1b8604ce77bf6db7ed6c5df
 ghcr.io/hyperspike/valkey-sidecar:v0.0.51@sha256:54bf27d19fc3225b2d39ba6c07ebc456411ddb1df767a98c0a578c49a9f0f2ba
+
+# --- MinIO (openspec/changes/keycloak-db-backup-s3) ---------------------
+# S3-совместимое хранилище для бэкапов keycloak-db (k8s/backup/). Официальные
+# образы MinIO недоступны (quay.io/minio/minio → 401, docker.io/minio/minio →
+# not found), поэтому взят community fork docker.io/pgsty/minio (UBI9 micro,
+# тот же сервер MinIO). Дайджест — manifest list (crane digest 01.01.2027),
+# копия в приватном registry 192.168.88.210:5000/minio/minio:RELEASE.2026-08-04T00-00-00Z
+# (crane copy --insecure без --platform сохраняет manifest list).
+# Пины — docs/versions.md.
+docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372

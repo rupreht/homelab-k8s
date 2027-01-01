@@ -18,7 +18,7 @@ OIDC-провайдер лаборатории: канонический адр�
 | --- | --- |
 | `values.yaml` | values Helm-чарта Keycloak: внешняя БД, TLS, Service LB `.211`, ресурсы (шаг 2.5) |
 | `deployment.yaml` | `Deployment` IdP (одна реплика, `nodeAffinity` только `nuc1`/`nuc2`): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды; ресурсы `requests 250m/512Mi`, `limits 4 CPU/2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с), `readinessProbe.timeoutSeconds: 5` (change `nuc3-node-memory-resilience`, design D8) |
-| `db-cluster.yaml` | `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`) |
+| `db-cluster.yaml` | `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`); с change `keycloak-db-backup-s3` — `spec.backup.barmanObjectStore` (MinIO `http://minio.backup.svc.cluster.local:9000`, `s3://keycloak-db/`, `retentionPolicy: "30d"`) и `ScheduledBackup keycloak-db-daily` (cron `0 0 0 * * *`, `method: barmanObjectStore`, `backupOwnerReference: cluster`) |
 | `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
 | `realm-homelab.json` | импорт realm `homelab`: клиенты `kubernetes`/`argocd`/`grafana`, мапперы audience/preferred_username, группы (шаг 2.5; `grafana`/`grafana-users` — change `grafana-sso-keycloak`); с change `open-external-grafana-sso`: `bruteForceProtected: true`, redirect/logout URI клиента `grafana` на `grafana.homelab.rupreht.ru` |
 | `httproute-public.yaml` | HTTPRoute `keycloak-public`: `sso.homelab.rupreht.ru` → `keycloak-http:80` на Gateway `public-gateway` (`gateway-system`, TLS Let's Encrypt); `/admin` снаружи закрыт `ciliumnetworkpolicy-admin-private.yaml` (403) |
@@ -56,7 +56,17 @@ OIDC-провайдер лаборатории: канонический адр�
    [`../databases/README.md`](../databases/README.md) (шаги 2.3–2.4).
 8. Пины из [`../../docs/versions.md`](../../docs/versions.md): чарт
    **keycloakx 7.4.0** / app **26.8.1**, образ
-   `quay.io/keycloak/keycloak:26.8.1`, PostgreSQL `18.7-system-trixie`.
+   `quay.io/keycloak/keycloak:26.8.1`, PostgreSQL `18.7-system-trixie`,
+   MinIO `RELEASE.2026-08-04T00-00-00Z` (community fork `pgsty/minio`).
+9. Для бэкапов БД (change `keycloak-db-backup-s3`): MinIO развёрнут по
+   [`../backup/README.md`](../backup/README.md) (namespace `backup`, Service
+   `minio` → `http://minio.backup.svc.cluster.local:9000`, LB-IP
+   `192.168.88.215`), бакет `keycloak-db` создан (`mc`), Secret
+   `keycloak-db-backup` (ns `keycloak`, ключи `ACCESS_KEY`/`SECRET_KEY` — root-креды
+   MinIO) создан вручную (в git секрета нет). Без этого `spec.backup` в
+   `db-cluster.yaml` создаст кластер, но бэкапы будут падать. MinIO Client
+   `mc` (пин `RELEASE.2025-08-13T08-35-41Z`, путь/установка — `../backup/README.md`,
+   «Предварительные требования», п. 4; в Homebrew `mc` — Midnight Commander).
 
 ## Установка
 
@@ -147,6 +157,40 @@ helm upgrade --install keycloak codecentric/keycloakx \
   и без них Keycloak отвечает `invalid_scope`;
 - пользователей в git нет: `alice`, `bob`, администратор и членство в группах
   заводятся в консоли IdP (шаг 4.3 `tasks.md`).
+
+### Бэкапы БД IdP (MinIO, change `keycloak-db-backup-s3`)
+
+Порядок важен: MinIO (`k8s/backup/README.md`: образ, `minio.yaml`, секрет
+`minio-root`) → бакет `keycloak-db` (`mc`) → Secret `keycloak-db-backup` (ns
+`keycloak`) → `kubectl apply -f k8s/keycloak/db-cluster.yaml` (включает
+`spec.backup` и `ScheduledBackup keycloak-db-daily`: ежедневный базовый бэкап
+в 00:00 + непрерывные бар-роллы WAL в `s3://keycloak-db/`, retention 30d).
+В CNPG 1.31.0 расписание задаётся отдельным CRD `ScheduledBackup` — поля
+`spec.backup.schedule` в CRD нет.
+
+```bash
+# 1) MinIO и его секрет — подробно ../backup/README.md (образ, minio.yaml, minio-root)
+kubectl apply -f k8s/backup/minio.yaml
+
+# 2) креды бэкапа — те же root-креды MinIO, только shell-переменные, в git не писать
+kubectl -n keycloak create secret generic keycloak-db-backup \
+  --from-literal=ACCESS_KEY='<MINIO_ROOT_USER>' \
+  --from-literal=SECRET_KEY='<MINIO_ROOT_PASSWORD>' \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# 3) бакет keycloak-db (MinIO Client из ../backup/README.md, временный конфиг вне репозитория)
+MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z
+$MC --config-dir /tmp/mc-minio alias set local http://192.168.88.215:9000 \
+  '<MINIO_ROOT_USER>' '<MINIO_ROOT_PASSWORD>'
+$MC --config-dir /tmp/mc-minio mb --ignore-existing local/keycloak-db
+
+# 4) кластер БД с spec.backup и расписанием ScheduledBackup
+kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml
+kubectl apply -f k8s/keycloak/db-cluster.yaml
+```
+
+CNPG применяет `spec.backup` динамически — поды `keycloak-db-*` не
+перезапускаются, `currentPrimary` не меняется (проверено 01.01.2027).
 
 ### 3. Deployment IdP (замена StatefulSet)
 
@@ -249,6 +293,14 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://sso.homelab.lan/admin/realms/h
 # TLS: сертификат от homelab-ca
 openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
   </dev/null 2>/dev/null | openssl x509 -noout -issuer -subject -dates
+
+# Бэкапы БД IdP: расписание, объекты Backup, условия кластера, содержимое бакета
+kubectl -n keycloak get scheduledbackup keycloak-db-daily
+kubectl -n keycloak get backups
+kubectl -n keycloak get cluster keycloak-db \
+  -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}: {.message}){"\n"}{end}'
+MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z
+$MC --config-dir /tmp/mc-minio ls --recursive local/keycloak-db
 ```
 
 Ожидаемо:
@@ -265,7 +317,12 @@ openssl s_client -connect sso.homelab.lan:443 -servername sso.homelab.lan \
   `/admin/realms/homelab/events` — `401` (Admin REST API доступен); с
   неприватного IP эти пути отдают `403` (`CiliumClusterwideNetworkPolicy`);
 - сертификат: `issuer=CN=homelab-ca`, `subject=CN=sso.homelab.lan`, SAN
-  `DNS:sso.homelab.lan`, срок 365 дней.
+  `DNS:sso.homelab.lan`, срок 365 дней;
+- бэкапы: `ScheduledBackup keycloak-db-daily` (`schedule: 0 0 0 * * *`),
+  `kubectl -n keycloak get backups` — есть `Backup` в `phase: completed`, условия
+  кластера — `Ready=True`, `ContinuousArchiving=True`,
+  `LastBackupSucceeded=True`; в бакете `keycloak-db` — `keycloak-db/base/…`
+  и `keycloak-db/wals/…` (проверка — [`../backup/README.md`](../backup/README.md)).
 
 Факт 15.12.2026:
 
@@ -319,6 +376,20 @@ keycloak-admin-private-only` (`Valid: True`): с ноутбука LAN (`192.168.
 > публичный) из LAN и снаружи (внешний хост), `sso.homelab.lan` — `200`,
 > `/admin/` снаружи — `403`, из LAN — `302`/`401`; OIDC-вход `kubelogin`
 > (issuer публичный) и Grafana SSO проверены.
+
+Факт 01.01.2027 (change `keycloak-db-backup-s3`, бэкапы БД IdP): MinIO
+развёрнут (`minio-9859bcd68-nw6s8` `1/1 Running` на `nuc2`, PVC `minio-data`
+10Gi `topolvm-thin`, LB-IP `192.168.88.215`, health `200`), секреты
+`minio-root`/`keycloak-db-backup` созданы, бакет `keycloak-db` есть;
+`Cluster keycloak-db` применён с `spec.backup` и `ScheduledBackup
+keycloak-db-daily`, поды `keycloak-db-1`/`keycloak-db-2` не перезапускались
+(`restarts=0`, `startTime` прежние), `currentPrimary=keycloak-db-2`; тестовые
+`Backup` `keycloak-db-test-1`/`keycloak-db-test-2` — `phase: completed`,
+`keycloak-db-test-bad` (временно испорченный `SECRET_KEY`) — `phase: failed`,
+`error: exit status 1`, после восстановления секрета снова `completed`;
+`pg_switch_wal()` → `11/F0000880`, в бакете — basebackup и WAL-сегмент
+`keycloak-db/wals/0000000900000011/0000000900000011000000F0`; условия кластера
+`LastBackupSucceeded=True`, логи Keycloak без ошибок соединений.
 
 ## Клиенты и группы realm для SSO (живой realm)
 
@@ -551,10 +622,14 @@ curl -fsS -H 'Host: sso.homelab.lan' -H "Authorization: Bearer $ADMIN_TOKEN" \
   потеря ноды с томом реплики — инстанс пересоздаётся на живой ноде с новым
   томом и догоняет из primary (нужен живой primary). Для тенантов потеря тома
   необратима (ограничение хранилища).
-- **Полная потеря кластера.** Пользователи и пароли IdP не восстанавливаются:
-  realm `homelab`, клиент `kubernetes`, мапперы и группы воспроизводятся из git
-  (`realm-homelab.json`), пользователей пересоздаёт администратор в консоли
-  (пароли — вне git).
+- **Полная потеря кластера.** Пользователи и пароли IdP не восстанавливаются
+  из git: realm `homelab`, клиент `kubernetes`, мапперы и группы
+  воспроизводятся из git (`realm-homelab.json`), пользователей пересоздаёт
+  администратор в консоли (пароли — вне git). С 01.01.2027 данные БД IdP
+  восстанавливаются из бэкапов MinIO по процедуре
+  [`../backup/README.md`](../backup/README.md) (basebackup + WAL в бакете
+  `keycloak-db`); риски — один том TopoLVM на `nuc2`, один кластер, без
+  шифрования, community fork `pgsty/minio`.
 - **Закрытый контур.** Образы и чарты фичи — в `images/common/images.list` и
   офлайн-наборе; без них установка/поды упадут в `ImagePullBackOff` (доступ в
   интернет на нодах не предполагается). На момент раскатки 15.12.2026 образы

@@ -1,0 +1,169 @@
+# MinIO — S3-совместимое хранилище для бэкапов CNPG (keycloak-db).
+#
+# Назначение: barman-object-store кластера keycloak-db
+# (k8s/keycloak/db-cluster.yaml) пишет basebackup и WAL в бакет keycloak-db
+# этого MinIO. Официальные образы MinIO недоступны (quay.io/minio/minio → 401,
+# docker.io/minio/minio → not found), поэтому используется community fork
+# docker.io/pgsty/minio (UBI9 micro — тот же сервер MinIO, API S3-совместим).
+#
+# Предусловия:
+#   * кластер поднят, Cilium с LB IPAM и BGP-анонсами (k8s/cilium/README.md),
+#     пул 192.168.88.200–240; адрес 192.168.88.215 свободен;
+#   * TopoLVM установлен, StorageClass topolvm-thin (k8s/storage/topolvm/README.md);
+#   * образ 192.168.88.210:5000/minio/minio:RELEASE.2026-08-04T00-00-00Z есть в
+#     приватном registry 192.168.88.210:5000 (копия — images/common/images.list)
+#     или импортирован в containerd с нод из
+#     /opt/offline/images/minio-RELEASE.2026-08-04T00-00-00Z.tar;
+#   * Secret minio-root (ключи MINIO_ROOT_USER/MINIO_ROOT_PASSWORD) создан в
+#     namespace backup вручную (в git секретов нет, см. k8s/backup/README.md) —
+#     без него под MinIO не стартует.
+#
+# Применение (порядок важен): kubectl apply -f k8s/backup/minio.yaml (создаёт
+# Namespace backup, PVC, Deployment, Service) → Secret minio-root в ns backup
+# (без него под не стартует) → бакет keycloak-db (mc) → Secret
+# keycloak-db-backup в ns keycloak → spec.backup в k8s/keycloak/db-cluster.yaml.
+#
+# Почему так:
+#   * 1 реплика + Recreate и PVC ReadWriteOnce: том TopoLVM локальный, живёт на
+#     одной ноде; Recreate не даёт двум подам одновременно смонтировать том;
+#   * nodeSelector nuc2: том TopoLVM привязан к ноде, nuc2 — наименее
+#     загруженная по памяти нода (nuc3 с 4 CPU / ~3.9 GiB для stateful-нагрузок
+#     не используется);
+#   * LB-IP фиксирован аннотацией (192.168.88.215 из пула .200–240, docs/plan.md)
+#     и анонсируется через BGP (метка bgp: advertise), чтобы mc и проверки из LAN
+#     ходили на стабильный адрес; TLS не используется — LAN доверенная сеть;
+#   * ресурсы минимальные: MinIO обслуживает один небольшой бэкап-поток;
+#   * args server /data --console-address :9001: API S3 на 9000, консоль на 9001.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backup
+  labels:
+    app.kubernetes.io/part-of: homelab
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio-data
+  namespace: backup
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/part-of: homelab
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: topolvm-thin
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: backup
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 1
+  # Recreate, а не RollingUpdate: том ReadWriteOnce нельзя смонтировать в два
+  # пода одновременно.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: minio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: minio
+        app.kubernetes.io/part-of: homelab
+    spec:
+      # Жёсткая привязка к nuc2: том TopoLVM локальный, под должен всегда
+      # подниматься на той же ноде, что и LV.
+      nodeSelector:
+        kubernetes.io/hostname: nuc2
+      containers:
+        - name: minio
+          # Пин: тег + дайджест manifest list (docs/versions.md, images/common/images.list).
+          image: 192.168.88.210:5000/minio/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - /data
+            - --console-address
+            - ":9001"
+          ports:
+            - name: api
+              containerPort: 9000
+            - name: console
+              containerPort: 9001
+          env:
+            # root-креды MinIO из Secret minio-root (создаётся вручную вне git).
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: minio-root
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minio-root
+                  key: MINIO_ROOT_PASSWORD
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: minio-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: backup
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/part-of: homelab
+    # Метка включает BGP-анонс LB-IP через MikroTik (k8s/cilium/README.md).
+    bgp: advertise
+  annotations:
+    # Фиксированный адрес из пула 192.168.88.200–240 (docs/plan.md).
+    lbipam.cilium.io/ips: "192.168.88.215"
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: minio
+  ports:
+    - name: api
+      port: 9000
+      targetPort: api
+    - name: console
+      port: 9001
+      targetPort: console
