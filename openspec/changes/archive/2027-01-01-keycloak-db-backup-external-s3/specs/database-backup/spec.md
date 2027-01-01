@@ -26,8 +26,8 @@ SHALL NOT использоваться.
 - **THEN** первая команда выводит `barman-cloud.cloudnative-pg.io true
   keycloak-db-s3 keycloak-db` (`serverName` — в параметрах плагина, webhook
   плагина не разрешает его в `ObjectStore.spec.configuration`), вторая —
-  пустую строку (`spec.backup` отсутствует), третья — `s3://s3-user-2938f4-default-bucket/backups
-  https://storage.clo.ru path 30d`
+  пустую строку (`spec.backup` отсутствует), третья — `${DESTINATION_PATH}
+  ${ENDPOINT_URL} path 30d`
 
 #### Scenario: Ежедневный базовый бэкап создаётся
 - **WHEN** проходит расписание базового бэкапа (`ScheduledBackup
@@ -49,7 +49,7 @@ SHALL NOT использоваться.
   и проверяют условие архивирования и объект во внешнем S3:
   `kubectl -n keycloak get cluster keycloak-db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.status}{end}'`
   и
-  `MC_HOST_clo="https://${ACCESS_KEY_ID}:${ACCESS_SECRET_KEY}@storage.clo.ru" mc ls --recursive clo/s3-user-2938f4-default-bucket | grep 'backups/keycloak-db/wals/'`
+  `MC_HOST_clo="https://${ACCESS_KEY_ID}:${ACCESS_SECRET_KEY}@${ENDPOINT_URL}" mc ls --recursive clo/${BUCKET} | grep 'backups/keycloak-db/wals/'`
 - **THEN** `pg_switch_wal()` возвращает LSN (например `12/500000A8`), условие
   выводит `True`, а список показывает объект
   `backups/keycloak-db/wals/<timeline>/<segment>.gz` (сегмент архивирован во

@@ -19,8 +19,18 @@ Gateway API v1.7.1, helm v3.22.2, wrangler 4.177.0, OpenSpec 2.4.2) — ни о�
 app-версии, теги образов и дайджесты — в `images/common/images.list`, values,
 чартах и журнале);
 **01.01.2027** — новые пины не требуются — change
+`keycloak-db-backup-external-s3-secrets`: параметры внешнего S3
+(`destinationPath`/`endpointURL`) убраны из git в Secret
+`keycloak/keycloak-db-backup-s3` (ключи `DESTINATION_PATH`/`ENDPOINT_URL`),
+`db-cluster.yaml` — placeholders, применение — `k8s/keycloak/apply-db-cluster.sh`
+(живой кластер: `ObjectStore` unchanged, `cluster` configured,
+`scheduledbackup` unchanged, `objectstore matches Secret: ok`, `Ready=True`,
+`ContinuousArchiving=True`, `LastBackupSucceeded=True`, поды `Running`,
+`RESTARTS 0`); ранее
+**01.01.2027** — новые пины не требуются — change
 `keycloak-db-backup-external-s3`: бэкапы/WAL `keycloak-db` переведены с MinIO
-на внешний S3 `storage.clo.ru` (бакет `s3-user-2938f4-default-bucket`, префикс
+на внешний S3 (endpoint и бакет/префикс — из Secret `keycloak-db-backup-s3`,
+ключи `ENDPOINT_URL`/`DESTINATION_PATH`; в git placeholders; префикс
 `backups/keycloak-db/`, path-style, gzip), версии чартов/образов не менялись
 (CNPG 1.31.0 / чарт 0.30.0, `plugin-barman-cloud` 0.9.0 / v0.16.0, PostgreSQL
 18.7-system-trixie, MinIO `pgsty/minio` остаётся legacy); ранее
@@ -2556,14 +2566,17 @@ error: code = Unknown desc = exit status 1` (jsonpath `{.status.phase}{" "}
 [`../k8s/backup/README.md`](../k8s/backup/README.md),
 [`../k8s/keycloak/README.md`](../k8s/keycloak/README.md).
 
-### 2027-01-01 — Бэкапы keycloak-db во внешнем S3 storage.clo.ru (`keycloak-db-backup-external-s3`)
+### 2027-01-01 — Бэкапы keycloak-db во внешнем S3 (`keycloak-db-backup-external-s3`)
 
 Новые пины не требуются: изменение места хранения бэкапов (тот же бакет и креды,
 что у `dev-raspisatr/raspisatr-db`), версии чартов/образов прежние (CNPG 1.31.0 /
 чарт 0.30.0, `plugin-barman-cloud` 0.9.0 / v0.16.0, PostgreSQL 18.7-system-trixie).
 `ObjectStore keycloak-db-s3` (`k8s/keycloak/db-cluster.yaml`) переведён на
-`endpointURL: https://storage.clo.ru`,
-`destinationPath: s3://s3-user-2938f4-default-bucket/backups`,
+`endpointURL: ${ENDPOINT_URL}`,
+`destinationPath: ${DESTINATION_PATH}` (placeholders; значения — в Secret
+`keycloak/keycloak-db-backup-s3`, ключи
+`DESTINATION_PATH`/`ENDPOINT_URL`, подставляются скриптом
+`k8s/keycloak/apply-db-cluster.sh`),
 `s3AddressingStyle: path`, `data`/`wal` compression `gzip`, `retentionPolicy:
 "30d"`; креды — Secret `keycloak/keycloak-db-backup-s3`
 (`ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION` — те же значения, что
@@ -2578,27 +2591,32 @@ MinIO (`k8s/backup/minio.yaml`) остаётся развёрнутым — в �
 ```bash
 kubectl -n keycloak get secret keycloak-db-backup-s3 \
   -o go-template='{{range $k,$v := .data}}{{$k}} {{end}}{{"\n"}}'
-# ACCESS_KEY_ID ACCESS_SECRET_KEY REGION  (sha256 значений совпадает с dev-raspisatr/raspisatr-db-backup-s3)
-kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml   # configured ×3
-kubectl apply -f k8s/keycloak/db-cluster.yaml                    # configured ×3
-kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.endpointURL}{" "}{.spec.configuration.s3AddressingStyle}{" "}{.spec.retentionPolicy}{"\n"}'
-# s3://s3-user-2938f4-default-bucket/backups https://storage.clo.ru path 30d
+# ACCESS_KEY_ID ACCESS_SECRET_KEY REGION DESTINATION_PATH ENDPOINT_URL (sha256 кредов совпадает с dev-raspisatr/raspisatr-db-backup-s3)
+DP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.DESTINATION_PATH}' | base64 -d)"
+EP="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ENDPOINT_URL}' | base64 -d)"
+test "$(kubectl -n keycloak get objectstore keycloak-db-s3 -o jsonpath='{.spec.configuration.destinationPath}{" "}{.spec.configuration.endpointURL}{" "}{.spec.configuration.s3AddressingStyle}{" "}{.spec.retentionPolicy}')" = "$DP $EP path 30d" && echo ok
+# ok
 kubectl -n keycloak get cluster keycloak-db -o jsonpath='{.spec.plugins[0].name}{" "}{.spec.plugins[0].isWALArchiver}{" "}{.spec.plugins[0].parameters.barmanObjectName}{" "}{.spec.plugins[0].parameters.serverName}{"\n"}'
 # barman-cloud.cloudnative-pg.io true keycloak-db-s3 keycloak-db
+k8s/keycloak/apply-db-cluster.sh --dry-run=server   # configured ×3 (исторически: kubectl apply --dry-run=server -f k8s/keycloak/db-cluster.yaml)
+k8s/keycloak/apply-db-cluster.sh                    # configured ×3
 MC=/tmp/mc-minio-bin/mc.darwin-arm64.RELEASE.2025-08-13T08-35-41Z
+BUCKET="$(printf '%s' "$DP" | sed -E 's#^s3://([^/]+)/.*#\1#')"
+EP_HOST="${EP#https://}"
 AK="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ACCESS_KEY_ID}' | base64 -d)"
 SK="$(kubectl -n keycloak get secret keycloak-db-backup-s3 -o jsonpath='{.data.ACCESS_SECRET_KEY}' | base64 -d)"
-MC_HOST_clo="https://${AK}:${SK}@storage.clo.ru" $MC ls --recursive clo/s3-user-2938f4-default-bucket/backups/keycloak-db
+MC_HOST_clo="https://${AK}:${SK}@${EP_HOST}" $MC ls --recursive clo/${BUCKET}/backups/keycloak-db
 # base/20270101T035304/{backup.info,data.tar.gz}, base/20270101T035501/{backup.info,data.tar.gz}, wals/0000000900000012/00000009000000120000000A.gz
-unset AK SK
+unset AK SK DP EP BUCKET EP_HOST
 ```
 
 **Проверено 01.01.2027 (живой кластер):** Secret `keycloak-db-backup-s3`
 создан create-if-missing копированием из `dev-raspisatr/raspisatr-db-backup-s3`
 (ключи `ACCESS_KEY_ID ACCESS_SECRET_KEY REGION`, sha256 значений совпадает,
 `git grep -F` по значениям пуст). `kubectl apply` → все три объекта `configured`;
-`ObjectStore keycloak-db-s3` → `s3://s3-user-2938f4-default-bucket/backups
-https://storage.clo.ru path 30d` (`s3Credentials` —
+`ObjectStore keycloak-db-s3` → `${DESTINATION_PATH} ${ENDPOINT_URL} path 30d`
+(значения совпадают с ключами Secret `DESTINATION_PATH`/`ENDPOINT_URL`;
+`s3Credentials` —
 `keycloak-db-backup-s3/{ACCESS_KEY_ID,ACCESS_SECRET_KEY,REGION}`, `data=gzip
 wal=gzip`); `spec.plugins[0]` — `barman-cloud.cloudnative-pg.io true
 keycloak-db-s3 keycloak-db`; `ScheduledBackup` — `0 0 0 * * * plugin

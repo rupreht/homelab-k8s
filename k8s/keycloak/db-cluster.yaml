@@ -23,22 +23,29 @@
 #         --dry-run=client -o yaml | kubectl apply -f -
 #   * StorageClass topolvm-thin-retain (TopoLVM 0.43.0): reclaimPolicy Retain,
 #     чтобы PVC/LV с данными БД не удалялись автоматически при удалении PVC;
-#   * внешний S3 storage.clo.ru доступен с нод (бакет s3-user-2938f4-default-bucket,
-#     префикс backups/ — тот же, что у dev-raspisatr/raspisatr-db);
+#   * внешний S3-совместимый endpoint доступен с нод (адрес и путь назначения —
+#     значения ключей ENDPOINT_URL/DESTINATION_PATH Secret keycloak-db-backup-s3,
+#     в git не хранятся; бакет/префикс — те же, что у dev-raspisatr/raspisatr-db);
 #   * Secret keycloak-db-backup-s3 в namespace keycloak (ключи ACCESS_KEY_ID/
 #     ACCESS_SECRET_KEY/REGION — те же значения, что в
-#     dev-raspisatr/raspisatr-db-backup-s3) создан вручную, в git секрета нет:
+#     dev-raspisatr/raspisatr-db-backup-s3, плюс DESTINATION_PATH/ENDPOINT_URL —
+#     параметры внешнего S3) создан вручную, в git секрета нет:
 #       kubectl -n keycloak create secret generic keycloak-db-backup-s3 \
 #         --from-literal=ACCESS_KEY_ID='<ACCESS_KEY_ID>' \
 #         --from-literal=ACCESS_SECRET_KEY='<ACCESS_SECRET_KEY>' \
 #         --from-literal=REGION='default' \
+#         --from-literal=DESTINATION_PATH='<DESTINATION_PATH>' \
+#         --from-literal=ENDPOINT_URL='<ENDPOINT_URL>' \
 #         --dry-run=client -o yaml | kubectl apply -f -
 #     (команда создания с копированием из dev-raspisatr — в k8s/keycloak/README.md);
 #   * Secret keycloak-db-backup (креды MinIO) и MinIO (k8s/backup/README.md)
 #     остаются развёрнутыми: в них лежат старые копии до 20270101T033655.
 #
 # Применение (порядок важен: ObjectStore → Cluster → ScheduledBackup):
-#   kubectl apply -f k8s/keycloak/db-cluster.yaml
+#   k8s/keycloak/apply-db-cluster.sh
+# (скрипт читает DESTINATION_PATH/ENDPOINT_URL из Secret keycloak-db-backup-s3,
+# подставляет их в placeholder'ы этого файла и применяет через kubectl apply;
+# применять файл напрямую с placeholder'ами нельзя).
 #
 # Почему так:
 #   * 2 инстанса = по одному поду на nuc1 и nuc2; анти-аффинити по
@@ -54,7 +61,8 @@
 #     CRD запрещает plugins.isWALArchiver вместе с backup.barmanObjectStore,
 #     а сам barmanObjectStore удаляется в CNPG 1.32.0. С change
 #     keycloak-db-backup-external-s3 новые бэкапы/WAL пишутся во внешний S3
-#     storage.clo.ru (тот же бакет и креды, что у raspisatr-db) с gzip —
+#     (endpointURL/destinationPath — из Secret, тот же бакет и креды, что у
+#     raspisatr-db) с gzip —
 #     barman кладёт объекты под destinationPath/<serverName>/:
 #     backups/keycloak-db/{base,wals}/… (с backups/raspisatr-db/ не
 #     пересекается), retention 30d остаётся. Прежние копии без сжатия
@@ -77,14 +85,16 @@ spec:
   # Ретенция та же, что была в spec.backup.retentionPolicy.
   retentionPolicy: "30d"
   configuration:
-    # Внешний S3-совместимый бакет (RU, storage.clo.ru) — общий с
-    # dev-raspisatr/raspisatr-db: barman кладёт объекты под
-    # destinationPath/<serverName>/ = backups/keycloak-db/{base,wals}/…,
-    # префикс backups/raspisatr-db/ не затрагивается.
-    destinationPath: s3://s3-user-2938f4-default-bucket/backups
-    endpointURL: https://storage.clo.ru
-    # Ceph/RGW на storage.clo.ru принимает бакет только path-style
-    # (https://storage.clo.ru/<bucket>/...), как у raspisatr-db-s3.
+    # Внешний S3-совместимый бакет — общий с dev-raspisatr/raspisatr-db:
+    # barman кладёт объекты под destinationPath/<serverName>/ =
+    # backups/keycloak-db/{base,wals}/…, префикс backups/raspisatr-db/ не
+    # затрагивается. Фактические значения — в Secret keycloak-db-backup-s3
+    # (ключи DESTINATION_PATH/ENDPOINT_URL), подставляются скриптом
+    # k8s/keycloak/apply-db-cluster.sh.
+    destinationPath: ${DESTINATION_PATH}
+    endpointURL: ${ENDPOINT_URL}
+    # Ceph/RGW на внешнем S3 принимает бакет только path-style
+    # (<endpointURL>/<bucket>/...), как у raspisatr-db-s3.
     s3AddressingStyle: path
     # serverName не задаётся здесь: webhook плагина v0.16.0 запрещает
     # spec.configuration.serverName («use the 'serverName' plugin parameter in
@@ -189,8 +199,8 @@ spec:
       shared_buffers: "128MB"
 
   # Бэкапы — CNPG-I плагин Barman Cloud (barman-cloud.cloudnative-pg.io):
-  # ObjectStore keycloak-db-s3 (выше в этом файле; внешний S3 storage.clo.ru,
-  # бакет s3-user-2938f4-default-bucket, префикс backups/keycloak-db/) +
+  # ObjectStore keycloak-db-s3 (выше в этом файле; внешний S3, бакет/префикс —
+  # из DESTINATION_PATH, префикс backups/keycloak-db/) +
   # isWALArchiver: true — непрерывный архив WAL и базовые бэкапы через плагин.
   # Нативный spec.backup.barmanObjectStore
   # удалён (deprecated в 1.31.0, удаляется в 1.32.0). Плагин добавляется в поды
