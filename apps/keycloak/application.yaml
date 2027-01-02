@@ -7,6 +7,13 @@
 # приватных сетей). Файлы: k8s/keycloak/{db-cluster,deployment,
 # ciliumnetworkpolicy-admin-private}.yaml.
 #
+# ВАЖНО: k8s/keycloak/db-objectstore.yaml (шаблон ObjectStore с placeholder'ами
+# ${DESTINATION_PATH}/${ENDPOINT_URL}, значения — в Secret keycloak-db-backup-s3)
+# НЕ входит в include ниже: применяется только k8s/keycloak/apply-db-cluster.sh.
+# Если добавить его в include, `argocd app sync keycloak` применит placeholder'ы
+# и сломает WAL-архивирование (инцидент 01.01.2027, change
+# fix-keycloak-db-objectstore-storage).
+#
 # ВНИМАНИЕ (TopoLVM без репликации): PVC кластера БД живут на конкретных нодах.
 # Синхронизировать БЕЗ --prune: prune удалил бы Cluster → PVC → данные.
 # Удаление кластера БД — только осознанной командой (k8s/keycloak/README.md).

@@ -1,0 +1,67 @@
+# ObjectStore для бэкапов keycloak-db через CNPG-I плагин Barman Cloud.
+#
+# Шаблон с placeholder'ами ${DESTINATION_PATH} и ${ENDPOINT_URL}:
+# ObjectStore.barmancloud.cnpg.io/v1 не поддерживает secretKeyRef для этих
+# полей, поэтому фактические значения читаются из Secret
+# keycloak/keycloak-db-backup-s3 скриптом k8s/keycloak/apply-db-cluster.sh
+# (рендер в памяти → kubectl apply по stdin).
+#
+# ВАЖНО: этот файл НЕ входит в include Argo CD Application keycloak
+# (apps/keycloak/application.yaml) — иначе ручной `argocd app sync keycloak`
+# применит placeholder'ы в живой ObjectStore и сломает архивирование WAL
+# (инцидент 01.01.2027, change fix-keycloak-db-objectstore-storage).
+# Применение только через k8s/keycloak/apply-db-cluster.sh.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: keycloak-db-s3
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak-db
+    app.kubernetes.io/part-of: homelab
+spec:
+  # Ретенция та же, что была в spec.backup.retentionPolicy.
+  retentionPolicy: "30d"
+  configuration:
+    # Внешний S3-совместимый бакет — общий с dev-raspisatr/raspisatr-db:
+    # barman кладёт объекты под destinationPath/<serverName>/ =
+    # backups/keycloak-db/{base,wals}/…, префикс backups/raspisatr-db/ не
+    # затрагивается. Фактические значения — в Secret keycloak-db-backup-s3
+    # (ключи DESTINATION_PATH/ENDPOINT_URL), подставляются скриптом
+    # k8s/keycloak/apply-db-cluster.sh.
+    destinationPath: ${DESTINATION_PATH}
+    endpointURL: ${ENDPOINT_URL}
+    # Ceph/RGW на внешнем S3 принимает бакет только path-style
+    # (<endpointURL>/<bucket>/...), как у raspisatr-db-s3.
+    s3AddressingStyle: path
+    # serverName не задаётся здесь: webhook плагина v0.16.0 запрещает
+    # spec.configuration.serverName («use the 'serverName' plugin parameter in
+    # the Cluster resource») — serverName: keycloak-db задан в
+    # Cluster.spec.plugins[0].parameters (k8s/keycloak/db-cluster.yaml) и даёт
+    # префикс backups/keycloak-db/.
+    s3Credentials:
+      accessKeyId:
+        name: keycloak-db-backup-s3
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: keycloak-db-backup-s3
+        key: ACCESS_SECRET_KEY
+      region:
+        name: keycloak-db-backup-s3
+        key: REGION
+    # Сжатие gzip для data и WAL (как у raspisatr-db в этом же бакете): история
+    # keycloak-db во внешнем S3 начинается с нуля, прежние копии в MinIO
+    # (без сжатия) остаются как есть.
+    data:
+      compression: gzip
+    wal:
+      compression: gzip
+  # Sidecar плагина в подах БД: скромные ресурсы
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi

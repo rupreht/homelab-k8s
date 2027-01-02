@@ -18,8 +18,9 @@ OIDC-провайдер лаборатории: канонический адр�
 | --- | --- |
 | `values.yaml` | values Helm-чарта Keycloak: внешняя БД, TLS, Service LB `.211`, ресурсы (шаг 2.5) |
 | `deployment.yaml` | `Deployment` IdP (одна реплика, `nodeAffinity` только `nuc1`/`nuc2`): замена StatefulSet из чарта — быстрый переезд пода на живую ноду при отказе ноды; ресурсы `requests 250m/512Mi`, `limits 4 CPU/2Gi`, `startupProbe` 30/15/5/3 (бюджет 75 с), `readinessProbe.timeoutSeconds: 5` (change `nuc3-node-memory-resilience`, design D8) |
-| `db-cluster.yaml` | Шаблон `ObjectStore` CloudNativePG (`barmancloud.cnpg.io/v1`, `keycloak-db-s3`), `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`); бэкапы через CNPG-I плагин Barman Cloud (change `keycloak-db-backup-plugin`) во внешний S3 (change `keycloak-db-backup-external-s3`): `spec.plugins` (`barman-cloud.cloudnative-pg.io`, `isWALArchiver: true`, `parameters: {barmanObjectName: keycloak-db-s3, serverName: keycloak-db}`), `ObjectStore` (`endpointURL: ${ENDPOINT_URL}`, `destinationPath: ${DESTINATION_PATH}`, `s3AddressingStyle: path`, креды Secret `keycloak-db-backup-s3` — ключи `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`/`DESTINATION_PATH`/`ENDPOINT_URL`, `data`/`wal` compression `gzip`, `retentionPolicy: "30d"`) и `ScheduledBackup keycloak-db-daily` (cron `0 0 0 * * *`, `method: plugin`, `pluginConfiguration.name: barman-cloud.cloudnative-pg.io`, `backupOwnerReference: cluster`); нативный `spec.backup` удалён; значения `${DESTINATION_PATH}`/`${ENDPOINT_URL}` — placeholders, подставляются скриптом `apply-db-cluster.sh` |
-| `apply-db-cluster.sh` | применение `db-cluster.yaml`: читает `DESTINATION_PATH`/`ENDPOINT_URL` из Secret `keycloak-db-backup-s3`, подставляет в шаблон и выполняет `kubectl apply` (значения не печатаются; поддерживает `--dry-run=server`) |
+| `db-objectstore.yaml` | **Шаблон** `ObjectStore` CloudNativePG (`barmancloud.cnpg.io/v1`, `keycloak-db-s3`) с placeholder'ами `${ENDPOINT_URL}`/`${DESTINATION_PATH}` (фактические значения — в Secret `keycloak-db-backup-s3`, ключи `DESTINATION_PATH`/`ENDPOINT_URL`; `s3AddressingStyle: path`, креды Secret `keycloak-db-backup-s3` — `ACCESS_KEY_ID`/`ACCESS_SECRET_KEY`/`REGION`, `data`/`wal` compression `gzip`, `retentionPolicy: "30d"`). **Не входит в include Argo CD Application `keycloak`** (иначе `argocd app sync keycloak` затрёт значения placeholder'ами — инцидент 01.01.2027, change `fix-keycloak-db-objectstore-storage`); применяется только `apply-db-cluster.sh` |
+| `db-cluster.yaml` | `Cluster` CloudNativePG: 2 инстанса на `nuc1`/`nuc2`, `synchronous.number: 1`, `topolvm-thin-retain`, PVC **5Gi** (не 1Gi: `wal_keep_size 512MB` + запас WAL-сегментов; 01.01.2027 pg_rewind падал с `No space left on device` — change `fix-keycloak-db-objectstore-storage`), анти-аффинити, `nodeAffinity` `nuc1`/`nuc2` (change `nuc3-node-memory-resilience`); бэкапы через CNPG-I плагин Barman Cloud (change `keycloak-db-backup-plugin`) во внешний S3 (change `keycloak-db-backup-external-s3`): `spec.plugins` (`barman-cloud.cloudnative-pg.io`, `isWALArchiver: true`, `parameters: {barmanObjectName: keycloak-db-s3, serverName: keycloak-db}`) и `ScheduledBackup keycloak-db-daily` (cron `0 0 0 * * *`, `method: plugin`, `pluginConfiguration.name: barman-cloud.cloudnative-pg.io`, `backupOwnerReference: cluster`); нативный `spec.backup` удалён; placeholder'ов нет — файл синхронизируется Argo CD |
+| `apply-db-cluster.sh` | применение `db-objectstore.yaml` + `db-cluster.yaml`: читает `DESTINATION_PATH`/`ENDPOINT_URL` из Secret `keycloak-db-backup-s3`, подставляет в шаблон ObjectStore и применяет потоком `ObjectStore → Cluster → ScheduledBackup` (значения не печатаются; поддерживает `--dry-run=server`) |
 | `ciliumnetworkpolicy-admin-private.yaml` | `CiliumClusterwideNetworkPolicy`: `/admin` только из приватных сетей (RFC1918 + IPv6 private), публичным — `403` |
 | `realm-homelab.json` | импорт realm `homelab`: клиенты `kubernetes`/`argocd`/`grafana`, мапперы audience/preferred_username, группы (шаг 2.5; `grafana`/`grafana-users` — change `grafana-sso-keycloak`); с change `open-external-grafana-sso`: `bruteForceProtected: true`, redirect/logout URI клиента `grafana` на `grafana.homelab.rupreht.ru` |
 | `httproute-public.yaml` | HTTPRoute `keycloak-public`: `sso.homelab.rupreht.ru` → `keycloak-http:80` на Gateway `public-gateway` (`gateway-system`, TLS Let's Encrypt); `/admin` снаружи закрыт `ciliumnetworkpolicy-admin-private.yaml` (403) |
@@ -196,7 +197,7 @@ helm upgrade --install keycloak codecentric/keycloakx \
 Порядок важен: CNPG-I плагин Barman Cloud (`k8s/databases/README.md`,
 `cnpg-system`) → Secret `keycloak-db-backup-s3` (ns `keycloak`) →
 `k8s/keycloak/apply-db-cluster.sh` (подставляет `DESTINATION_PATH`/
-`ENDPOINT_URL` из Secret в шаблон `db-cluster.yaml` и применяет
+`ENDPOINT_URL` из Secret в шаблон `db-objectstore.yaml` и применяет
 `ObjectStore keycloak-db-s3`, `spec.plugins` и `ScheduledBackup
 keycloak-db-daily` с
 `method: plugin`: ежедневный базовый бэкап в 00:00 + непрерывные бар-роллы
@@ -245,10 +246,28 @@ k8s/keycloak/apply-db-cluster.sh --dry-run=server
 k8s/keycloak/apply-db-cluster.sh
 ```
 
+**Важно (change `fix-keycloak-db-objectstore-storage`):** `ObjectStore` вынесен
+в `k8s/keycloak/db-objectstore.yaml` и исключён из include Argo CD Application
+`keycloak` (`apps/keycloak/application.yaml` — только `db-cluster.yaml`,
+`deployment.yaml`, `ciliumnetworkpolicy-admin-private.yaml`,
+`httproute-public.yaml`): `argocd app sync keycloak` не трогает ObjectStore.
+01.01.2027 ручной sync применил placeholder'ы `${DESTINATION_PATH}`/
+`${ENDPOINT_URL}` → `ContinuousArchiving=False` (`Invalid s3 URL address`),
+на `keycloak-db-2` накопилось 58 WAL-сегментов, а PVC 1Gi переполнился
+(`pg_wal` 929M, `pg_rewind`: `No space left on device`). Лечение: ObjectStore →
+`k8s/keycloak/apply-db-cluster.sh`, `Cluster.spec.storage.size: 5Gi` (PVC
+расширены topolvm.io online; на `nuc2` освобождён orphan-LV
+`pvc-45052334-4bb1-…` 1Gi), `pg_rewind` завершился, `keycloak-db-2` —
+`streaming`-реплика, условия `Ready=True`/`ContinuousArchiving=True`.
+Восстановление из бэкапа `20270101T035501` не требовалось: `keycloak-db-1`
+остался primary со всеми данными. **Обновлять ObjectStore — только через
+`apply-db-cluster.sh`**, не `kubectl apply -f db-objectstore.yaml` (placeholder'ы)
+и не Argo CD.
+
 Миграция/откат (change `keycloak-db-backup-external-s3`): смена `ObjectStore`
 `keycloak-db-s3` не меняет PodSpec инстансов — поды БД не пересоздаются
 (сайдкар перечитывает `ObjectStore` на лету). Откат на MinIO: вернуть в
-`k8s/keycloak/db-cluster.yaml` `ObjectStore` из истории (release-коммиты
+`k8s/keycloak/db-objectstore.yaml` `ObjectStore` из истории (release-коммиты
 `d58552d`/`c5de11d`, change `keycloak-db-backup-plugin`: `destinationPath:
 s3://keycloak-db/`, `endpointURL: http://minio.backup.svc.cluster.local:9000`,
 креды `keycloak-db-backup` `ACCESS_KEY`/`SECRET_KEY`, без сжатия) и

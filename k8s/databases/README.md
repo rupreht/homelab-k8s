@@ -81,9 +81,13 @@ helm upgrade --install plugin-barman-cloud cnpg/plugin-barman-cloud \
 обновлении контроллер пересоздаётся с коротким простоем CNPG-I сервиса
 (бэкапы/WAL-архив ретраятся).
 
-Порядок: оператор CNPG → плагин Barman Cloud → [`../keycloak/db-cluster.yaml`](../keycloak/db-cluster.yaml)
-(`ObjectStore keycloak-db-s3` + `Cluster keycloak-db` с `spec.plugins`) →
-IdP (`../keycloak/README.md`).
+Порядок: оператор CNPG → плагин Barman Cloud → `../keycloak/apply-db-cluster.sh`
+(`ObjectStore` [`../keycloak/db-objectstore.yaml`](../keycloak/db-objectstore.yaml)
+с placeholder'ами, значения — из Secret `keycloak-db-backup-s3`; +
+[`../keycloak/db-cluster.yaml`](../keycloak/db-cluster.yaml): `Cluster keycloak-db`
+с `spec.plugins` и `ScheduledBackup`). ObjectStore вне include Argo CD Application
+`keycloak` — change `fix-keycloak-db-objectstore-storage` → IdP
+(`../keycloak/README.md`).
 
 ## Проверка
 
@@ -136,7 +140,9 @@ helm uninstall cnpg -n cnpg-system
 CRD оператора и плагина удаляются вручную (`kubectl delete crd
 clusters.postgresql.cnpg.io objectstores.barmancloud.cnpg.io`). Перед
 удалением оператора/плагина удалите кластер БД IdP
-(`kubectl delete -f ../keycloak/db-cluster.yaml`), иначе PVC, ObjectStore и
+(`kubectl delete -f ../keycloak/db-cluster.yaml -f ../keycloak/db-objectstore.yaml`,
+но помните: ObjectStore в git с placeholder'ами — сначала подставить значения
+скриптом или удалить ObjectStore точечно), иначе PVC, ObjectStore и
 данные останутся; старые копии в MinIO остаются, новые бэкапы
 `keycloak-db` — во внешнем S3 (endpoint/бакет/префикс — из Secret
 `keycloak/keycloak-db-backup-s3`, ключи `ENDPOINT_URL`/`DESTINATION_PATH`;

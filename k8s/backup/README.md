@@ -103,7 +103,7 @@ gzip, `retentionPolicy: "30d"`; `Cluster` с `spec.plugins` (в параметр
 «Бэкапы БД IdP») → `k8s/keycloak/apply-db-cluster.sh`
 (`ObjectStore keycloak-db-s3` + `spec.plugins` + `ScheduledBackup`;
 подставляет `DESTINATION_PATH`/`ENDPOINT_URL` из Secret в шаблон
-`db-cluster.yaml`).
+`db-objectstore.yaml`, затем применяет `db-cluster.yaml`).
 Без внешнего S3/секрета `keycloak-db-backup-s3` бэкапы `keycloak-db` падают;
 без MinIO кластер БД и новые бэкапы работают, но старые копии в MinIO
 недоступны. Шаги 1–4 ниже — для MinIO (legacy-копии и откат на MinIO):
@@ -218,14 +218,16 @@ unset MINIO_ROOT_USER MINIO_ROOT_PASSWORD
 Ожидаемо: `Bucket created successfully` (или без изменений при повторе),
 `ls local/keycloak-db` — пусто/объекты бэкапов.
 
-### 5. Включить бэкапы в `k8s/keycloak/db-cluster.yaml` (CNPG-I плагин)
+### 5. Включить бэкапы в `k8s/keycloak/db-objectstore.yaml` + `db-cluster.yaml` (CNPG-I плагин)
 
 ```bash
 k8s/keycloak/apply-db-cluster.sh --dry-run=server
 k8s/keycloak/apply-db-cluster.sh
 ```
 
-Применяются `ObjectStore keycloak-db-s3` (с change
+Применяются `ObjectStore keycloak-db-s3` из
+`k8s/keycloak/db-objectstore.yaml` (вне include Argo CD Application `keycloak` —
+change `fix-keycloak-db-objectstore-storage`; с change
 `keycloak-db-backup-external-s3`: `endpointURL: ${ENDPOINT_URL}`,
 `destinationPath: ${DESTINATION_PATH}` — placeholders, подставляются из Secret
 `keycloak-db-backup-s3` скриптом `apply-db-cluster.sh`; `s3AddressingStyle:
